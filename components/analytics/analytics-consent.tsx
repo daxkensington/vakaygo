@@ -1,0 +1,119 @@
+"use client";
+
+import { Analytics } from "@vercel/analytics/next";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { GoogleAnalytics } from "@/components/analytics/google-analytics";
+
+const CONSENT_COOKIE = "vakaygo_analytics_consent";
+const CONSENT_MAX_AGE = 60 * 60 * 24 * 180;
+
+export function isAdminAnalyticsPath(pathname: string | null | undefined): boolean {
+  return pathname === "/admin" || Boolean(pathname?.startsWith("/admin/"));
+}
+
+type ConsentStatus = "pending" | "accepted" | "rejected";
+type ConsentContextValue = {
+  status: ConsentStatus;
+  ready: boolean;
+  accept: () => void;
+  reject: () => void;
+  openSettings: () => void;
+};
+
+const ConsentContext = createContext<ConsentContextValue | null>(null);
+
+function savedConsent(): ConsentStatus | null {
+  const value = document.cookie.split("; ").find((part) => part.startsWith(`${CONSENT_COOKIE}=`))?.split("=")[1];
+  return value === "accepted" || value === "rejected" ? value : null;
+}
+
+export function AnalyticsConsentProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const adminRoute = isAdminAnalyticsPath(pathname);
+  const [status, setStatus] = useState<ConsentStatus>("pending");
+  const [ready, setReady] = useState(false);
+  const [visible, setVisible] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const [draft, setDraft] = useState<ConsentStatus>("pending");
+  const interacted = useRef(false);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      const saved = savedConsent();
+      if (saved) setStatus(saved);
+      if (!interacted.current) setVisible(!saved);
+      setDraft(saved ?? "pending");
+      setReady(true);
+    });
+  }, []);
+
+  function save(next: Exclude<ConsentStatus, "pending">) {
+    interacted.current = true;
+    document.cookie = `${CONSENT_COOKIE}=${next}; Path=/; Max-Age=${CONSENT_MAX_AGE}; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
+    setStatus(next);
+    setDraft(next);
+    setReady(true);
+    setVisible(false);
+    setExpanded(false);
+  }
+
+  function accept() { save("accepted"); }
+  function reject() { save("rejected"); }
+  function openSettings() {
+    interacted.current = true;
+    setDraft(status);
+    setExpanded(true);
+    setVisible(true);
+  }
+
+  return (
+    <ConsentContext.Provider value={{ status, ready, accept, reject, openSettings }}>
+      {children}
+      {visible && (!adminRoute || expanded) && (
+        <section id="cookie-preferences" aria-label="Cookie preferences" className="fixed inset-x-3 bottom-3 z-[110] mx-auto max-w-2xl rounded-2xl border border-cream-200 bg-white p-5 text-navy-700 shadow-2xl sm:p-6">
+          <h2 className="text-xl font-bold">Your privacy choices</h2>
+          <p className="mt-2 text-sm leading-relaxed text-navy-500">
+            Necessary cookies keep sign-in and security features working. With your permission, we also use Google Analytics and Vercel Analytics to understand how VakayGo is used. Rejecting optional analytics will not limit the directory or your account.
+          </p>
+          {expanded && (
+            <div className="mt-4 rounded-xl bg-cream-50 p-4">
+              <label className="flex items-start gap-3 text-sm font-semibold">
+                <input type="checkbox" className="mt-1 h-4 w-4" checked={draft === "accepted"} onChange={(event) => setDraft(event.target.checked ? "accepted" : "rejected")} />
+                <span>Allow optional analytics cookies</span>
+              </label>
+              <p className="mt-2 text-xs leading-relaxed text-navy-400">Analytics helps us improve search, maps, and trip planning. You can change this choice later under Cookie settings in the privacy policy.</p>
+              <button type="button" onClick={() => save(draft === "accepted" ? "accepted" : "rejected")} className="mt-3 rounded-xl bg-navy-700 px-4 py-2 text-sm font-semibold text-white">Save preferences</button>
+            </div>
+          )}
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button type="button" onClick={reject} className="rounded-xl border border-cream-300 px-4 py-2.5 text-sm font-semibold hover:bg-cream-50">Reject analytics</button>
+            <button type="button" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded} className="rounded-xl border border-cream-300 px-4 py-2.5 text-sm font-semibold hover:bg-cream-50">Manage</button>
+            <button type="button" onClick={accept} className="rounded-xl bg-gold-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-gold-800">Accept analytics</button>
+          </div>
+          <Link href="/privacy#cookies" className="mt-3 inline-block text-xs font-semibold text-gold-700 underline">Read the privacy policy</Link>
+          <script dangerouslySetInnerHTML={{ __html: `(function(){if(/(?:^|;\\s*)vakaygo_analytics_consent=(accepted|rejected)(?:;|$)/.test(document.cookie)){document.currentScript.parentElement.style.display='none';}})();` }} />
+        </section>
+      )}
+    </ConsentContext.Provider>
+  );
+}
+
+function useAnalyticsConsent() {
+  const value = useContext(ConsentContext);
+  if (!value) throw new Error("Analytics consent is missing its provider");
+  return value;
+}
+
+export function AnalyticsGate() {
+  const pathname = usePathname();
+  const { ready, status } = useAnalyticsConsent();
+  if (!ready || status !== "accepted" || isAdminAnalyticsPath(pathname)) return null;
+  return <>{process.env.VERCEL === "1" && <Analytics />}<GoogleAnalytics /></>;
+}
+
+export function CookieSettingsButton() {
+  const { openSettings } = useAnalyticsConsent();
+  return <button type="button" onClick={openSettings} className="font-semibold text-gold-700 underline hover:text-gold-800">Cookie settings</button>;
+}

@@ -6,6 +6,8 @@ import "mapbox-gl/dist/mapbox-gl.css";
 import Link from "next/link";
 import { MapPin, X, Maximize2, Minimize2, Compass, Play, Pause, Search, Navigation, Star, ChevronRight, Sun, Moon, List, Sparkles } from "lucide-react";
 import { useCurrency } from "@/lib/currency";
+import { ImageWithFallback } from "@/components/shared/image-fallback";
+import { getImageUrl } from "@/lib/image-utils";
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || "";
 
@@ -32,16 +34,16 @@ export type MapListing = {
 
 // ─── Category styling ───────────────────────────────────────────
 const categoryConfig: Record<string, { color: string; emoji: string; label: string }> = {
-  stay:       { color: "#D4A017", emoji: "🏨", label: "Stays" },
-  tour:       { color: "#14B8A6", emoji: "🗺️", label: "Tours" },
-  excursion:  { color: "#0EA5E9", emoji: "🚤", label: "Excursions" },
-  dining:     { color: "#F97316", emoji: "🍽️", label: "Dining" },
-  event:      { color: "#EC4899", emoji: "🎉", label: "Events" },
-  transport:  { color: "#6366F1", emoji: "🚗", label: "Transport" },
-  transfer:   { color: "#6366F1", emoji: "✈️", label: "Transfers" },
-  vip:        { color: "#A855F7", emoji: "💎", label: "VIP" },
-  guide:      { color: "#22C55E", emoji: "🧭", label: "Guides" },
-  spa:        { color: "#DB2777", emoji: "🧖", label: "Spa & Wellness" },
+  stay:       { color: "#8A6100", emoji: "🏨", label: "Stays" },
+  tour:       { color: "#0F766E", emoji: "🗺️", label: "Tours" },
+  excursion:  { color: "#0369A1", emoji: "🚤", label: "Excursions" },
+  dining:     { color: "#C2410C", emoji: "🍽️", label: "Dining" },
+  event:      { color: "#BE185D", emoji: "🎉", label: "Events" },
+  transport:  { color: "#4F46E5", emoji: "🚗", label: "Transport" },
+  transfer:   { color: "#4F46E5", emoji: "✈️", label: "Transfers" },
+  vip:        { color: "#7E22CE", emoji: "💎", label: "VIP" },
+  guide:      { color: "#15803D", emoji: "🧭", label: "Guides" },
+  spa:        { color: "#BE185D", emoji: "🧖", label: "Spa & Wellness" },
 };
 
 // Escape HTML before interpolating user-controlled strings into popup HTML.
@@ -330,6 +332,8 @@ export default function CaribbeanMap({
   const { format: formatCurrency, convert: convertCurrency } = useCurrency();
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
+  const styleInitializedRef = useRef(false);
+  const initialFlyRef = useRef(true);
   const selectedRef = useRef<MapListing | null>(null);
 
   const [selected, setSelected] = useState<MapListing | null>(null);
@@ -340,7 +344,9 @@ export default function CaribbeanMap({
   const [flyoverListing, setFlyoverListing] = useState<MapListing | null>(null);
   const [flyoverProgress, setFlyoverProgress] = useState({ current: 0, total: 0 });
   const flyoverWaypointsRef = useRef<FlyoverWaypoint[]>([]);
-  const [mapStyle, setMapStyle] = useState<"satellite" | "outdoors" | "dark">("satellite");
+  const [mapStyle, setMapStyle] = useState<"satellite" | "outdoors" | "dark">(() =>
+    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches ? "dark" : "satellite"
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
@@ -373,6 +379,8 @@ export default function CaribbeanMap({
   useEffect(() => {
     if (!mapContainer.current || !MAPBOX_TOKEN) return;
     mapboxgl.accessToken = MAPBOX_TOKEN;
+    const compact = window.matchMedia("(max-width: 767px)").matches;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const startCenter = activeIsland && islandCoords[activeIsland]
       ? islandCoords[activeIsland].center
@@ -386,9 +394,9 @@ export default function CaribbeanMap({
       style: styleUrls[mapStyle],
       center: startCenter,
       zoom: startZoom,
-      pitch: 40,
+      pitch: compact ? 0 : 40,
       bearing: 0,
-      antialias: true,
+      antialias: !compact,
       attributionControl: false,
     });
 
@@ -396,7 +404,14 @@ export default function CaribbeanMap({
     map.addControl(new mapboxgl.ScaleControl({ maxWidth: 150 }), "bottom-left");
 
     // ── Bearing tracker for compass rose ──
-    map.on("rotate", () => { setMapBearing(map.getBearing()); });
+    let lastBearing = -1;
+    map.on("rotate", () => {
+      const next = Math.round(map.getBearing());
+      if (next !== lastBearing) {
+        lastBearing = next;
+        setMapBearing(next);
+      }
+    });
 
     // ── URL hash & viewport bounds sync ──
     const updateHash = () => {
@@ -418,68 +433,65 @@ export default function CaribbeanMap({
       }
     };
     map.on("moveend", updateHash);
-    map.on("zoomend", updateHash);
 
     map.on("style.load", () => {
-      // 3D terrain — dramatic mountains
-      if (!map.getSource("mapbox-dem")) {
-        map.addSource("mapbox-dem", {
-          type: "raster-dem",
-          url: "mapbox://mapbox.mapbox-terrain-dem-v1",
-          tileSize: 512,
-          maxzoom: 14,
-        });
-        map.setTerrain({ source: "mapbox-dem", exaggeration: 2.2 });
-      }
+      if (!compact) {
+        if (!map.getSource("mapbox-dem")) {
+          map.addSource("mapbox-dem", {
+            type: "raster-dem",
+            url: "mapbox://mapbox.mapbox-terrain-dem-v1",
+            tileSize: 512,
+            maxzoom: 14,
+          });
+          map.setTerrain({ source: "mapbox-dem", exaggeration: 2.2 });
+        }
 
-      // Atmospheric sky with golden hour sun
-      if (!map.getLayer("sky")) {
-        map.addLayer({
-          id: "sky",
-          type: "sky",
-          paint: {
-            "sky-type": "atmosphere",
-            "sky-atmosphere-sun": [220, 70],
-            "sky-atmosphere-sun-intensity": 8,
-            "sky-atmosphere-color": "rgba(135, 206, 235, 1)",
-            "sky-atmosphere-halo-color": "rgba(255, 200, 100, 0.4)",
-          },
-        });
-      }
-
-      // Ocean fog for depth
-      map.setFog({
-        color: "rgba(186, 210, 235, 0.4)",
-        "high-color": "rgba(100, 160, 220, 0.3)",
-        "horizon-blend": 0.08,
-        "space-color": "rgba(15, 23, 42, 1)",
-        "star-intensity": 0.15,
-      });
-
-      // 3D buildings at close zoom
-      const layers = map.getStyle().layers;
-      const labelLayerId = layers?.find(
-        (layer) => layer.type === "symbol" && layer.layout && "text-field" in layer.layout
-      )?.id;
-
-      if (!map.getLayer("3d-buildings")) {
-        map.addLayer(
-          {
-            id: "3d-buildings",
-            source: "composite",
-            "source-layer": "building",
-            filter: ["==", "extrude", "true"],
-            type: "fill-extrusion",
-            minzoom: 14,
+        if (!map.getLayer("sky")) {
+          map.addLayer({
+            id: "sky",
+            type: "sky",
             paint: {
-              "fill-extrusion-color": "#ddd",
-              "fill-extrusion-height": ["get", "height"],
-              "fill-extrusion-base": ["get", "min_height"],
-              "fill-extrusion-opacity": 0.7,
+              "sky-type": "atmosphere",
+              "sky-atmosphere-sun": [220, 70],
+              "sky-atmosphere-sun-intensity": 8,
+              "sky-atmosphere-color": "rgba(135, 206, 235, 1)",
+              "sky-atmosphere-halo-color": "rgba(255, 200, 100, 0.4)",
             },
-          },
-          labelLayerId
-        );
+          });
+        }
+
+        map.setFog({
+          color: "rgba(186, 210, 235, 0.4)",
+          "high-color": "rgba(100, 160, 220, 0.3)",
+          "horizon-blend": 0.08,
+          "space-color": "rgba(15, 23, 42, 1)",
+          "star-intensity": 0.15,
+        });
+
+        const layers = map.getStyle().layers;
+        const labelLayerId = layers?.find(
+          (layer) => layer.type === "symbol" && layer.layout && "text-field" in layer.layout
+        )?.id;
+
+        if (!map.getLayer("3d-buildings")) {
+          map.addLayer(
+            {
+              id: "3d-buildings",
+              source: "composite",
+              "source-layer": "building",
+              filter: ["==", "extrude", "true"],
+              type: "fill-extrusion",
+              minzoom: 14,
+              paint: {
+                "fill-extrusion-color": "#ddd",
+                "fill-extrusion-height": ["get", "height"],
+                "fill-extrusion-base": ["get", "min_height"],
+                "fill-extrusion-opacity": 0.7,
+              },
+            },
+            labelLayerId
+          );
+        }
       }
 
       // Island labels with listing counts (visible at low zoom)
@@ -554,7 +566,7 @@ export default function CaribbeanMap({
         const night = isNighttimeAtLng(centerLng);
         setIsNighttime(night);
 
-        setTimeout(() => {
+        if (!compact && !reducedMotion) setTimeout(() => {
           if (!activeIslandRef.current) {
             map.flyTo({
               center: CARIBBEAN_CENTER,
@@ -580,9 +592,12 @@ export default function CaribbeanMap({
 
   // ── Update style ──
   useEffect(() => {
+    if (!styleInitializedRef.current) {
+      styleInitializedRef.current = true;
+      return;
+    }
     const map = mapRef.current;
     if (!map) return;
-    // Reset layer init flag so layers get re-created after style load
     layersInitRef.current = false;
     setMapReady(false);
     map.setStyle(styleUrls[mapStyle]);
@@ -669,6 +684,10 @@ export default function CaribbeanMap({
 
   // ── Fly to island on change ──
   useEffect(() => {
+    if (initialFlyRef.current) {
+      initialFlyRef.current = false;
+      return;
+    }
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
@@ -980,6 +999,11 @@ export default function CaribbeanMap({
     });
   }, [hoveredId, selected, mapReady]);
 
+  const hasBookable = useMemo(() => listings.some((listing) => listing.bookingEligible === true), [listings]);
+  useEffect(() => {
+    if (!hasBookable && quickFilter === "bookable") setQuickFilter("all");
+  }, [hasBookable, quickFilter]);
+
   const filtered = useMemo(() => {
     const mappable = listings.filter((l) => {
       if (!l.latitude || !l.longitude || isNaN(parseFloat(l.latitude!)) || isNaN(parseFloat(l.longitude!))) return false;
@@ -988,7 +1012,7 @@ export default function CaribbeanMap({
         return Boolean(l.avgRating && parseFloat(l.avgRating) >= 4.8);
       }
       if (quickFilter === "bookable") {
-        return Boolean(l.priceAmount && parseFloat(l.priceAmount) > 0);
+        return l.bookingEligible === true;
       }
       if (quickFilter === "iconic") {
         if (BUSINESS_PATTERNS.test(l.title)) return false;
@@ -1408,7 +1432,7 @@ export default function CaribbeanMap({
                       className="w-full text-left px-3 py-2 hover:bg-gold-50 text-sm border-b border-cream-100 last:border-0"
                     >
                       <span className="font-medium text-navy-700">{l.title}</span>
-                      <span className="block text-[11px] text-navy-400">{categoryConfig[l.type]?.emoji} {l.islandName}</span>
+                      <span className="block text-xs text-navy-400">{categoryConfig[l.type]?.emoji} {l.islandName}</span>
                     </button>
                   ))}
                 </div>
@@ -1423,7 +1447,7 @@ export default function CaribbeanMap({
             <button
               key={s}
               onClick={() => { setMapStyle(s); setAutoDarkApplied(true); }}
-              className={`px-2 py-1 text-[10px] font-semibold rounded-md transition-colors ${
+              className={`px-2 py-1 text-xs font-semibold rounded-md transition-colors ${
                 mapStyle === s ? "bg-gold-700 text-white" : "text-navy-600 hover:bg-cream-100"
               }`}
             >
@@ -1436,7 +1460,7 @@ export default function CaribbeanMap({
         <div className="flex flex-col gap-1 bg-white/90 backdrop-blur-md rounded-lg shadow-lg p-1">
           <button
             onClick={() => setHeatmapActive(false)}
-            className={`px-2 py-1 text-[10px] font-semibold rounded-md transition-colors ${
+            className={`px-2 py-1 text-xs font-semibold rounded-md transition-colors ${
               !heatmapActive ? "bg-gold-700 text-white" : "text-navy-600 hover:bg-cream-100"
             }`}
           >
@@ -1444,7 +1468,7 @@ export default function CaribbeanMap({
           </button>
           <button
             onClick={() => setHeatmapActive(true)}
-            className={`px-2 py-1 text-[10px] font-semibold rounded-md transition-colors ${
+            className={`px-2 py-1 text-xs font-semibold rounded-md transition-colors ${
               heatmapActive ? "bg-orange-500 text-white" : "text-navy-600 hover:bg-cream-100"
             }`}
           >
@@ -1496,13 +1520,13 @@ export default function CaribbeanMap({
               <div className="flex items-center gap-1 mt-1 flex-wrap">
                 <span className="text-navy-400">Filters:</span>
                 {Array.from(activeCategories).map((cat) => (
-                  <span key={cat} className="text-[10px] font-semibold" style={{ color: categoryConfig[cat]?.color }}>
+                  <span key={cat} className="text-xs font-semibold" style={{ color: categoryConfig[cat]?.color }}>
                     {categoryConfig[cat]?.emoji}{categoryConfig[cat]?.label}
                   </span>
                 ))}
                 <button
                   onClick={() => setActiveCategories(new Set(Object.keys(categoryConfig)))}
-                  className="text-[10px] text-red-500 font-semibold hover:text-red-700 ml-1"
+                  className="text-xs text-red-500 font-semibold hover:text-red-700 ml-1"
                 >
                   Clear
                 </button>
@@ -1567,7 +1591,7 @@ export default function CaribbeanMap({
                 <h2 className="text-xs font-bold uppercase tracking-wider text-navy-700">
                   {activeIsland && islandCoords[activeIsland] ? islandCoords[activeIsland].name : "Caribbean Explorer"}
                 </h2>
-                <p className="text-[11px] text-navy-400">
+                <p className="text-xs text-navy-400">
                   {inViewListings.length.toLocaleString()} places in current view
                 </p>
               </div>
@@ -1575,7 +1599,7 @@ export default function CaribbeanMap({
                 <button
                   type="button"
                   onClick={startFlyover}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-gold-700 hover:bg-gold-800 text-white text-[11px] font-semibold shadow-sm transition-colors"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-gold-700 hover:bg-gold-800 text-white text-xs font-semibold shadow-sm transition-colors"
                 >
                   <Sparkles size={11} />
                   3D Tour
@@ -1597,13 +1621,13 @@ export default function CaribbeanMap({
                 { id: "all", label: "Everything" },
                 { id: "iconic", label: "🔥 Iconic Landmarks" },
                 { id: "top_rated", label: "⭐ 4.8+ Rated" },
-                { id: "bookable", label: "⚡ Bookable" },
+                ...(hasBookable ? [{ id: "bookable", label: "⚡ Bookable" } as const] : []),
               ] as const).map((qf) => (
                 <button
                   key={qf.id}
                   type="button"
                   onClick={() => setQuickFilter(qf.id)}
-                  className={`flex-shrink-0 px-2.5 py-1 rounded-full text-[10px] font-semibold transition-colors ${
+                  className={`flex-shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold transition-colors ${
                     quickFilter === qf.id
                       ? "bg-gold-700 text-white shadow-sm"
                       : "bg-cream-100 text-navy-600 hover:bg-cream-200"
@@ -1616,7 +1640,7 @@ export default function CaribbeanMap({
 
             {/* Sort pills */}
             <div className="flex items-center gap-1 mt-1.5">
-              <span className="text-[10px] text-navy-400 mr-1">Sort:</span>
+              <span className="text-xs text-navy-400 mr-1">Sort:</span>
               {([
                 { id: "top", label: "Top Rated" },
                 { id: "reviews", label: "Most Reviewed" },
@@ -1626,7 +1650,7 @@ export default function CaribbeanMap({
                   key={tab.id}
                   type="button"
                   onClick={() => setSortBy(tab.id)}
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors ${
+                  className={`px-2 py-0.5 rounded-full text-xs font-semibold transition-colors ${
                     sortBy === tab.id
                       ? "bg-navy-700 text-white"
                       : "bg-cream-50 text-navy-500 hover:bg-cream-100"
@@ -1670,18 +1694,15 @@ export default function CaribbeanMap({
                     style={{ backgroundColor: `${cfg.color}22` }}
                   >
                     <span>{cfg.emoji}</span>
-                    {l.image && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={l.image}
-                        alt={l.title}
-                        loading="lazy"
-                        onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
-                        className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    )}
+                    {l.image && <ImageWithFallback
+                      src={getImageUrl(l.image, { width: 200 })}
+                      type={l.type}
+                      alt={l.title}
+                      sizes="80px"
+                      className="absolute inset-0 group-hover:scale-105 transition-transform duration-300"
+                    />}
                     {l.isFeatured && (
-                      <span className="absolute top-1 left-1 bg-amber-400 text-navy-900 text-[8px] font-bold px-1.5 py-0.5 rounded-full shadow">
+                      <span className="absolute top-1 left-1 bg-amber-400 text-navy-900 text-xs font-bold px-1.5 py-0.5 rounded-full shadow">
                         ★ Featured
                       </span>
                     )}
@@ -1692,13 +1713,13 @@ export default function CaribbeanMap({
                     <div>
                       <div className="flex items-center justify-between gap-1">
                         <span
-                          className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md text-white"
+                          className="inline-flex items-center gap-0.5 text-xs font-bold px-1.5 py-0.5 rounded-md text-white"
                           style={{ background: cfg.color }}
                         >
                           {cfg.emoji} {cfg.label}
                         </span>
                         {rating > 0 && (
-                          <span className="text-[11px] font-semibold text-navy-700 flex items-center gap-0.5">
+                          <span className="text-xs font-semibold text-navy-700 flex items-center gap-0.5">
                             <Star size={10} className="text-gold-600 fill-gold-500" />
                             {rating.toFixed(1)}
                             {l.reviewCount ? <span className="text-navy-400 font-normal">({l.reviewCount})</span> : null}
@@ -1708,7 +1729,7 @@ export default function CaribbeanMap({
                       <h3 className="text-xs font-semibold text-navy-800 line-clamp-1 mt-1 group-hover:text-gold-700 transition-colors">
                         {l.title}
                       </h3>
-                      <p className="text-[10px] text-navy-400 truncate">
+                      <p className="text-xs text-navy-400 truncate">
                         📍 {l.parish ? `${l.parish}, ` : ""}{l.islandName}
                       </p>
                     </div>
@@ -1717,15 +1738,15 @@ export default function CaribbeanMap({
                       {price ? (
                         <span className="text-xs font-bold text-navy-800">
                           {price}
-                          {l.priceUnit && <span className="text-[10px] font-normal text-navy-400">/{l.priceUnit}</span>}
+                          {l.priceUnit && <span className="text-xs font-normal text-navy-400">/{l.priceUnit}</span>}
                         </span>
                       ) : (
-                        <span className="text-[10px] text-navy-400 font-medium">Tap to fly to pin</span>
+                        <span className="text-xs text-navy-400 font-medium">Tap to fly to pin</span>
                       )}
                       <Link
                         href={`/${l.islandSlug}/${l.slug}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="text-[11px] font-semibold text-gold-700 hover:text-gold-800 flex items-center gap-0.5"
+                        className="text-xs font-semibold text-gold-700 hover:text-gold-800 flex items-center gap-0.5"
                       >
                         Details <ChevronRight size={11} />
                       </Link>
@@ -1738,25 +1759,30 @@ export default function CaribbeanMap({
         </aside>
       )}
 
+      {sidebarOpen && !isFlyover && filtered.length === 0 && (
+        <p role="status" className="absolute bottom-16 left-1/2 z-20 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 rounded-xl bg-white/95 p-4 text-center text-sm text-navy-700 shadow-xl">No places match this filter. Choose another filter to see map listings.</p>
+      )}
+
       {/* Mobile Swipeable Bottom Card Strip (shown on <768px when sidebarOpen is true) */}
       {sidebarOpen && !isFlyover && inViewListings.length > 0 && (
         <div
           aria-label="Mobile places carousel"
           className="md:hidden absolute bottom-14 left-3 right-3 z-10 flex flex-col gap-1.5"
         >
+          <h2 className="sr-only">Places in the current map view</h2>
           {/* Mobile quick-filter strip */}
           <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
             {([
               { id: "all", label: "Everything" },
               { id: "iconic", label: "🔥 Iconic" },
               { id: "top_rated", label: "⭐ 4.8+" },
-              { id: "bookable", label: "⚡ Bookable" },
+              ...(hasBookable ? [{ id: "bookable", label: "⚡ Bookable" } as const] : []),
             ] as const).map((qf) => (
               <button
                 key={qf.id}
                 type="button"
                 onClick={() => setQuickFilter(qf.id)}
-                className={`flex-shrink-0 px-2.5 py-1 rounded-full text-[10px] font-semibold shadow-md transition-colors ${
+                className={`flex-shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold shadow-md transition-colors ${
                   quickFilter === qf.id
                     ? "bg-gold-700 text-white"
                     : "bg-white/90 backdrop-blur-md text-navy-700"
@@ -1769,7 +1795,7 @@ export default function CaribbeanMap({
 
           {/* Horizontal snap card strip */}
           <div className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory scrollbar-none pb-1">
-            {inViewListings.slice(0, 20).map((l) => {
+            {inViewListings.slice(0, 8).map((l) => {
               const cfg = categoryConfig[l.type] || categoryConfig.stay;
               const rating = l.avgRating ? parseFloat(l.avgRating) : 0;
               const price = l.priceAmount && parseFloat(l.priceAmount) > 0 ? formatCurrency(parseFloat(l.priceAmount), l.priceCurrency || "USD") : null;
@@ -1792,28 +1818,25 @@ export default function CaribbeanMap({
                     style={{ backgroundColor: `${cfg.color}22` }}
                   >
                     <span>{cfg.emoji}</span>
-                    {l.image && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={l.image}
-                        alt={l.title}
-                        loading="lazy"
-                        onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
-                        className="absolute inset-0 w-full h-full object-cover"
-                      />
-                    )}
+                    {l.image && <ImageWithFallback
+                      src={getImageUrl(l.image, { width: 200 })}
+                      type={l.type}
+                      alt={l.title}
+                      sizes="64px"
+                      className="absolute inset-0"
+                    />}
                   </div>
                   <div className="flex-1 min-w-0 flex flex-col justify-between">
                     <div>
                       <div className="flex items-center justify-between gap-1">
                         <span
-                          className="text-[9px] font-bold px-1.5 py-0.5 rounded text-white"
+                          className="text-xs font-bold px-1.5 py-0.5 rounded text-white"
                           style={{ background: cfg.color }}
                         >
                           {cfg.emoji} {cfg.label}
                         </span>
                         {rating > 0 && (
-                          <span className="text-[10px] font-bold text-navy-700">
+                          <span className="text-xs font-bold text-navy-700">
                             ⭐ {rating.toFixed(1)}
                           </span>
                         )}
@@ -1821,18 +1844,18 @@ export default function CaribbeanMap({
                       <h3 className="text-xs font-semibold text-navy-800 truncate mt-0.5">
                         {l.title}
                       </h3>
-                      <p className="text-[10px] text-navy-400 truncate">
+                      <p className="text-xs text-navy-400 truncate">
                         {l.islandName}
                       </p>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-navy-700">
+                      <span className="text-xs font-bold text-navy-700">
                         {price || "Fly to pin"}
                       </span>
                       <Link
                         href={`/${l.islandSlug}/${l.slug}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="text-[10px] font-semibold text-gold-700 flex items-center"
+                        className="text-xs font-semibold text-gold-700 flex items-center"
                       >
                         Details <ChevronRight size={10} />
                       </Link>
@@ -1863,7 +1886,7 @@ export default function CaribbeanMap({
               <div className="flex-1 p-3 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
                   <span
-                    className="text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full"
+                    className="text-white text-xs font-bold px-1.5 py-0.5 rounded-full"
                     style={{ background: categoryConfig[flyoverListing.type]?.color || "#D4A017" }}
                   >
                     {categoryConfig[flyoverListing.type]?.emoji} {categoryConfig[flyoverListing.type]?.label}
@@ -1887,7 +1910,7 @@ export default function CaribbeanMap({
                     </span>
                   )}
                 </div>
-                <p className="text-[10px] text-navy-400 mt-1 flex items-center gap-0.5">
+                <p className="text-xs text-navy-400 mt-1 flex items-center gap-0.5">
                   <MapPin size={9} />
                   {flyoverListing.parish ? `${flyoverListing.parish}, ` : ""}{flyoverListing.islandName}
                 </p>
@@ -1921,7 +1944,7 @@ export default function CaribbeanMap({
             <button onClick={skipToNext} className="text-white/70 hover:text-white transition-colors" title="Next">
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
             </button>
-            <span className="text-white/50 text-[10px] font-medium ml-1">
+            <span className="text-white/50 text-xs font-medium ml-1">
               {flyoverProgress.current}/{flyoverProgress.total}
             </span>
             <button onClick={stopFlyover} className="text-white/50 hover:text-red-400 transition-colors ml-1" title="Stop">

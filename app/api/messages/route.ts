@@ -12,7 +12,7 @@ const pair = (userId: string, partnerId: string) => or(
 );
 const failure = (error: string, status: number) => NextResponse.json({ error }, { status });
 const CONTACT_SHIELD_MESSAGE =
-  "For your protection under the VakayGo Guarantee, phone numbers, email addresses, external links, and off-platform apps (such as WhatsApp) cannot be shared before a booking is confirmed and paid.";
+  "To keep marketplace transactions secure, phone numbers, email addresses, external links, and off-platform apps (such as WhatsApp) cannot be shared before a booking is confirmed and paid.";
 
 export async function GET(request: Request) {
   try {

@@ -11,10 +11,11 @@ type ContactInfoProps = {
   listingId?: string;
   bookingEligible?: boolean;
   unclaimed?: boolean;
+  publicAttraction?: boolean;
   typeData: Record<string, unknown> | null;
 };
 
-export function ContactInfo({ typeData, listingId, bookingEligible = false, unclaimed }: ContactInfoProps) {
+export function ContactInfo({ typeData, listingId, bookingEligible = false, unclaimed, publicAttraction = false }: ContactInfoProps) {
   const { user } = useAuth();
   if (!typeData) return null;
 
@@ -31,7 +32,7 @@ export function ContactInfo({ typeData, listingId, bookingEligible = false, uncl
   return (
     <section
       id="business-contact"
-      aria-label="Contact details and business hours"
+      aria-label={publicAttraction ? "Visitor information and hours" : "Contact details and business hours"}
       className="mt-8 p-6 bg-white rounded-2xl border border-cream-200 shadow-[var(--shadow-card)]"
     >
       <div className="flex items-start gap-3">
@@ -40,12 +41,14 @@ export function ContactInfo({ typeData, listingId, bookingEligible = false, uncl
         </div>
         <div>
           <h2 className="text-lg font-bold text-navy-700">
-            Contact details and hours
+            {publicAttraction ? "Visitor information and hours" : "Contact details and hours"}
           </h2>
           <p className="mt-1.5 text-sm leading-relaxed text-navy-500">
             {bookingEligible
               ? "Direct operator contact details and check-in instructions are shared after your booking is confirmed and paid. Have a question first? Message the operator in-app or ask our AI Concierge."
-              : "This listing is information only. Online bookings and payments are currently unavailable. Direct operator contact details remain restricted to confirmed, paid VakayGo bookings. Browse the published information or ask our AI Concierge for trip-planning help."}
+              : publicAttraction
+                ? "Visitor information comes from public sources and may be outdated. Check official sources for current access, hours, and safety information before visiting."
+                : "This listing is information only. Online bookings and payments are currently unavailable. Ask VakayGo to check availability or consult the business's official public channels. An inquiry is not a reservation, and direct operator contact details are not unlocked by an inquiry."}
           </p>
         </div>
       </div>
@@ -83,7 +86,7 @@ export function ContactInfo({ typeData, listingId, bookingEligible = false, uncl
         </div>
       )}
 
-      {isUnclaimed && listingId && (
+      {isUnclaimed && listingId && !publicAttraction && (
         <p className="mt-5 border-t border-cream-200 pt-4 text-xs text-navy-400">
           Own or represent this business?{" "}
           <a

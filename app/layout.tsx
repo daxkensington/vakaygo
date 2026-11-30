@@ -3,8 +3,7 @@ import localFont from "next/font/local";
 import { AuthProvider } from "@/lib/auth-context";
 import { SavedProvider } from "@/lib/use-saved";
 import { CurrencyProvider } from "@/lib/currency";
-import { Analytics } from "@vercel/analytics/next";
-import { GoogleAnalytics } from "@/components/analytics/google-analytics";
+import { AnalyticsConsentProvider, AnalyticsGate } from "@/components/analytics/analytics-consent";
 import { PromoBanner } from "@/components/layout/promo-banner";
 import { EmailVerificationBanner } from "@/components/layout/email-verification-banner";
 import { ScrollToTop } from "@/components/layout/scroll-to-top";
@@ -156,7 +155,7 @@ export default function RootLayout({
                     "@type": "ImageObject",
                     url: "https://vakaygo.com/images/logo.jpg",
                   },
-                  sameAs: [],
+                  sameAs: ["https://avmere.com/brands/vakaygo"],
                 },
                 {
                   "@type": "WebSite",
@@ -182,11 +181,12 @@ export default function RootLayout({
         />
         <LocaleHtmlAttrs />
         <FlagEmojiSupport />
-        <AuthProvider><SavedProvider><CurrencyProvider><ScrollToTop /><div id="site-announcements"><PromoBanner /><EmailVerificationBanner /></div><div id="main-content" tabIndex={-1}>{children}</div></CurrencyProvider></SavedProvider></AuthProvider>
-        <AIConcierge />
-        <ServiceWorkerRegister />
-        {process.env.VERCEL === "1" && <Analytics />}
-        <GoogleAnalytics />
+        <AnalyticsConsentProvider>
+          <AuthProvider><SavedProvider><CurrencyProvider><ScrollToTop /><div id="site-announcements"><PromoBanner /><EmailVerificationBanner /></div><div id="main-content" tabIndex={-1}>{children}</div></CurrencyProvider></SavedProvider></AuthProvider>
+          <AIConcierge />
+          <ServiceWorkerRegister />
+          <AnalyticsGate />
+        </AnalyticsConsentProvider>
       </body>
     </html>
   );

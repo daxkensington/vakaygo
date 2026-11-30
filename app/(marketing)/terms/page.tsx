@@ -54,7 +54,7 @@ export default function TermsPage() {
 
               <section>
                 <h2 className="text-xl font-bold text-navy-700 mb-3">6. Anti-Circumvention &amp; Prohibited Conduct</h2>
-                <p>To protect travelers and operators under the VakayGo Guarantee, direct contact details are unlocked only after a booking is confirmed and paid. Users and Operators may not share phone numbers, email addresses, external payment links, or off-platform messaging handles prior to booking confirmation, nor circumvent VakayGo&apos;s checkout system to avoid marketplace commissions.</p>
+                <p>To keep marketplace transactions clear and protect travelers and operators, direct contact details are unlocked only after a booking is confirmed and paid. Users and Operators may not share phone numbers, email addresses, external payment links, or off-platform messaging handles prior to booking confirmation, nor circumvent VakayGo&apos;s checkout system to avoid marketplace commissions. An inquiry or expression of interest is not a booking and does not unlock these details.</p>
               </section>
 
               <section>

@@ -97,6 +97,19 @@ it.each([1, 2, 3, 4, 5, 6])("gives all visible images in the %i-photo gallery a 
   if (count === 6) expect(container.textContent).toContain("+1 more");
 });
 
+it("exposes one mobile photo at a time and loads the next only on request", async () => {
+  await render(<PhotoGallery photos={photos(3)} title="Owned tour" />);
+  expect(openers()[0].getAttribute("aria-label")).toBe("Open photos of Owned tour");
+  expect(openers()[1].getAttribute("aria-label")).toBe("Open photo 2 of Owned tour");
+  expect(openers()[0].className).toContain("block");
+  expect(openers()[1].className).toContain("hidden");
+  expect(imageState.props.map(props => props.priority)).toEqual([true, false, false]);
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Next photo in gallery"]')!.click());
+  expect(openers()[1].className).toContain("block");
+  expect(openers()[0].className).toContain("hidden");
+  expect(container.textContent).toContain("Photo 2 of 3");
+});
+
 it("preserves keyboard opening, photo navigation and Escape focus/scroll restoration after tile repair", async () => {
   const priorOverflow = document.body.style.overflow;
   await render(<PhotoGallery photos={photos(3)} title="Owned tour" />);

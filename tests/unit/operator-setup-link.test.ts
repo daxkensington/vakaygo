@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   query: vi.fn<(text: string, values?: unknown[]) => Promise<unknown[]>>(),
@@ -35,8 +35,14 @@ function database(lookup: unknown[], claimed: unknown[] = [{ id: nudgeId }]) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(soon);
   vi.stubEnv("DATABASE_URL", "postgres://synthetic.invalid/db");
   state.query.mockReset(); state.establish.mockReset().mockResolvedValue(identity); state.setCookie.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("setup link destinations", () => {

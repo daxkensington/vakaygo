@@ -13,15 +13,22 @@ export const HOMEPAGE_DESCRIPTION =
  * used to tell search engines and link previews that it was the homepage.
  * The title gets the root template's " | VakayGo" suffix; pass it without the brand.
  */
+export function clipMetaDescription(raw: string): string {
+  const normalized = raw.replace(/\s+/g, " ").trim();
+  if (normalized.length <= 158) return normalized;
+  return `${normalized.slice(0, 155).replace(/\s+\S*$/, "").replace(/[,;:.\s]+$/, "")}…`;
+}
+
 export function staticPageMetadata(path: string, title: string, description: string, options: { noindex?: boolean } = {}): Metadata {
   const url = `${ORIGIN}${path}`;
   const shareTitle = `${title} | VakayGo`;
+  const metaDescription = clipMetaDescription(description);
   return {
     title,
-    description,
+    description: metaDescription,
     alternates: { canonical: url },
-    openGraph: { type: "website", siteName: "VakayGo", url, title: shareTitle, description, images: [SHARE_IMAGE] },
-    twitter: { card: "summary_large_image", title: shareTitle, description, images: [SHARE_IMAGE.url] },
+    openGraph: { type: "website", siteName: "VakayGo", url, title: shareTitle, description: metaDescription, images: [SHARE_IMAGE] },
+    twitter: { card: "summary_large_image", title: shareTitle, description: metaDescription, images: [SHARE_IMAGE.url] },
     ...(options.noindex ? { robots: { index: false, follow: true } } : {}),
   };
 }

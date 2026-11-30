@@ -22,20 +22,7 @@ import { ContactOperator } from "@/components/listings/contact-operator";
 import { CancellationPolicy } from "@/components/listings/cancellation-policy";
 import { WhatsIncluded } from "@/components/listings/whats-included";
 import { TourItinerary } from "@/components/listings/tour-itinerary";
-import dynamic from "next/dynamic";
-
-const MeetingPointMap = dynamic(
-  () =>
-    import("@/components/listings/meeting-point-map").then(
-      (m) => m.MeetingPointMap
-    ),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="w-full h-64 bg-cream-100 rounded-2xl animate-pulse" />
-    ),
-  }
-);
+import { LazyMeetingPointMap as MeetingPointMap } from "@/components/listings/lazy-meeting-point-map";
 import { LikelySellOutBadge } from "@/components/listings/likely-sell-out-badge";
 import { DiningMenu } from "@/components/listings/dining-menu";
 import { SuperhostBadge } from "@/components/shared/superhost-badge";
@@ -50,7 +37,7 @@ import { analytics } from "@/lib/analytics";
 import { useCurrency } from "@/lib/currency";
 import { useListingViewBeacon } from "@/components/listings/use-listing-view-beacon";
 import { displayedGuestCapacity } from "@/lib/listing-capacity";
-import { displayedHeadline, isNaturalPublicPlace, ratingCountLabel } from "@/lib/listing-display";
+import { displayedHeadline, isNaturalPublicPlace, isPublicAttraction, ratingCountLabel } from "@/lib/listing-display";
 import {
   Star,
   MapPin,
@@ -254,8 +241,8 @@ export function ListingDetailClient({
   const guestCapacity = displayedGuestCapacity(listing.claimVerified, listing.maxGuests, td.maxGuests);
   // Imported headlines are a category label ("Tours & activities in Grenada"), not the business's words.
   const headline = displayedHeadline(listing.headline, listing.title);
-  // A beach or bay is not a business: no "claim this business", no availability inquiry.
   const publicPlace = !listing.claimVerified && isNaturalPublicPlace(td);
+  const publicAttraction = !listing.claimVerified && isPublicAttraction(td);
   const images = listing.images.length > 0
     ? listing.images.map((img: { id: string; url: string; alt: string | null; type?: string | null }) => ({
         id: img.id,
@@ -440,8 +427,8 @@ export function ListingDetailClient({
               )}
 
               {/* Traveler contact comes before business-owner actions. */}
-              <ContactInfo typeData={listing.typeData} listingId={listing.id} bookingEligible={bookingEligible} unclaimed={!listing.claimVerified} />
-              {!bookingEligible && !listing.claimVerified && !publicPlace && (
+              <ContactInfo typeData={listing.typeData} listingId={listing.id} bookingEligible={bookingEligible} unclaimed={!listing.claimVerified} publicAttraction={publicAttraction} />
+              {!bookingEligible && !listing.claimVerified && !publicAttraction && (
                 <div className="mt-6 lg:hidden"><ListingInquiry listingId={listing.id} listingTitle={listing.title} /></div>
               )}
 
@@ -596,8 +583,8 @@ export function ListingDetailClient({
                 <h2 className="text-xl font-bold text-navy-700">Useful information</h2>
                 <h3 className="mt-5 font-semibold text-navy-700">Where is {listing.title}?</h3>
                 <p className="mt-2 text-navy-500">{listing.address || [listing.parish, listing.islandName].filter(Boolean).join(", ")}</p>
-                {!bookingEligible && <><h3 className="mt-5 font-semibold text-navy-700">Can I book this listing on VakayGo?</h3><p className="mt-2 text-navy-500">Online bookings and payments are currently unavailable. You can save this listing or register interest while planning your trip. Interest is not a reservation. Direct operator contact details are available only after a confirmed, paid VakayGo booking.</p></>}
-                {!listing.claimVerified && <><h3 className="mt-5 font-semibold text-navy-700">Does this business manage its VakayGo listing?</h3><p className="mt-2 text-navy-500">Ownership has not been verified on VakayGo. Business information may need updating. If you own or represent this business, <Link className="font-semibold text-gold-700 underline" href={claimStartHref(listing.id, Boolean(user))}>start a free listing claim</Link>.</p></>}
+                {!bookingEligible && !publicAttraction && <><h3 className="mt-5 font-semibold text-navy-700">Can I book this listing on VakayGo?</h3><p className="mt-2 text-navy-500">Online bookings and payments are currently unavailable. You can save this listing or register interest while planning your trip. Interest and inquiries are not reservations and do not unlock direct operator contact details.</p></>}
+                {!listing.claimVerified && !publicAttraction && <><h3 className="mt-5 font-semibold text-navy-700">Does this business manage its VakayGo listing?</h3><p className="mt-2 text-navy-500">Ownership has not been verified on VakayGo. Business information may need updating. If you own or represent this business, <Link className="font-semibold text-gold-700 underline" href={claimStartHref(listing.id, Boolean(user))}>start a free listing claim</Link>.</p></>}
               </section>
 
               {["tour", "excursion"].includes(listing.type) && td.itinerary && Array.isArray(td.itinerary) && (
@@ -795,7 +782,7 @@ export function ListingDetailClient({
             </div>
 
             {/* Right Sidebar — Type-Specific Booking Widget */}
-            {!bookingEligible && publicPlace ? null : !bookingEligible ? (
+            {!bookingEligible && publicAttraction ? null : !bookingEligible ? (
               <aside aria-label={!listing.claimVerified ? "Listing inquiry" : "Listing interest"} className={!listing.claimVerified ? "hidden lg:block lg:col-span-1" : "lg:col-span-1"}>
                 <div className="sticky top-24">
                   {!listing.claimVerified ? (

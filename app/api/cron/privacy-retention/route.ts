@@ -21,8 +21,8 @@ export async function GET(request: Request) {
   const dryRun = new URL(request.url).searchParams.get("dryRun") === "1";
   try {
     const result = await runPrivacyRetention({ dryRun });
-    if (!dryRun && (result.viewAddresses.coarsened || result.usageCounters.deleted)) {
-      logger.info("Privacy retention", { coarsened: result.viewAddresses.coarsened, deleted: result.usageCounters.deleted });
+    if (!dryRun && (result.viewAddresses.coarsened || result.usageCounters.deleted || result.inquiries.deleted)) {
+      logger.info("Privacy retention", { coarsened: result.viewAddresses.coarsened, deleted: result.usageCounters.deleted, inquiriesDeleted: result.inquiries.deleted });
     }
     return NextResponse.json({ ok: true, ...result, timestamp: new Date().toISOString() });
   } catch (error) {

@@ -1,25 +1,19 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { verifyCurrentSessionToken } from "./server/session-validation";
-import { rateLimit, getEndpointType, getClientIp } from "./lib/rate-limit";
+import { sharedRateLimit } from "./server/shared-rate-limit";
+import { rateLimit, getEndpointType, getClientIp, type RateLimitResult } from "./lib/rate-limit";
 import "./lib/env";
 import { isRouteWithin } from "./lib/route-access";
 import { canonicalHostRedirect } from "./lib/canonical-host";
+import { logger } from "./lib/logger";
 
 /**
  * Security headers applied to every response.
  */
-// CSP notes:
-// - 'unsafe-inline' on script-src is required by Next.js framework runtime
-//   inline scripts (hydration data, JSON-LD blocks). We deliberately don't
-//   use nonce-based CSP because per Next.js 16 docs it forces every page
-//   into dynamic rendering — that kills CDN caching + PPR for our 7k+
-//   listing pages. Mitigation: experimental SRI is enabled in
-//   next.config.ts so static assets carry sha256 integrity hashes.
-// - 'unsafe-eval' is needed by mapbox-gl GLSL shader compilation in some
-//   browsers; without it the map fails to render.
-// - style-src 'unsafe-inline' is needed by next/font and Tailwind's runtime
-//   style injection.
+// 'unsafe-inline' remains necessary for Next.js hydration data and JSON-LD.
+// Nonces would force dynamic rendering and defeat the ISR/CDN architecture.
+// Production does not permit eval; development needs it for React diagnostics.
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
@@ -29,14 +23,10 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
   "Content-Security-Policy": [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://vercel.live https://www.googletagmanager.com https://www.google-analytics.com https://*.sentry.io",
+    `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""} https://vercel.live https://www.googletagmanager.com https://www.google-analytics.com https://*.sentry.io`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    // img-src is intentionally open to https: — listing photos come from
-    // 7k+ different operator websites (Cloudinary, WordPress, Squarespace,
-    // etc.) and no manageable allowlist covers them all. Routing every
-    // image through our proxy was a measured LCP regression. Risk is low
-    // since browsers don't execute image content; CSP still blocks
-    // active content (script/connect/frame) tightly.
+    // Listing photos come from many operator-controlled hosts. Active content
+    // remains constrained by script/connect/frame directives.
     "img-src 'self' data: blob: https:",
     "font-src 'self' data: https://fonts.gstatic.com",
     "media-src 'self' blob:",
@@ -50,50 +40,55 @@ const SECURITY_HEADERS: Record<string, string> = {
   ].join("; "),
 };
 
-/**
- * Apply security headers to a response.
- */
-function applySecurityHeaders(response: NextResponse): NextResponse {
-  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
-    response.headers.set(key, value);
-  }
+function applySecurityHeaders(response: NextResponse, pathname: string): NextResponse {
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(key, value);
+  if (isRouteWithin(pathname, "/api/auth")) response.headers.set("Cache-Control", "private, no-store");
   return response;
 }
 
 /**
  * Next.js 16 proxy function (replaces middleware).
- * - Rate limits all /api/* routes
+ * - Rate limits all /api/* routes through the shared database bucket
  * - Adds security headers to every response
  */
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
   const method = request.method;
 
-  // www and the .vercel.app production alias 308 to the apex (pages only;
-  // see lib/canonical-host.ts for what is exempt and why).
   const canonicalUrl = canonicalHostRedirect(
     request.headers.get("host") ?? request.nextUrl.host,
     pathname,
     request.nextUrl.search,
     method,
   );
-  if (canonicalUrl) {
-    return applySecurityHeaders(NextResponse.redirect(canonicalUrl, 308));
-  }
+  if (canonicalUrl) return applySecurityHeaders(NextResponse.redirect(canonicalUrl, 308), pathname);
 
-  // Rate limit API routes
   if (pathname.startsWith("/api")) {
     const ip = getClientIp(request.headers);
     const endpointType = getEndpointType(pathname, method);
-    const result = rateLimit(ip, endpointType);
+    let result: RateLimitResult;
+    try {
+      result = await sharedRateLimit(ip, endpointType);
+    } catch (error) {
+      logger.error("Shared rate limiter unavailable", error);
+      if (endpointType === "read" || endpointType === "session") {
+        result = rateLimit(ip, endpointType);
+      } else {
+        const unavailable = NextResponse.json(
+          { error: "Request validation is temporarily unavailable", retryAfter: 30 },
+          { status: 503, headers: { "Retry-After": "30" } },
+        );
+        return applySecurityHeaders(unavailable, pathname);
+      }
+    }
 
     if (!result.allowed) {
-      const rateLimitResponse = NextResponse.json(
+      const limited = NextResponse.json(
         { error: "Too many requests", retryAfter: result.retryAfter },
-        { status: 429 }
+        { status: 429 },
       );
-      rateLimitResponse.headers.set("Retry-After", String(result.retryAfter));
-      return applySecurityHeaders(rateLimitResponse);
+      limited.headers.set("Retry-After", String(result.retryAfter));
+      return applySecurityHeaders(limited, pathname);
     }
   }
 
@@ -101,13 +96,10 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const session = token ? await verifyCurrentSessionToken(token) : null;
   let requestHeaders: Headers | undefined;
   if (token && !session) {
-    // Email/Google recovery must work even when the browser holds a revoked
-    // cookie. Remove it before the route can read it; don't overwrite a fresh
-    // callback Set-Cookie in the response.
     if (isRouteWithin(pathname, "/api") && !isRouteWithin(pathname, "/api/auth")) {
       const denied = NextResponse.json({ error: "Session expired. Please sign in again." }, { status: 401 });
       denied.cookies.delete("session");
-      return applySecurityHeaders(denied);
+      return applySecurityHeaders(denied, pathname);
     }
     requestHeaders = new Headers(request.headers);
     const remainingCookies = (requestHeaders.get("cookie") || "").split(";")
@@ -118,26 +110,21 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const needsAdmin = isRouteWithin(pathname, "/api/admin");
   const needsOperator = isRouteWithin(pathname, "/api/operator");
   if (needsAdmin || needsOperator) {
-    if (!session) return applySecurityHeaders(NextResponse.json({ error: "Unauthorized" }, { status: 401 }));
+    if (!session) return applySecurityHeaders(NextResponse.json({ error: "Unauthorized" }, { status: 401 }), pathname);
     if ((needsAdmin && session.role !== "admin") ||
       (needsOperator && session.role !== "operator" && session.role !== "admin")) {
-      return applySecurityHeaders(NextResponse.json({ error: "Forbidden" }, { status: 403 }));
+      return applySecurityHeaders(NextResponse.json({ error: "Forbidden" }, { status: 403 }), pathname);
     }
   }
 
   const response = requestHeaders ? NextResponse.next({ request: { headers: requestHeaders } }) : NextResponse.next();
   if (token && !session && !isRouteWithin(pathname, "/api/auth")) response.cookies.delete("session");
 
-
-  // Dynamic public pages retain Next.js no-store headers so booking readiness is not cached at the CDN.
-
-  return applySecurityHeaders(response);
+  return applySecurityHeaders(response, pathname);
 }
 
 export const config = {
   matcher: [
-    // API route parameters can end in image extensions; they still need auth
-    // revocation, role checks and rate limiting before the handler runs.
     "/api/:path*",
     "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],

@@ -18,7 +18,7 @@ it("serves only the fields a public page renders, never outreach or import bookk
     outreachNotes: "left voicemail", tripadvisorUrl: "https://tripadvisor.example.invalid",
   };
   expect(publicListingTypeData(stored)).toEqual({
-    hours: ["Mon 9-5"], source: "google-places", unclaimed: true, category: "tourist_attraction",
+    hours: ["Mon 9-5"], source: "google-places", unclaimed: true, category: "tourist_attraction", googleTypes: ["point_of_interest"],
   });
   expect(JSON.stringify(publicListingTypeData(stored))).not.toMatch(/example\.invalid|Sweep|emailSource|googlePlaceId/);
 });

@@ -61,6 +61,22 @@ it("removes and restores Spa pins through its filter and All without losing the 
   expect(visibleTypes()).toEqual(["spa", "tour"]); expect(button("Spa & Wellness").getAttribute("aria-pressed")).toBe("true");
 });
 
+it("hides Bookable when no listing is eligible even if a price is present", async () => {
+  const pricedButUnavailable = { ...fixture("tour"), priceAmount: "100", bookingEligible: false };
+  await act(async () => root.render(<CaribbeanMap listings={[pricedButUnavailable]} activeIsland="grenada" />));
+  await act(async () => state.maps[0].emit("style.load"));
+  expect(button("Bookable")).toBeUndefined();
+});
+
+it("filters Bookable on actual eligibility rather than price", async () => {
+  const eligible = { ...fixture("spa"), bookingEligible: true };
+  const pricedButUnavailable = { ...fixture("tour"), priceAmount: "100", bookingEligible: false };
+  await act(async () => root.render(<CaribbeanMap listings={[eligible, pricedButUnavailable]} activeIsland="grenada" />));
+  await act(async () => state.maps[0].emit("style.load"));
+  await act(async () => button("Bookable").click());
+  expect(visibleTypes()).toEqual(["spa"]);
+});
+
 it("converts EUR map labels and compares mixed-currency prices in the same currency", async () => {
   localStorage.setItem("vakaygo_currency", "CAD");
   localStorage.setItem("vakaygo_exchange_rates", JSON.stringify({ rates: { USD: 1, EUR: 0.8, CAD: 1.6 }, updatedAt: Date.now(), source: "synthetic" }));

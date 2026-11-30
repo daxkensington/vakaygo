@@ -20,6 +20,8 @@ type Photo = MediaItem;
 export function PhotoGallery({ photos, title, type = "tour" }: { photos: Photo[]; title: string; type?: string }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [mobileIndex, setMobileIndex] = useState(0);
+  const mobileTouchStartX = useRef(0);
 
   const modalRef = useRef<HTMLDivElement>(null);
   useFocusTrap(modalRef, modalOpen);
@@ -81,16 +83,24 @@ export function PhotoGallery({ photos, title, type = "tour" }: { photos: Photo[]
 
   return (
     <>
-      {/* Mobile: full-width swipeable photos. Desktop: a filled layout for each photo count. */}
+      {/* Mobile shows one photo at a time; desktop shows the complete grid. */}
       <div className="mx-auto max-w-7xl px-6 mb-8">
-        <div className={`flex snap-x snap-mandatory gap-2 overflow-x-auto rounded-3xl h-[280px] sm:h-[360px] md:h-[480px] md:grid md:overflow-hidden ${displayPhotos.length === 1 ? "md:grid-cols-1" : displayPhotos.length === 2 ? "md:grid-cols-2" : displayPhotos.length === 5 ? "md:grid-cols-4 md:grid-rows-2" : "md:grid-cols-2 md:grid-rows-2"}`}>
+        <div
+          className={`relative rounded-3xl h-[280px] sm:h-[360px] md:h-[480px] md:grid md:gap-2 md:overflow-hidden ${displayPhotos.length === 1 ? "md:grid-cols-1" : displayPhotos.length === 2 ? "md:grid-cols-2" : displayPhotos.length === 5 ? "md:grid-cols-4 md:grid-rows-2" : "md:grid-cols-2 md:grid-rows-2"}`}
+          onTouchStart={(event) => { mobileTouchStartX.current = event.touches[0].clientX; }}
+          onTouchEnd={(event) => {
+            const distance = event.changedTouches[0].clientX - mobileTouchStartX.current;
+            if (Math.abs(distance) < 50) return;
+            setMobileIndex((current) => (current + (distance < 0 ? 1 : -1) + proxiedPhotos.length) % proxiedPhotos.length);
+          }}
+        >
           {displayPhotos.map((photo, index) => (
             <div
               key={photo.id}
               role="button"
               tabIndex={0}
-              aria-label={index === 0 ? "Open photos of " + title : "Open photo " + (index + 1) + " of " + title}
-              className={`relative cursor-pointer w-full shrink-0 snap-center md:w-auto ${index === 0 && displayPhotos.length === 5 ? "md:col-span-2 md:row-span-2" : index === 0 && displayPhotos.length === 3 ? "md:row-span-2" : ""}`}
+              aria-label={index === 0 ? `Open photos of ${title}` : `Open photo ${index + 1} of ${title}${index === 4 && proxiedPhotos.length > 5 ? `, +${proxiedPhotos.length - 5} more photos` : ""}`}
+              className={`${index === mobileIndex ? "block" : "hidden"} md:block relative h-full w-full cursor-pointer overflow-hidden rounded-3xl md:rounded-none ${index === 0 && displayPhotos.length === 5 ? "md:col-span-2 md:row-span-2" : index === 0 && displayPhotos.length === 3 ? "md:row-span-2" : ""}`}
               onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openModal(index); } }}
               onClick={() => openModal(index)}
             >
@@ -106,14 +116,17 @@ export function PhotoGallery({ photos, title, type = "tour" }: { photos: Photo[]
                 className="absolute inset-0 hover:opacity-95 transition-opacity"
                 iconSize={index === 0 ? 56 : 32}
                 priority={index === 0}
-                sizes={displayPhotos.length === 1 ? "100vw" : "(max-width: 768px) 100vw, 50vw"}
+                sizes={displayPhotos.length === 1 ? "100vw" : index === 0 ? "(max-width: 768px) 100vw, 50vw" : "(max-width: 768px) 100vw, 25vw"}
               />}
               {index === 4 && proxiedPhotos.length > 5 && <div className="absolute inset-0 bg-black/70 flex items-center justify-center"><span className="text-white font-semibold text-lg">+{proxiedPhotos.length - 5} more</span></div>}
-              {proxiedPhotos.length > 1 && <span aria-hidden="true" className="absolute bottom-3 right-3 rounded-full bg-navy-900/70 px-2.5 py-1 text-xs font-semibold text-white md:hidden">{index + 1} / {proxiedPhotos.length}</span>}
             </div>
           ))}
+          {proxiedPhotos.length > 1 && <>
+            <button type="button" aria-label="Previous photo in gallery" onClick={() => setMobileIndex((current) => (current - 1 + proxiedPhotos.length) % proxiedPhotos.length)} className="absolute left-3 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-navy-900/70 text-white md:hidden"><ChevronLeft size={22} /></button>
+            <button type="button" aria-label="Next photo in gallery" onClick={() => setMobileIndex((current) => (current + 1) % proxiedPhotos.length)} className="absolute right-3 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-navy-900/70 text-white md:hidden"><ChevronRight size={22} /></button>
+          </>}
         </div>
-        {displayPhotos.length > 1 && <p className="mt-2 text-xs text-navy-400 md:hidden">Swipe to see photos. Tap a photo to open the gallery.</p>}
+        {displayPhotos.length > 1 && <p className="mt-2 text-xs text-navy-400 md:hidden">Photo {mobileIndex + 1} of {proxiedPhotos.length}. Swipe or use the arrows. Tap a photo to open the gallery.</p>}
       </div>
 
       {/* Fullscreen Modal */}
