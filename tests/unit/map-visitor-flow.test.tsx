@@ -92,7 +92,7 @@ it("progressively displays the first page while later pages load and preserves i
   await render();
   expect(container.querySelector("[data-map]")).not.toBeNull();
   expect(container.querySelectorAll("[data-map] p")).toHaveLength(250);
-  expect(container.textContent).toContain("250 locations loaded");
+  expect(container.textContent).toContain("250 loaded");
   expect(container.querySelector('[role="region"]')?.getAttribute("aria-busy")).toBe("true");
   await act(async () => pending.resolve(Response.json({ error: "Synthetic later page failure" }, { status: 503 })));
   expect(container.querySelectorAll("[data-map] p")).toHaveLength(250);

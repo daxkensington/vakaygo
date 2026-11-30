@@ -6,6 +6,7 @@ import { getImageUrl } from "@/lib/image-utils";
 import { publicDirectoryListings } from "@/server/public-listing-eligibility";
 import { publicListingTypeData } from "@/lib/listing-public-data";
 import { unconfirmedVisitorFacts } from "@/server/concierge-factual-status";
+import { stripTemplatedDescription } from "@/lib/listing-seo";
 
 // ─── Types ──────────────────────────────────────────────────────
 type SearchParams = {
@@ -235,7 +236,7 @@ export async function getListingDetails(params: ListingDetailsParams) {
     slug: listing.slug,
     type: listing.type,
     headline: listing.headline,
-    description: listing.description,
+    description: stripTemplatedDescription(listing.description) || null,
     address: listing.address,
     parish: listing.parish,
     visitorFacts: unconfirmedVisitorFacts(),

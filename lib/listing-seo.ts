@@ -160,18 +160,24 @@ export function buildListingTitle(name: string, location: string, hook: string):
 }
 
 const TEMPLATED_SENTENCES = [
-  // "Highly regarded by visitors with a 4.6/5 rating across 120 reviews."
   /\s*Highly regarded by visitors with a [0-9.]+\/5 rating across [0-9,]+ reviews?\.?/gi,
-  // "Claim this listing on VakayGo to manage availability, photos, and direct bookings with 0% guest fees."
   /\s*Claim this listing on VakayGo to manage [^.]*\./gi,
+  /\s*[^.!?]+\boffers authentic [^.!?]+\bexperiences? in [^.!?]+, guided by seasoned local professionals who know [^.!?]+ inside and out\.?/gi,
+  /\s*It is a convenient choice for guests exploring [^.!?]+\.?/gi,
+  /,\s*it is a convenient choice for guests exploring .+?\.(?=\s|$)/gi,
 ];
 
-/** The description without the restated Google rating and the claim pitch. Everything else is kept. */
+const TEMPLATED_REPLACEMENTS: [RegExp, string][] = [
+  [/\bis a popular restaurant & local dining\b/gi, "is a restaurant & local dining"],
+];
+
+/** Removes known generated claims while retaining factual and operator-written descriptions. */
 export function stripTemplatedDescription(text: string | null | undefined): string {
   if (!text) return "";
   let out = text;
   for (const pattern of TEMPLATED_SENTENCES) out = out.replace(pattern, "");
-  return out.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  for (const [pattern, replacement] of TEMPLATED_REPLACEMENTS) out = out.replace(pattern, replacement);
+  return out.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim().replace(/[\s,;]+$/, "");
 }
 
 export function clipMetaDescription(raw: string, maxLength = 158): string {

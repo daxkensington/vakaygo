@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
-import { displayedHeadline, isGenericDirectoryHeadline, isNaturalPublicPlace, listingRatingSource, ratingCountLabel } from "@/lib/listing-display";
+import { displayedHeadline, isGenericDirectoryHeadline, isNaturalPublicPlace, isPublicAttraction, listingRatingSource, ratingCountLabel } from "@/lib/listing-display";
 import { displayedGuestCapacity, guestCountOptions, localDateInputValue, resolveListingGuestCapacity } from "@/lib/listing-capacity";
 import { stayFitsGuests } from "@/server/listing-capacity";
 import { listingRatingIsGoogleSql, listingReviewSourceSql } from "@/server/listing-review-source";
@@ -118,6 +118,13 @@ describe("public places", () => {
     expect(isNaturalPublicPlace({ googleTypes: "natural_feature" })).toBe(false);
     expect(isNaturalPublicPlace({})).toBe(false);
     expect(isNaturalPublicPlace(null)).toBe(false);
+  });
+
+  it("distinguishes public attractions from operators that also have a business place type", () => {
+    expect(isPublicAttraction({ googleTypes: ["tourist_attraction", "point_of_interest"] })).toBe(true);
+    expect(isPublicAttraction({ googleTypes: ["natural_feature", "point_of_interest"] })).toBe(true);
+    expect(isPublicAttraction({ googleTypes: ["tourist_attraction", "travel_agency"] })).toBe(false);
+    expect(isPublicAttraction({ googleTypes: ["restaurant", "tourist_attraction"] })).toBe(false);
   });
 });
 

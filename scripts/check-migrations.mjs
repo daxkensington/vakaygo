@@ -12,7 +12,11 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { neon } from "@neondatabase/serverless";
+import nextEnv from "@next/env";
 import { compareMigrations, describeDrift } from "../lib/migration-state.ts";
+
+const { loadEnvConfig } = nextEnv;
+loadEnvConfig(process.cwd());
 
 const FOLDER = path.join(import.meta.dirname, "..", "drizzle", "migrations");
 

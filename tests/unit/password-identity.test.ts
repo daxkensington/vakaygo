@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
-  rows: [] as Record<string, unknown>[], compare: vi.fn(), setCookie: vi.fn(),
+  rows: [] as Record<string, unknown>[], compare: vi.fn(), setCookie: vi.fn(), sharedLimit: vi.fn(),
 }));
+vi.mock("@/server/shared-rate-limit", () => ({ sharedRateLimit: mocks.sharedLimit }));
 vi.mock("@neondatabase/serverless", () => ({ neon: vi.fn() }));
 vi.mock("drizzle-orm/neon-http", () => ({
   drizzle: () => ({ select: () => ({ from: () => ({ where: () => ({ limit: async () => mocks.rows }) }) }) }),
@@ -12,7 +13,7 @@ vi.mock("@/lib/logger", () => ({ logger: { error: vi.fn() } }));
 import { verifyCredentials } from "@/server/auth";
 import { POST } from "@/app/api/auth/signin/route";
 
-beforeEach(() => { mocks.rows = []; mocks.compare.mockReset(); mocks.setCookie.mockReset(); });
+beforeEach(() => { mocks.rows = []; mocks.compare.mockReset(); mocks.setCookie.mockReset(); mocks.sharedLimit.mockReset().mockResolvedValue({ allowed: true, remaining: 4, retryAfter: 0 }); });
 describe("verified password sign-in", () => {
   const base = { id: "u", email: "owner@example.com", name: "Owner", role: "operator", passwordHash: "stored", totpEnabled: false, sessionVersion: 7 };
   it("does not accept a password installed before email proof", async () => {
@@ -38,6 +39,15 @@ describe("verified password sign-in", () => {
     const response = await POST(new Request("https://example.com/api/auth/signin", { method: "POST", body: JSON.stringify({ email: base.email, password: "owner-password" }) }));
     expect(response.status).toBe(401);
     expect((await response.json()).requires2fa).toBe(true);
+    expect(mocks.setCookie).not.toHaveBeenCalled();
+  });
+  it("applies the shared per-account limit before checking credentials", async () => {
+    mocks.sharedLimit.mockResolvedValue({ allowed: false, remaining: 0, retryAfter: 42 });
+    const response = await POST(new Request("https://example.com/api/auth/signin", { method: "POST", body: JSON.stringify({ email: " OWNER@example.com ", password: "attacker-password" }) }));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("42");
+    expect(mocks.sharedLimit).toHaveBeenCalledWith("account:owner@example.com", "auth");
+    expect(mocks.compare).not.toHaveBeenCalled();
     expect(mocks.setCookie).not.toHaveBeenCalled();
   });
 });

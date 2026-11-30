@@ -35,8 +35,8 @@ export function Header() {
     if (!announcements || !header) return;
     let previous = -1;
     const updateTop = () => {
-      // Banners remain in document flow. Only their visible portion offsets
-      // the fixed header, including stacked or wrapped banners on mobile.
+      // In-flow account banners offset the fixed header. Floating promotions
+      // have no layout height and therefore do not move the page or header.
       const top = Math.max(0, announcements.getBoundingClientRect().bottom);
       if (top === previous) return;
       previous = top;

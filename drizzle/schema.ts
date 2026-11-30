@@ -8,6 +8,7 @@ import {
   boolean,
   timestamp,
   decimal,
+  doublePrecision,
   date,
   json,
   uuid,
@@ -1387,3 +1388,9 @@ export const usageBudgetCounters = pgTable("usage_budget_counters", {
   units: integer("units").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [primaryKey({ columns: [t.day, t.feature, t.bucket] })]);
+
+export const rateLimitBuckets = pgTable("rate_limit_buckets", {
+  bucketKey: text("bucket_key").primaryKey(),
+  tokens: doublePrecision("tokens").notNull(),
+  lastRefill: timestamp("last_refill", { withTimezone: true }).notNull().defaultNow(),
+});

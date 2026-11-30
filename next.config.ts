@@ -23,6 +23,7 @@ const EXPLORE_QUERY_KEYS = [
 ];
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   // The home directory also has a lockfile. Without an explicit root, Next
   // treats C:\Users\ianwe as the app and cannot resolve this project's CSS.
   turbopack: { root: process.cwd() },
@@ -32,11 +33,12 @@ const nextConfig: NextConfig = {
   htmlLimitedBots: /.*/,
   images: {
     qualities: [75, 80],
+    formats: ["image/avif", "image/webp"],
     // Listing photos are immutable Blob objects (new photo = new URL), so
     // cache each optimised variant for 31 days. Fewer breakpoints = fewer
     // transformations billed per source image.
     minimumCacheTTL: 2678400,
-    deviceSizes: [640, 828, 1200, 1920],
+    deviceSizes: [400, 640, 828, 1200, 1920],
     imageSizes: [96, 200, 400],
     remotePatterns: [
       { protocol: "https", hostname: "images.unsplash.com" },

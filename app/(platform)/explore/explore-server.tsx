@@ -68,7 +68,7 @@ export function describe(f: ListingFilters, islandName: string | null) {
   };
   const description = f.type
     ? `Compare ${nouns[f.type]} ${where ? `in ${where}` : "across 34 Caribbean, Latin American, and Mediterranean destinations"} on VakayGo. Browse business details, photos and location information.`
-    : `Explore stays, tours, dining, events and local guides ${where ? `in ${where}` : "across 34 Caribbean, Latin American, and Mediterranean destinations"}. Browse listing information by destination and category on VakayGo.`;
+    : `Explore stays, tours, dining and local guides ${where ? `in ${where}` : "across 34 destinations"}. Compare public listing information on VakayGo.`;
   return { title, description };
 }
 

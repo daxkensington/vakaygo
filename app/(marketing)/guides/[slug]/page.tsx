@@ -9,6 +9,7 @@ import { eq, and, ne, desc } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { buildGuideArticleJsonLd, guideBylineName } from "@/lib/guide-byline";
+import { clipMetaDescription } from "@/lib/page-metadata";
 
 // ISR: rebuilt in the background at most hourly, so new posts/listings
 // show up without a deploy.
@@ -51,7 +52,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 
   const title = post.metaTitle || post.title;
-  const description = post.metaDescription || post.excerpt || `Read ${post.title} on VakayGo`;
+  const description = clipMetaDescription(post.metaDescription || post.excerpt || `Read ${post.title} on VakayGo`);
 
   return {
     title,

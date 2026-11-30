@@ -1,3 +1,5 @@
+import { isPublicAttraction } from "@/lib/listing-display";
+
 const BASE = "https://vakaygo.com";
 export function safeWebUrl(value: unknown, allowRelative = false): string | undefined {
   if (typeof value !== "string" || !value.trim()) return undefined;
@@ -17,11 +19,13 @@ export type StructuredListing = {
 export function listingStructuredData(listing: StructuredListing) {
   const td = listing.typeData || {};
   const url = BASE + "/" + listing.islandSlug + "/" + listing.slug;
-  // These are business/directory records. An event without a verified schedule
-  // is not an Event rich result; imported ratings and unverified offers are omitted.
+  const publicAttraction = isPublicAttraction(td);
+  const entityId = url + (publicAttraction ? "#place" : "#business");
+  // An event without a verified schedule is not an Event rich result;
+  // imported ratings and unverified offers are omitted.
   const types: Record<string, string> = { stay: "LodgingBusiness", dining: "Restaurant", spa: "HealthAndBeautyBusiness" };
   const entity: Record<string, unknown> = {
-    "@type": types[listing.type] || "LocalBusiness", "@id": url + "#business",
+    "@type": publicAttraction ? "TouristAttraction" : types[listing.type] || "LocalBusiness", "@id": entityId,
     name: listing.title, url, description: listing.description || undefined,
     address: { "@type": "PostalAddress", streetAddress: listing.address || undefined,
       addressLocality: listing.parish || listing.islandName, addressCountry: listing.islandCountry },
@@ -36,6 +40,6 @@ export function listingStructuredData(listing: StructuredListing) {
   if (listing.type === "dining" && typeof td.cuisineType === "string") entity.servesCuisine = td.cuisineType;
   return { "@context": "https://schema.org", "@graph": [entity, {
     "@type": "WebPage", "@id": url + "#webpage", url, name: listing.title + " in " + listing.islandName,
-    mainEntity: { "@id": url + "#business" }, isPartOf: { "@id": BASE + "/#website" },
+    mainEntity: { "@id": entityId }, isPartOf: { "@id": BASE + "/#website" },
   }] };
 }

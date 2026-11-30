@@ -6,7 +6,7 @@ import { ClaimFinder } from "@/components/business/claim-finder";
 import { Search, BadgeCheck, PencilLine, ArrowRight } from "lucide-react";
 export const metadata: Metadata = {
   title: { absolute: "Claim Your Business Listing for Free | VakayGo" },
-  description: "Find your business across 34 Caribbean, Latin American, and Mediterranean destinations, claim your listing for free, manage your profile and take bookings through VakayGo once setup is complete.",
+  description: "Find and claim your business listing for free across 34 destinations. Verify ownership, manage your profile, and complete setup for bookings on VakayGo.",
   alternates: { canonical: "https://vakaygo.com/for-businesses" },
   openGraph: { title: "Your business. Your story. Your listing on VakayGo.", description: "Find your listing, verify ownership through a trusted business contact and manage your profile for free. Finish setup to take bookings and payouts through VakayGo.", url: "https://vakaygo.com/for-businesses" },
 };

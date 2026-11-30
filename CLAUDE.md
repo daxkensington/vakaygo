@@ -97,8 +97,8 @@ When adding a new type, update: schema enum, all UI type configs (listing-card, 
 ## Build Gotchas
 
 - **Several statically prerendered pages (e.g. `/islands`) query the DB at build time**, so `npm run build` needs a real `DATABASE_URL`. `app/sitemap.ts` alone degrades to static routes when it is unset. For local builds use the Neon `vercel-preview` branch (`br-broad-lake-am17nibq`) — the same copy-on-write branch Vercel previews use. The old `ci-test` branch is archived. CI builds against its own throwaway Postgres service.
-- **mapbox-gl is ~1.73 MB.** It's lazy-loaded only on `/explore`, `/map`, and listing detail pages. Never import map components into homepage/landing — it regresses LCP.
-- **CSP uses `unsafe-inline`/`unsafe-eval`** because nonce-based CSP forces all pages into dynamic rendering (kills CDN caching for 7k+ listings). Mitigation: experimental SRI in `next.config.ts`.
+- **mapbox-gl is ~1.73 MB.** It's lazy-loaded only on `/explore`, `/map`, and listing detail pages; listing maps wait until they approach the viewport. Never import map components into homepage/landing — it regresses LCP.
+- **CSP uses `unsafe-inline` in production** because nonce-based CSP forces all pages into dynamic rendering (kills CDN caching for 7k+ listings). `unsafe-eval` is development-only. SRI remains disabled because Vercel compression changed bundle bytes and broke hydration.
 - **Don't reintroduce:** `next-auth`, `@auth/drizzle-adapter`, `superjson`, `leaflet`, `react-leaflet` — all removed as dead deps.
 
 ## Cron Jobs (vercel.json)

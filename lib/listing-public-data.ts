@@ -10,7 +10,7 @@
  */
 const PUBLIC_TYPE_DATA_KEYS: ReadonlySet<string> = new Set([
   // Opening hours and what kind of place it is
-  "hours", "category", "cuisineType", "cuisine", "cuisines", "serves", "menu", "priceLevel",
+  "hours", "category", "googleTypes", "cuisineType", "cuisine", "cuisines", "serves", "menu", "priceLevel",
   // Stays
   "amenities", "facilities", "propertyType", "property_type", "bedrooms", "bathrooms", "maxGuests",
   // Tours, excursions, events

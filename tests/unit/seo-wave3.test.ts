@@ -13,7 +13,7 @@ import {
   stripTemplatedDescription,
 } from "@/lib/listing-seo";
 import { exploreFacetOwnedByHub, EXPLORE_SEO_LABELS } from "@/lib/listing-filters";
-import { HOMEPAGE_DESCRIPTION, HOMEPAGE_TITLE, staticPageMetadata } from "@/lib/page-metadata";
+import { clipMetaDescription, HOMEPAGE_DESCRIPTION, HOMEPAGE_TITLE, staticPageMetadata } from "@/lib/page-metadata";
 import { LLMS_DESTINATION_DIRECTORY } from "@/lib/llms-full";
 import { destinationStructuredData } from "@/lib/destination-structured-data";
 import { breadcrumbName } from "@/components/ui/breadcrumbs";
@@ -98,7 +98,7 @@ describe("listing titles", () => {
 describe("templated listing descriptions", () => {
   it("removes the restated Google rating and the claim pitch, and keeps the rest", () => {
     const text = "Dive Grenada runs reef and wreck dives from Grand Anse. Highly regarded by visitors with a 4.8/5 rating across 1,204 reviews. It is a convenient choice for guests exploring Grenada. Claim this listing on VakayGo to manage availability, photos, and direct bookings with 0% guest fees.";
-    expect(stripTemplatedDescription(text)).toBe("Dive Grenada runs reef and wreck dives from Grand Anse. It is a convenient choice for guests exploring Grenada.");
+    expect(stripTemplatedDescription(text)).toBe("Dive Grenada runs reef and wreck dives from Grand Anse.");
     expect(stripTemplatedDescription("Written by the owner.")).toBe("Written by the owner.");
     expect(stripTemplatedDescription(null)).toBe("");
     expect(stripTemplatedDescription("Highly regarded by visitors with a 5/5 rating across 3 reviews.")).toBe("");
@@ -130,6 +130,15 @@ describe("templated listing descriptions", () => {
     expect(beachDesc).toMatch(/^Where is Mongoose Beach\?/);
     expect(beachDesc.length).toBeLessThanOrEqual(158);
   });
+
+  it("removes unsupported generated expertise and popularity claims without removing location facts", () => {
+    expect(stripTemplatedDescription("Quadirikiri Cave offers authentic guided tour & sightseeing experiences in Savaneta, Aruba, guided by seasoned local professionals who know Aruba inside and out. Located at Arikok National Park, Savaneta, Aruba, it is a convenient choice for guests exploring Savaneta, Aruba."))
+      .toBe("Located at Arikok National Park, Savaneta, Aruba");
+    expect(stripTemplatedDescription("DADS is a popular restaurant & local dining in Nassau, serving dinner."))
+      .toBe("DADS is a restaurant & local dining in Nassau, serving dinner.");
+    expect(stripTemplatedDescription("Our certified local guides have operated since 1998."))
+      .toBe("Our certified local guides have operated since 1998.");
+  });
 });
 
 describe("explore landings and hubs", () => {
@@ -154,6 +163,12 @@ describe("page metadata and structured data", () => {
     expect(meta.openGraph).toMatchObject({ url: "https://vakaygo.com/contact", title: "Contact us | VakayGo", description: "Contact the VakayGo team." });
     expect(meta.robots).toBeUndefined();
     expect(staticPageMetadata("/gift-cards", "Gift cards", "VakayGo gift cards.", { noindex: true }).robots).toEqual({ index: false, follow: true });
+  });
+  it("clips long descriptions at a word boundary without changing short copy", () => {
+    const long = `Plan an unforgettable trip ${"with helpful local details ".repeat(10)}`;
+    expect(clipMetaDescription(long).length).toBeLessThanOrEqual(158);
+    expect(clipMetaDescription(long).endsWith("…")).toBe(true);
+    expect(clipMetaDescription("Contact the VakayGo team.")).toBe("Contact the VakayGo team.");
   });
   it("keeps emoji out of breadcrumb names", () => {
     expect(breadcrumbName("🇩🇲 Dominica")).toBe("Dominica");

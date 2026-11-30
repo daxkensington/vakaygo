@@ -98,6 +98,7 @@ export default function MapPage() {
           if (cursor && cursors.has(cursor)) throw new Error("Map paging did not advance");
           if (cursor) cursors.add(cursor);
           setLoad({ key: loadKey, status: cursor ? "loading" : "ready", listings: [...collected.values()], totalCount });
+          if (cursor) await Promise.resolve();
         } while (cursor && current && !controller.signal.aborted);
       } catch {
         if (current && !controller.signal.aborted) setLoad({ key: loadKey, status: "error", listings: [...collected.values()], totalCount });
@@ -116,8 +117,8 @@ export default function MapPage() {
         <div className="flex min-w-0 max-w-full flex-1 flex-wrap items-center gap-2 sm:flex-none">
           <MapIcon size={18} className="text-gold-700" />
           <h1 className="text-sm font-semibold text-navy-700">Destination Map</h1>
-          <span className="text-xs text-navy-400 bg-cream-100 px-2 py-0.5 rounded-full font-medium" aria-live="polite">
-            {loading ? (listings.length ? `${listings.length} locations loaded — loading more…` : "Loading...") : failed ? (listings.length ? `${listings.length} locations loaded — more unavailable` : "Listings unavailable") : `${listings.length} mapped listings`}
+          <span className="shrink-0 whitespace-nowrap text-xs text-navy-400 bg-cream-100 px-2 py-0.5 rounded-full font-medium" aria-live="polite">
+            {loading ? (listings.length ? `${listings.length} loaded — more…` : "Loading...") : failed ? (listings.length ? `${listings.length} loaded — limited` : "Listings unavailable") : `${listings.length} mapped listings`}
           </span>
         </div>
 
@@ -158,7 +159,7 @@ export default function MapPage() {
       </div>
 
       {/* Full-height map */}
-      <div className="relative flex-1 min-h-0" role="region" aria-label={`${islandName} listing map`} aria-busy={loading}>
+      <div className="relative flex-1 min-h-[420px] md:min-h-0" role="region" aria-label={`${islandName} listing map`} aria-busy={loading}>
         {failed && <div role="alert" className={`${listings.length ? "absolute inset-x-4 top-4 z-30 rounded-xl border bg-white p-4 shadow-lg" : "h-full flex flex-col items-center justify-center gap-4 px-6 text-center bg-cream-50"} text-navy-600`}><p>{listings.length ? "Some map locations could not be loaded. The locations already loaded are still available." : "Map listings could not be loaded. Please try again."}</p><button type="button" onClick={() => setRetryAttempt(value => value + 1)} className="mt-2 rounded-xl bg-gold-700 px-5 py-3 font-semibold text-white hover:bg-gold-800">Try loading map listings again</button></div>}
         {listings.length > 0 ? <CaribbeanMap
           listings={listings}

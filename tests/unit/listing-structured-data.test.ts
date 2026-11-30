@@ -13,6 +13,12 @@ describe("server-rendered directory structured data", () => {
     const text = JSON.stringify(data);
     expect(text).not.toMatch(/"Event"|startDate|offers|InStock|aggregateRating|GeoCoordinates/);
   });
+  it("uses TouristAttraction for public landmarks without business place types", () => {
+    const data = listingStructuredData({ ...listing, type: "tour", typeData: { googleTypes: ["tourist_attraction", "point_of_interest"] } });
+    expect(data["@graph"][0]).toMatchObject({ "@type": "TouristAttraction", "@id": "https://vakaygo.com/barbados/business#place" });
+    expect(data["@graph"][1].mainEntity).toEqual({ "@id": "https://vakaygo.com/barbados/business#place" });
+    expect(listingStructuredData({ ...listing, type: "tour", typeData: { googleTypes: ["tourist_attraction", "travel_agency"] } })["@graph"][0]["@type"]).toBe("LocalBusiness");
+  });
   it("escapes closing-script injection while keeping the JSON data intact", () => {
     const value = { name: "</script><script>alert(1)</script>" };
     const serialized = serializeJsonLd(value);

@@ -15,7 +15,7 @@ interface RateLimitConfig {
   windowMs: number;
 }
 
-interface RateLimitResult {
+export interface RateLimitResult {
   allowed: boolean;
   remaining: number;
   retryAfter: number; // seconds until next token available

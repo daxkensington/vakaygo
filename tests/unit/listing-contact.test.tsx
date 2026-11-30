@@ -56,10 +56,18 @@ describe("public business contact", () => {
     expect(container.textContent).toContain("Online bookings and payments are currently unavailable");
     expect(container.textContent).toContain("Claiming a listing does not enable bookings or payments");
     expect(container.textContent).not.toMatch(/Protected by VakayGo|VakayGo Guarantee|protected bookings|notify you|instant booking/);
-    expect(container.textContent).toContain("Direct operator contact details");
+    expect(container.textContent).toContain("direct operator contact details");
+    expect(container.textContent).not.toContain("after a confirmed, paid VakayGo booking");
     expect(container.querySelector("a")?.getAttribute("href")).toBe(`/auth/signup?role=operator&claim=${listingId}`);
     expect(container.querySelector("form, input, button")).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("uses visitor guidance for public attractions without a business claim or inquiry", async () => {
+    await render(<ContactInfo listingId={listingId} unclaimed publicAttraction typeData={{ hours: ["Monday: 9am–5pm"] }} />);
+    expect(container.textContent).toContain("Visitor information and hours");
+    expect(container.textContent).toContain("Check official sources");
+    expect(container.querySelector("a, form, input, button")).toBeNull();
   });
 
   it("omits unsafe destinations and malformed contact data while retaining valid hours", async () => {

@@ -3,14 +3,18 @@ import { NextRequest } from "next/server";
 import { unstable_doesMiddlewareMatch as unstable_doesProxyMatch } from "next/experimental/testing/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ currentSession: vi.fn() }));
+const state = vi.hoisted(() => ({ currentSession: vi.fn(), sharedLimit: vi.fn() }));
 vi.mock("@/server/session-validation", () => ({ verifyCurrentSessionToken: state.currentSession }));
+vi.mock("@/server/shared-rate-limit", () => ({ sharedRateLimit: state.sharedLimit }));
 vi.mock("@/lib/rate-limit", () => ({ getClientIp: () => "offline", getEndpointType: () => "api", rateLimit: () => ({ allowed: true }) }));
 vi.mock("@/lib/env", () => ({}));
 import { config, proxy } from "@/proxy";
 import { canonicalHostRedirect } from "@/lib/canonical-host";
 
-beforeEach(() => { state.currentSession.mockReset().mockResolvedValue(null); });
+beforeEach(() => {
+  state.currentSession.mockReset().mockResolvedValue(null);
+  state.sharedLimit.mockReset().mockResolvedValue({ allowed: true, remaining: 10, retryAfter: 0 });
+});
 
 describe("canonicalHostRedirect", () => {
   it.each([

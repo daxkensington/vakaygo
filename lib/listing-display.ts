@@ -101,3 +101,11 @@ export function isNaturalPublicPlace(typeData: { googleTypes?: unknown } | null 
   if (!types.includes("natural_feature")) return false;
   return !types.some((type) => BUSINESS_PLACE_TYPES.has(type));
 }
+
+/** A landmark or natural place without a business place type; availability inquiries do not apply. */
+export function isPublicAttraction(typeData: { googleTypes?: unknown } | null | undefined): boolean {
+  if (isNaturalPublicPlace(typeData)) return true;
+  const raw = typeData?.googleTypes;
+  const types = Array.isArray(raw) ? raw.filter((value): value is string => typeof value === "string") : [];
+  return types.includes("tourist_attraction") && !types.some((type) => BUSINESS_PLACE_TYPES.has(type));
+}
