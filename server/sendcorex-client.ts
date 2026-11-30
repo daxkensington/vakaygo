@@ -34,18 +34,27 @@ export class SendcorexClient {
   }
   async verifySetup(from: string, webhookId: string): Promise<void> {
     const domain = from.split("@")[1]?.toLowerCase();
+    if (!domain) throw new SendcorexError("sendcorex_domain_unverified", false);
+    if (!webhookId.trim() || webhookId.length > 128 || /[\r\n]/.test(webhookId)) {
+      throw new SendcorexError("sendcorex_webhook_unverified", false);
+    }
     const result = await this.command("domain", "list_domains");
     if (!Array.isArray(result.domains) || !result.domains.some(value => {
       const d = object(value);
       return d.domain === domain && d.validated === true && d.has_dkim === true && d.has_spf === true && d.has_dmarc === true && d.has_return_path === true && d.dkim_key_size === 2048 && d.dkim_deprecated === false;
     })) throw new SendcorexError("sendcorex_domain_unverified");
-    // Current vendor reference documents this read-only endpoint. Failure or
-    // missing scope holds sending; do not substitute an undocumented endpoint.
-    const hooks = await this.request("https://graph.sendcorex.com/v3.0/webhooks");
-    if (hooks.success !== true || !Array.isArray(hooks.webhooks) || !hooks.webhooks.some(value => {
-      const h = object(value);
-      return h.id === webhookId && h.webhookUrl === "https://vakaygo.com/api/webhooks/sendcorex" && h.isActive === true && h.events === null && h.failed === 0;
-    })) throw new SendcorexError("sendcorex_webhook_unverified");
+    // Sendcorex V4 Graph retired GET https://graph.sendcorex.com/v3.0/webhooks
+    // (webhooks are dashboard-only). Verify live V1 Graph feedback readiness
+    // here; live callback delivery is verified via signed proof rows in
+    // outreach_webhook_proofs for the configured webhook ID and secret hash.
+    const feedback = await this.command("feedback", "list_feedback", { limit: 1 });
+    if (!Array.isArray(feedback.events) || feedback.events.length > 1 || typeof feedback.has_more !== "boolean") {
+      throw new SendcorexError("sendcorex_feedback_incomplete");
+    }
+    const emptyInitialFeed = feedback.events.length === 0 && !feedback.has_more && feedback.next_cursor === null;
+    if (!emptyInitialFeed && (typeof feedback.next_cursor !== "string" || !feedback.next_cursor || feedback.next_cursor.length > 2048)) {
+      throw new SendcorexError("sendcorex_feedback_incomplete");
+    }
   }
   async send(input: { from: string; to: string; subject: string; html: string; unsubscribe: string }): Promise<string> {
     const to = normalizeOutreachRecipient(input.to);
@@ -92,6 +101,9 @@ export function parseSendcorexLog(log: Json, recipient: string, now = new Date()
   if (normalizeOutreachRecipient(log.to) !== recipient) throw new InvalidOutreachEvent();
   // A generic bounced log does not distinguish hard and soft bounces. Only
   // explicit hard-bounce feedback establishes a recipient-wide bounce block.
+  // Conservative tradeoff: a hard bounce observed via both logs and feedback
+  // also records failed_at until a coordinated SQL/migration change excludes
+  // bounced attempts from soft-failure holds.
   const types: Record<string, string> = { delivered: "email.delivered", bounced: "email.failed", spam: "email.failed", rate_limited: "email.failed" };
   const type = types[String(log.status)];
   if (!type) return null;

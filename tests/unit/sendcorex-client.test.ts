@@ -62,14 +62,83 @@ describe("Sendcorex transport", () => {
     fetcher.mockResolvedValue(response(command("get_logs", { logs: [{ id: "wrong", to: recipient }] })));
     await expect(client.logs([id])).rejects.toThrow("sendcorex_logs_mismatch");
   });
-  it("checks the exact domain and active all-event webhook, without requiring root MX changes", async () => {
+  it("verifies the exact 2048-bit domain and active V1 Graph feedback feed without calling retired /v3.0/webhooks", async () => {
     const domain = { domain: "vakaygo.com", validated: true, has_dkim: true, has_spf: true, has_dmarc: true, has_return_path: true, has_mx: false, dkim_key_size: 2048, dkim_deprecated: false };
-    const hook = { id: "wh_fixture", webhookUrl: "https://vakaygo.com/api/webhooks/sendcorex", isActive: true, events: null, failed: 0 };
-    const fetcher = vi.fn().mockResolvedValueOnce(response(command("list_domains", { domains: [domain] }))).mockResolvedValueOnce(response({ success: true, webhooks: [hook] }));
-    await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), fetcher).verifySetup(input.from, "wh_fixture")).resolves.toBeUndefined();
-    for (const change of [{ isActive: false }, { webhookUrl: "https://wrong.invalid" }, { id: "wrong" }, { events: ["delivered"] }, { failed: 1 }]) {
-      fetcher.mockResolvedValueOnce(response(command("list_domains", { domains: [domain] }))).mockResolvedValueOnce(response({ success: true, webhooks: [{ ...hook, ...change }] }));
-      await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), fetcher).verifySetup(input.from, "wh_fixture")).rejects.toThrow("sendcorex_webhook_unverified");
+    const emptyFeedback = { events: [], has_more: false, next_cursor: null };
+    const activeFeedback = { events: [{ email_id: id, recipient, kind: "bounce_soft", at: "2026-10-21T06:00:00.000Z" }], has_more: true, next_cursor: "cursor_1" };
+
+    for (const feedback of [emptyFeedback, activeFeedback]) {
+      const fetcher = vi.fn()
+        .mockResolvedValueOnce(response(command("list_domains", { domains: [domain] })))
+        .mockResolvedValueOnce(response(command("list_feedback", feedback)));
+      await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), fetcher).verifySetup(input.from, "wh_fixture")).resolves.toBeUndefined();
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+        "https://g.sendcorex.com/v1/domain",
+        "https://g.sendcorex.com/v1/feedback",
+      ]);
+      expect(fetcher.mock.calls.some(([url]) => String(url).includes("graph.sendcorex.com") || String(url).includes("/v3.0/webhooks"))).toBe(false);
+      expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ commands: [{ command: "list_feedback", args: { limit: 1 } }] });
+    }
+  });
+  it("fails closed in verifySetup when domain, webhookId, list_domains, or list_feedback verification fails", async () => {
+    const domain = { domain: "vakaygo.com", validated: true, has_dkim: true, has_spf: true, has_dmarc: true, has_return_path: true, has_mx: false, dkim_key_size: 2048, dkim_deprecated: false };
+
+    // Missing or malformed webhookId / sender domain fails before network requests.
+    const unusedFetcher = vi.fn();
+    for (const badWebhookId of ["", "   ", "wh_bad\r\nid", "x".repeat(129)]) {
+      await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), unusedFetcher).verifySetup(input.from, badWebhookId))
+        .rejects.toMatchObject({ code: "sendcorex_webhook_unverified", uncertain: false });
+    }
+    await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), unusedFetcher).verifySetup("invalid-sender", "wh_fixture"))
+      .rejects.toMatchObject({ code: "sendcorex_domain_unverified", uncertain: false });
+    expect(unusedFetcher).not.toHaveBeenCalled();
+
+    // Unverified or weak domain fails closed without querying feedback.
+    for (const change of [
+      { domain: "other.com" }, { validated: false }, { has_dkim: false }, { has_spf: false },
+      { has_dmarc: false }, { has_return_path: false }, { dkim_key_size: 1024 }, { dkim_deprecated: true },
+    ]) {
+      const fetcher = vi.fn().mockResolvedValueOnce(response(command("list_domains", { domains: [{ ...domain, ...change }] })));
+      await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), fetcher).verifySetup(input.from, "wh_fixture"))
+        .rejects.toMatchObject({ code: "sendcorex_domain_unverified" });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
+
+    // list_domains failure (HTTP error or HTTP-200 command error) fails closed.
+    const domainHttpErr = vi.fn().mockResolvedValueOnce(response({ error: "unauthorized" }, 403));
+    await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), domainHttpErr).verifySetup(input.from, "wh_fixture"))
+      .rejects.toMatchObject({ code: "sendcorex_request_rejected" });
+    const domainCmdErr = vi.fn().mockResolvedValueOnce(response({ type: "SUCCESS", results: [{ command: "list_domains", type: "ERROR", code: "MISSING_SCOPE" }] }));
+    await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), domainCmdErr).verifySetup(input.from, "wh_fixture"))
+      .rejects.toMatchObject({ code: "sendcorex_command_rejected" });
+
+    // list_feedback failure (HTTP error, HTTP-200 command error, or malformed response) fails closed.
+    const fbHttpErr = vi.fn()
+      .mockResolvedValueOnce(response(command("list_domains", { domains: [domain] })))
+      .mockResolvedValueOnce(response({ error: "unavailable" }, 503));
+    await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), fbHttpErr).verifySetup(input.from, "wh_fixture"))
+      .rejects.toMatchObject({ code: "sendcorex_request_rejected" });
+    const fbCmdErr = vi.fn()
+      .mockResolvedValueOnce(response(command("list_domains", { domains: [domain] })))
+      .mockResolvedValueOnce(response({ type: "SUCCESS", results: [{ command: "list_feedback", type: "ERROR", code: "MISSING_SCOPE" }] }));
+    await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), fbCmdErr).verifySetup(input.from, "wh_fixture"))
+      .rejects.toMatchObject({ code: "sendcorex_command_rejected" });
+
+    for (const badFeedback of [
+      { events: "bad", has_more: false, next_cursor: null },
+      { events: [{}, {}], has_more: true, next_cursor: "cursor_1" },
+      { events: [], has_more: "no", next_cursor: null },
+      { events: [], has_more: true, next_cursor: null },
+      { events: [{}], has_more: false, next_cursor: null },
+      { events: [], has_more: false, next_cursor: "" },
+      { events: [], has_more: false, next_cursor: "c".repeat(2049) },
+    ]) {
+      const fetcher = vi.fn()
+        .mockResolvedValueOnce(response(command("list_domains", { domains: [domain] })))
+        .mockResolvedValueOnce(response(command("list_feedback", badFeedback)));
+      await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), fetcher).verifySetup(input.from, "wh_fixture"))
+        .rejects.toMatchObject({ code: "sendcorex_feedback_incomplete" });
     }
   });
 });

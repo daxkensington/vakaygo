@@ -54,25 +54,49 @@ source, recipient country, lawful basis and dated policy reference using
 country's legal requirements. Resend still requires explicit opt-in.
 
 Configure server-only `SENDCOREX_API_KEY`, `SENDCOREX_WEBHOOK_SECRET` (at least
-32 characters) and `SENDCOREX_WEBHOOK_ID`. The key needs the six evaluation
-scopes plus **View Webhooks & Deliveries** for readiness inspection. Store the key
-only in server-side configuration and the credential vault.
-Register `https://vakaygo.com/api/webhooks/sendcorex` for all events, then verify
-a real signed event against the deployed receiver before enabling the campaign.
+32 characters), `SENDCOREX_WEBHOOK_ID` and `OUTREACH_FROM_ADDRESS`. Store the
+key only in server-side configuration and the credential vault.
+Register `https://vakaygo.com/api/webhooks/sendcorex` in the Sendcorex dashboard
+for all events, then verify a real signed event against the deployed receiver
+before enabling the campaign.
 The receiver checks the HMAC-SHA256 of the original body, bounds the payload,
 deduplicates events and binds their recipient hash and provider ID to an attempt.
 Do not reuse a Resend signing secret or log any API/signing secret.
 
-Readiness requires a verified 2048-bit sender domain and an exact, active,
-all-event webhook without failed deliveries, plus a durable signed-callback
-proof for the configured webhook ID and signing-key hash. A configured secret
-alone cannot enable sending. Current vendor docs use
-`https://g.sendcorex.com/v1/domain`, `/v1/logs`, `/v1/feedback` and the older
-`https://graph.sendcorex.com/v3.0/webhooks` metadata endpoint. The latter must
-pass live acceptance; an unavailable/deprecated endpoint fails closed. Never
-guess an alternative or treat an HTTP-200 command error as success.
+Sendcorex V4 Graph retired `GET https://graph.sendcorex.com/v3.0/webhooks`
+(now returning `404`; webhooks are dashboard-managed). Live readiness therefore
+verifies:
+- A validated 2048-bit sender domain (DKIM, SPF, DMARC, return-path, and
+  non-deprecated 2048-bit DKIM) via active V1 Graph
+  `POST https://g.sendcorex.com/v1/domain` (`list_domains`).
+- Active V1 Graph feedback feed availability and scope via
+  `POST https://g.sendcorex.com/v1/feedback` (`list_feedback`, `limit: 1`).
+- Required server configuration (`SENDCOREX_API_KEY`, `SENDCOREX_WEBHOOK_ID`,
+  32+ character `SENDCOREX_WEBHOOK_SECRET`, and `OUTREACH_FROM_ADDRESS`) plus a
+  durable signed-callback proof row in `outreach_webhook_proofs` for the
+  configured webhook ID and signing-key hash. A configured secret alone cannot
+  enable sending.
 
-Delivery logs reconcile accepted IDs and recipients. The feedback feed starts
+Any V1 Graph error, HTTP-200 command error, unverified domain, malformed
+feedback response, or missing signed-callback proof fails closed. Telemetry
+refreshes record the safe machine `SendcorexError.code` (for example,
+`sendcorex_domain_unverified`, `sendcorex_live_webhook_unverified`,
+`sendcorex_feedback_incomplete`, or `sendcorex_failure_review_required`) into
+`outreach_campaign_control.health_reason` and hold alerts, falling back to
+`provider_telemetry_unavailable` for non-`SendcorexError` failures without
+logging secrets or PII. Never guess an undocumented endpoint or treat an
+HTTP-200 command error as success.
+
+Delivery logs (`POST https://g.sendcorex.com/v1/logs`) reconcile accepted IDs
+and recipients. Because `get_logs` reports only a generic `bounced` status
+without distinguishing hard vs. soft bounces, `parseSendcorexLog()`
+conservatively maps `bounced` to `email.failed` so soft bounces never trigger
+irreversible recipient-wide suppression while still marking the attempt
+resolved; explicit `bounce_hard` feedback (or signed `bounced` webhooks)
+records `email.bounced` and global suppression. As a conservative consequence,
+an attempt observed via both `get_logs` (`bounced`) and hard-bounce feedback
+sets both `bounced_at` and `failed_at` and counts toward both hold thresholds
+until a coordinated migration updates the SQL hold gates. The feedback feed starts
 at its 90-day retention boundary and pages through hard/soft bounces, blocks,
 drops and complaints. Its database cursor advances with a compare-and-swap
 only after all events are durable; interruptions replay safely. Five pages

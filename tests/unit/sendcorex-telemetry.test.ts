@@ -96,6 +96,17 @@ describe("Sendcorex reconciliation", () => {
     await expect(refreshSendcorexTelemetry("hello@vakaygo.com")).rejects.toThrow("sendcorex_live_webhook_unverified");
     expect(mocks.logs).not.toHaveBeenCalled(); expect(mocks.command).not.toHaveBeenCalled();
   });
+  it("fails closed before network or database work when webhook ID or secret is missing", async () => {
+    vi.stubEnv("SENDCOREX_WEBHOOK_ID", "");
+    await expect(refreshSendcorexTelemetry("hello@vakaygo.com")).rejects.toMatchObject({ code: "sendcorex_unconfigured", uncertain: false });
+    vi.stubEnv("SENDCOREX_WEBHOOK_ID", "wh_fixture");
+    vi.stubEnv("SENDCOREX_WEBHOOK_SECRET", "too-short");
+    await expect(refreshSendcorexTelemetry("hello@vakaygo.com")).rejects.toMatchObject({ code: "sendcorex_unconfigured", uncertain: false });
+    expect(mocks.verify).not.toHaveBeenCalled();
+    expect(mocks.query).not.toHaveBeenCalled();
+    expect(mocks.logs).not.toHaveBeenCalled();
+    expect(mocks.command).not.toHaveBeenCalled();
+  });
 });
 
 describe("Sendcorex signed route", () => {
