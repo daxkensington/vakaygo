@@ -2,11 +2,16 @@
 
 import { Analytics } from "@vercel/analytics/next";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { GoogleAnalytics } from "@/components/analytics/google-analytics";
 
 const CONSENT_COOKIE = "vakaygo_analytics_consent";
 const CONSENT_MAX_AGE = 60 * 60 * 24 * 180;
+
+export function isAdminAnalyticsPath(pathname: string | null | undefined): boolean {
+  return pathname === "/admin" || Boolean(pathname?.startsWith("/admin/"));
+}
 
 type ConsentStatus = "pending" | "accepted" | "rejected";
 type ConsentContextValue = {
@@ -25,6 +30,8 @@ function savedConsent(): ConsentStatus | null {
 }
 
 export function AnalyticsConsentProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const adminRoute = isAdminAnalyticsPath(pathname);
   const [status, setStatus] = useState<ConsentStatus>("pending");
   const [ready, setReady] = useState(false);
   const [visible, setVisible] = useState(true);
@@ -64,7 +71,7 @@ export function AnalyticsConsentProvider({ children }: { children: React.ReactNo
   return (
     <ConsentContext.Provider value={{ status, ready, accept, reject, openSettings }}>
       {children}
-      {visible && (
+      {visible && (!adminRoute || expanded) && (
         <section id="cookie-preferences" aria-label="Cookie preferences" className="fixed inset-x-3 bottom-3 z-[110] mx-auto max-w-2xl rounded-2xl border border-cream-200 bg-white p-5 text-navy-700 shadow-2xl sm:p-6">
           <h2 className="text-xl font-bold">Your privacy choices</h2>
           <p className="mt-2 text-sm leading-relaxed text-navy-500">
@@ -100,8 +107,9 @@ function useAnalyticsConsent() {
 }
 
 export function AnalyticsGate() {
+  const pathname = usePathname();
   const { ready, status } = useAnalyticsConsent();
-  if (!ready || status !== "accepted") return null;
+  if (!ready || status !== "accepted" || isAdminAnalyticsPath(pathname)) return null;
   return <>{process.env.VERCEL === "1" && <Analytics />}<GoogleAnalytics /></>;
 }
 

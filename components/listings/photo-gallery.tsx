@@ -99,7 +99,7 @@ export function PhotoGallery({ photos, title, type = "tour" }: { photos: Photo[]
               key={photo.id}
               role="button"
               tabIndex={0}
-              aria-label={`Open photo ${index + 1} of ${title}${index === 4 && proxiedPhotos.length > 5 ? `, +${proxiedPhotos.length - 5} more photos` : ""}`}
+              aria-label={index === 0 ? `Open photos of ${title}` : `Open photo ${index + 1} of ${title}${index === 4 && proxiedPhotos.length > 5 ? `, +${proxiedPhotos.length - 5} more photos` : ""}`}
               className={`${index === mobileIndex ? "block" : "hidden"} md:block relative h-full w-full cursor-pointer overflow-hidden rounded-3xl md:rounded-none ${index === 0 && displayPhotos.length === 5 ? "md:col-span-2 md:row-span-2" : index === 0 && displayPhotos.length === 3 ? "md:row-span-2" : ""}`}
               onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openModal(index); } }}
               onClick={() => openModal(index)}

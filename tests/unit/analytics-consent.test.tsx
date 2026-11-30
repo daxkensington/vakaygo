@@ -2,6 +2,8 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+const nav = vi.hoisted(() => ({ pathname: "/" as string | null }));
+vi.mock("next/navigation", () => ({ usePathname: () => nav.pathname }));
 vi.mock("@/components/analytics/google-analytics", () => ({ GoogleAnalytics: () => React.createElement("div", { "data-testid": "ga4" }) }));
 vi.mock("@vercel/analytics/next", () => ({ Analytics: () => React.createElement("div", { "data-testid": "vercel-analytics" }) }));
 import { AnalyticsConsentProvider, AnalyticsGate, CookieSettingsButton } from "@/components/analytics/analytics-consent";
@@ -12,6 +14,7 @@ const cookieName = "vakaygo_analytics_consent";
 const button = (text: string) => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === text)!;
 
 beforeEach(() => {
+  nav.pathname = "/";
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   document.cookie = `${cookieName}=; Path=/; Max-Age=0`;
@@ -75,4 +78,19 @@ it("keeps settings open when opened before the stored choice finishes hydrating"
   await act(async () => { for (const callback of pending) callback(); });
   expect(container.textContent).toContain("Your privacy choices");
   expect(button("Reject analytics")).toBeDefined();
+});
+
+it("suppresses the floating consent banner and optional analytics on /admin routes", async () => {
+  nav.pathname = "/admin/outreach";
+  document.cookie = `${cookieName}=accepted; Path=/`;
+  await render();
+  expect(container.textContent).not.toContain("Your privacy choices");
+  expect(container.querySelector('[data-testid="ga4"]')).toBeNull();
+
+  document.cookie = `${cookieName}=; Path=/; Max-Age=0`;
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await render();
+  expect(container.textContent).not.toContain("Your privacy choices");
+  expect(container.querySelector('[data-testid="ga4"]')).toBeNull();
 });
