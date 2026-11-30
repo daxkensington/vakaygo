@@ -6,12 +6,15 @@ import { recordOutreachProviderEvent } from "@/server/outreach-tracking";
 import { SendcorexClient, SendcorexError, parseSendcorexFeedback, parseSendcorexLog, sendcorexEventId } from "@/server/sendcorex-client";
 
 export async function refreshSendcorexTelemetry(from: string): Promise<void> {
+  const webhookId = env.SENDCOREX_WEBHOOK_ID || "";
+  const webhookSecret = env.SENDCOREX_WEBHOOK_SECRET || "";
+  if (!webhookId.trim() || webhookSecret.length < 32) throw new SendcorexError("sendcorex_unconfigured", false);
   const sql = neon(env.DATABASE_URL);
   const client = new SendcorexClient(env.SENDCOREX_API_KEY || "", AbortSignal.timeout(20_000));
-  await client.verifySetup(from, env.SENDCOREX_WEBHOOK_ID || "");
+  await client.verifySetup(from, webhookId);
   const proofs = await sql.query(`SELECT provider FROM outreach_webhook_proofs
     WHERE provider='sendcorex' AND webhook_id=$1 AND secret_hash=$2`,
-  [env.SENDCOREX_WEBHOOK_ID, createHash("sha256").update(env.SENDCOREX_WEBHOOK_SECRET || "").digest("hex")]);
+  [webhookId, createHash("sha256").update(webhookSecret).digest("hex")]);
   if (proofs.length !== 1) throw new SendcorexError("sendcorex_live_webhook_unverified");
   const pending = await sql.query(`SELECT id,recipient,provider_email_id FROM outreach_email_attempts
     WHERE provider='sendcorex' AND campaign_key=$1 AND provider_email_id IS NOT NULL AND accepted_at>now()-interval '7 days'

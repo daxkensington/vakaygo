@@ -11,6 +11,7 @@ const REQUIRED_EVENTS = ["email.sent", "email.delivered", "email.bounced", "emai
 const CAMPAIGN_ORIGIN = "https://vakaygo.com";
 const PROVIDER_METADATA_PAGE_LIMIT = 100;
 const PROVIDER_METADATA_MAX_PAGES = 5;
+const SAFE_SENDCOREX_REASON = /^sendcorex_[a-z0-9_]{1,54}$/;
 type ProviderMetadata = { id: string; name?: string; status?: string; endpoint?: string };
 
 async function providerGet(path: string, signal: AbortSignal) {
@@ -99,7 +100,12 @@ export async function refreshOutreachTelemetry(): Promise<{ ready: boolean; reas
         await sql.query("UPDATE outreach_email_attempts SET last_polled_at=now() WHERE id=$1::uuid AND provider='resend'", [attempt.id]);
       }
       }
-    } catch { reasons.push("provider_telemetry_unavailable"); }
+    } catch (error) {
+      const reason = error instanceof SendcorexError && SAFE_SENDCOREX_REASON.test(error.code)
+        ? error.code
+        : "provider_telemetry_unavailable";
+      reasons.push(reason);
+    }
   }
   const ready = reasons.length === 0;
   // Compare selected provider: health from one provider never enables another.

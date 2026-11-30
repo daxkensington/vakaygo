@@ -307,6 +307,91 @@ describe("provider telemetry and historical blocks", () => {
     expect(result.reasons).toContain("provider_telemetry_unavailable");
     expect(JSON.stringify(result).includes("private")).toBe(false);
   });
+  it("verifies Sendcorex telemetry via V1 Graph and signed webhook proofs without calling /v3.0/webhooks", async () => {
+    mocks.prerequisites.mockReturnValue({ ...ready(), provider: "sendcorex" });
+    vi.stubEnv("SENDCOREX_API_KEY", "fixture-sendcorex-no-network");
+    vi.stubEnv("SENDCOREX_WEBHOOK_ID", "wh_fixture");
+    vi.stubEnv("SENDCOREX_WEBHOOK_SECRET", "fixture-secret-with-more-than-thirty-two-characters");
+    const verifiedDomain = { domain: "vakaygo.com", validated: true, has_dkim: true, has_spf: true, has_dmarc: true, has_return_path: true, dkim_key_size: 2048, dkim_deprecated: false };
+    mocks.fetch.mockImplementation((url: string, init?: RequestInit) => {
+      const cmd = JSON.parse(String(init?.body || "{}")).commands?.[0]?.command;
+      if (url === "https://g.sendcorex.com/v1/domain" && cmd === "list_domains") {
+        return response({ type: "SUCCESS", results: [{ command: "list_domains", type: "SUCCESS", data: { domains: [verifiedDomain] } }] });
+      }
+      if (url === "https://g.sendcorex.com/v1/feedback" && cmd === "list_feedback") {
+        return response({ type: "SUCCESS", results: [{ command: "list_feedback", type: "SUCCESS", data: { events: [], has_more: false, next_cursor: null } }] });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+    mocks.query.mockImplementation((text: string) => {
+      if (text.startsWith("SELECT provider FROM outreach_webhook_proofs")) return [{ provider: "sendcorex" }];
+      return [];
+    });
+    const result = await refreshOutreachTelemetry();
+    expect(result).toEqual({ ready: true, reasons: [] });
+    expect(mocks.fetch.mock.calls.some(([url]) => String(url).includes("/v3.0/webhooks"))).toBe(false);
+    const healthWrite = mocks.query.mock.calls.find(([text]) => text.startsWith("UPDATE outreach_campaign_control"));
+    expect(healthWrite?.[1]).toEqual([true, "provider_metadata_verified", "sendcorex"]);
+  });
+  it.each([
+    { label: "unverified domain", scenario: "domain", expectedCode: "sendcorex_domain_unverified" },
+    { label: "missing live webhook proof", scenario: "proof", expectedCode: "sendcorex_live_webhook_unverified" },
+    { label: "failure review hold", scenario: "failure_hold", expectedCode: "sendcorex_failure_review_required" },
+    { label: "rejected feedback command", scenario: "feedback_error", expectedCode: "sendcorex_command_rejected" },
+  ])("preserves specific safe SendcorexError.code ($expectedCode) for $label instead of opaque provider_telemetry_unavailable", async ({ scenario, expectedCode }) => {
+    mocks.prerequisites.mockReturnValue({ ...ready(), provider: "sendcorex" });
+    vi.stubEnv("SENDCOREX_API_KEY", "fixture-sendcorex-no-network");
+    vi.stubEnv("SENDCOREX_WEBHOOK_ID", "wh_fixture");
+    vi.stubEnv("SENDCOREX_WEBHOOK_SECRET", "fixture-secret-with-more-than-thirty-two-characters");
+    const verifiedDomain = { domain: "vakaygo.com", validated: true, has_dkim: true, has_spf: true, has_dmarc: true, has_return_path: true, dkim_key_size: 2048, dkim_deprecated: false };
+    mocks.fetch.mockImplementation((url: string, init?: RequestInit) => {
+      const cmd = JSON.parse(String(init?.body || "{}")).commands?.[0]?.command;
+      if (url === "https://g.sendcorex.com/v1/domain" && cmd === "list_domains") {
+        const domains = scenario === "domain" ? [{ ...verifiedDomain, validated: false }] : [verifiedDomain];
+        return response({ type: "SUCCESS", results: [{ command: "list_domains", type: "SUCCESS", data: { domains } }] });
+      }
+      if (url === "https://g.sendcorex.com/v1/feedback" && cmd === "list_feedback") {
+        if (scenario === "feedback_error") {
+          return response({ type: "SUCCESS", results: [{ command: "list_feedback", type: "ERROR", code: "MISSING_SCOPE" }] });
+        }
+        return response({ type: "SUCCESS", results: [{ command: "list_feedback", type: "SUCCESS", data: { events: [], has_more: false, next_cursor: null } }] });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+    mocks.query.mockImplementation((text: string) => {
+      if (text.startsWith("SELECT provider FROM outreach_webhook_proofs")) return scenario === "proof" ? [] : [{ provider: "sendcorex" }];
+      if (text.startsWith("SELECT 1 AS held")) return scenario === "failure_hold" ? [{ held: 1 }] : [];
+      if (text.startsWith("UPDATE outreach_campaign_control")) return [{ wasReady: true, wasEnabled: true }];
+      return [];
+    });
+    const result = await refreshOutreachTelemetry();
+    expect(result).toEqual({ ready: false, reasons: [expectedCode] });
+    const healthWrite = mocks.query.mock.calls.find(([text]) => text.startsWith("UPDATE outreach_campaign_control"));
+    expect(healthWrite?.[1]).toEqual([false, expectedCode, "sendcorex"]);
+    expect(mocks.alert).toHaveBeenCalledWith({ kind: "health_hold", reasons: [expectedCode], adminUrl: "https://vakaygo.com/admin/outreach" });
+  });
+  it("falls back to provider_telemetry_unavailable for non-SendcorexError failures during Sendcorex refresh without leaking secrets", async () => {
+    mocks.prerequisites.mockReturnValue({ ...ready(), provider: "sendcorex" });
+    vi.stubEnv("SENDCOREX_API_KEY", "fixture-sendcorex-no-network");
+    vi.stubEnv("SENDCOREX_WEBHOOK_ID", "wh_fixture");
+    vi.stubEnv("SENDCOREX_WEBHOOK_SECRET", "fixture-secret-with-more-than-thirty-two-characters");
+    const verifiedDomain = { domain: "vakaygo.com", validated: true, has_dkim: true, has_spf: true, has_dmarc: true, has_return_path: true, dkim_key_size: 2048, dkim_deprecated: false };
+    mocks.fetch.mockImplementation((url: string, init?: RequestInit) => {
+      const cmd = JSON.parse(String(init?.body || "{}")).commands?.[0]?.command;
+      if (url === "https://g.sendcorex.com/v1/domain" && cmd === "list_domains") {
+        return response({ type: "SUCCESS", results: [{ command: "list_domains", type: "SUCCESS", data: { domains: [verifiedDomain] } }] });
+      }
+      return response({ type: "SUCCESS", results: [{ command: "list_feedback", type: "SUCCESS", data: { events: [], has_more: false, next_cursor: null } }] });
+    });
+    mocks.query.mockImplementation((text: string) => {
+      if (text.startsWith("SELECT provider FROM outreach_webhook_proofs")) throw new Error("postgres://private:secret@host/db");
+      return [];
+    });
+    const result = await refreshOutreachTelemetry();
+    expect(result).toEqual({ ready: false, reasons: ["provider_telemetry_unavailable"] });
+    expect(JSON.stringify(result)).not.toContain("private");
+    expect(JSON.stringify(result)).not.toContain("secret");
+  });
   it("preserves recipient-wide historical suppression while returning only its hash", async () => {
     expect(await preserveCampaignSuppression(" Business@audit.invalid ", "bounce")).toBe(createHash("sha256").update("business@audit.invalid").digest("hex"));
     expect(mocks.suppress).toHaveBeenCalledWith("business@audit.invalid", "bounce");
