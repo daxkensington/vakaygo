@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }));
 const issue = vi.hoisted(() => vi.fn());
+const ops = vi.hoisted(() => ({ sendOpsAlert: vi.fn(async (input: Record<string, unknown>) => ({ sent: true, channel: "telegram", key: input.key })) }));
+vi.mock("@/server/ops-alert", () => ops);
 vi.mock("@/lib/logger", () => ({ logger }));
 vi.mock("@/server/inquiry-answer", () => ({ issueInquiryAnswerUrl: issue }));
 vi.mock("@/server/usage-budget", () => ({ consumeUsageBudget: vi.fn(async () => ({ allowed: true, durable: true })) }));
@@ -179,6 +181,7 @@ describe("sending one text", () => {
     expect(h.ran(SMS_SUPPRESS_PHONE_SQL)[0][1]).toEqual(["17845550100", "twilio_21610"]);
     expect(h.ran(SMS_FINISH_SQL)[0][1]).toEqual([inquiryId, "skipped:recipient_opted_out", null, "sending"]);
     expect(h.ran(SMS_SENT_PHONE_SQL)).toHaveLength(0);
+    expect(ops.sendOpsAlert).not.toHaveBeenCalled();
   });
 
   it.each([21211, 21614])("suppresses a number that can never take a text (Twilio %s)", async code => {
@@ -196,6 +199,25 @@ describe("sending one text", () => {
     expect(h.ran(SMS_RELEASE_PHONE_SQL)).toHaveLength(1);
     expect(h.ran(SMS_SUPPRESS_PHONE_SQL)).toHaveLength(0);
     expect(h.ran(SMS_FINISH_SQL)[0][1]).toEqual([inquiryId, "failed:twilio_21408", null, "sending"]);
+  });
+
+  it("tells the owner's phone when Twilio refuses, with the setting to change and no number", async () => {
+    const h = harness();
+    h.send.mockRejectedValueOnce(Object.assign(new Error("region not enabled"), { code: 21408 }));
+    await processInquirySms(inquiryId, h.deps);
+    expect(ops.sendOpsAlert).toHaveBeenCalledTimes(1);
+    const alert = ops.sendOpsAlert.mock.calls[0][0] as unknown as { key: string; dedupeHours: number; lines: string[] };
+    expect(alert.key).toMatch(/^inquiry_sms_refused:21408:[a-z]{2}$/);
+    expect(alert.dedupeHours).toBe(24);
+    expect(alert.lines.join(" ")).toContain("Geo permissions");
+    expect(JSON.stringify(alert)).not.toContain("7845550100");
+  });
+
+  it("an alert that throws never changes the outcome of the text", async () => {
+    const h = harness();
+    ops.sendOpsAlert.mockRejectedValueOnce(new Error("telegram down"));
+    h.send.mockRejectedValueOnce(Object.assign(new Error("region not enabled"), { code: 21408 }));
+    expect(await processInquirySms(inquiryId, h.deps)).toEqual({ status: "failed", reason: "twilio_21408" });
   });
 
   it("treats a timeout as possibly sent: the number stays reserved and nothing is retried", async () => {

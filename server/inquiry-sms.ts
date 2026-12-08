@@ -89,6 +89,25 @@ export function inquirySmsGate(input: InquirySmsGateInput, now = new Date()): In
 
 export type InquirySmsOutcome = { status: string; reason?: string };
 
+/** One phone alert a day per Twilio code and country. Never throws. */
+async function alertTextRefused(country: string, code: number): Promise<void> {
+  try {
+    const { sendOpsAlert } = await import("@/server/ops-alert");
+    await sendOpsAlert({
+      key: `inquiry_sms_refused:${code}:${country}`.toLowerCase(), dedupeHours: 24,
+      title: "VakayGo: Twilio refused a text to a business",
+      lines: [
+        `Country ${country}, Twilio code ${code}.`,
+        code === 21408
+          ? "This country is switched off in Twilio's SMS geo permissions. Turn it on in the Twilio console (Messaging, Settings, Geo permissions)."
+          : code === 21211 || code === 21614 ? "The listed number cannot receive texts. Nothing to do."
+          : "Look the code up in Twilio's error list.",
+        "The inquiry still reached the team inbox with its WhatsApp button. This text is not retried.",
+      ],
+    });
+  } catch { /* an alert never changes the outcome */ }
+}
+
 async function finish(query: Query, inquiryId: string, from: "queued" | "sending", status: string, channel: "sms" | "email" | null = null) {
   await query(SMS_FINISH_SQL, [inquiryId, status.slice(0, 48), channel, from]);
 }
@@ -157,6 +176,8 @@ export async function processInquirySms(inquiryId: string, deps: InquirySmsDeps 
       const reason = code === 21610 ? "recipient_opted_out" : `twilio_${code}`;
       await finish(query, inquiryId, "sending", code === 21610 ? `skipped:${reason}` : `failed:${reason}`);
       logger.warn("Inquiry text refused", { inquiryId, country: gate.country, code });
+      // A refusal other than an opt-out is usually a setting only the owner can change.
+      if (code !== 21610) await alertTextRefused(gate.country, code);
       return { status: code === 21610 ? "skipped" : "failed", reason };
     }
     // A timeout or network error: the text may have gone. Keep the reservation and never retry.

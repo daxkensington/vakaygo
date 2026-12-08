@@ -156,6 +156,21 @@ export async function deliverBusinessAnswer(inquiryId: string, query: Query = de
   }
   try { await mail.sendInquiryAnswerToTeam({ inquiryId, travelerEmail: String(row.travelerEmail || ""), ...message }); }
   catch (error) { logger.error("Inquiry answer team notice failed", error); }
+  // The owner's phone: a business that answers is the one to follow up with for a claim.
+  // Business name and outcome only; nothing about the traveler.
+  try {
+    const { sendOpsAlert } = await import("@/server/ops-alert");
+    await sendOpsAlert({
+      key: `inquiry_answer:${inquiryId}`, dedupeHours: 720,
+      title: `VakayGo: ${message.listingTitle.slice(0, 80)} answered a traveler`,
+      lines: [
+        available ? "They can take the traveler." : "They are not available. The traveler was sent other options.",
+        `${message.islandName} · party of ${message.partySize}`,
+        "The traveler has been emailed the answer. Nothing is needed from you.",
+      ],
+      url: message.listingUrl, urlLabel: "Open the listing",
+    });
+  } catch { /* an alert never changes the outcome */ }
   return "sent";
 }
 

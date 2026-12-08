@@ -6,6 +6,8 @@ const mail = vi.hoisted(() => ({ sendInquiryAnswerToTraveler: vi.fn(), sendInqui
 vi.mock("@/lib/logger", () => ({ logger }));
 vi.mock("@/lib/env", () => ({ SESSION_SECRET: () => new TextEncoder().encode("unit-test-secret-of-at-least-32-characters") }));
 vi.mock("@/server/email-requests", () => mail);
+const ops = vi.hoisted(() => ({ sendOpsAlert: vi.fn(async (input: Record<string, unknown>) => ({ sent: true, channel: "telegram", key: input.key })) }));
+vi.mock("@/server/ops-alert", () => ops);
 vi.mock("@neondatabase/serverless", () => ({ neon: () => { throw new Error("tests pass their own query"); } }));
 
 import {
@@ -204,6 +206,13 @@ describe("telling the traveler", () => {
       whenText: "2027-02-12 to 2027-02-14", partySize: 7, available: true, details: "$60 each way", contact: "+1 784 555 0100", alternatives: [],
     });
     expect(mail.sendInquiryAnswerToTeam).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inquiryId, travelerEmail: "traveler@example.invalid", available: true }));
+    // The owner's phone hears about it once, with the business and outcome and nothing about the traveler.
+    expect(ops.sendOpsAlert).toHaveBeenCalledTimes(1);
+    const alert = ops.sendOpsAlert.mock.calls[0][0] as unknown as { key: string; title: string; dedupeHours: number };
+    expect(alert.key).toBe(`inquiry_answer:${inquiryId}`);
+    expect(alert.title).toBe("VakayGo: Beacon Taxi answered a traveler");
+    expect(alert.dedupeHours).toBe(720);
+    expect(JSON.stringify(alert)).not.toMatch(/traveler@example|$60|784 555/);
     expect(query.mock.calls.some(call => call[0] === ALTERNATIVES_SQL)).toBe(false);
   });
 
