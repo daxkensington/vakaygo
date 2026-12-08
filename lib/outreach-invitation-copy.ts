@@ -51,6 +51,12 @@ type Copy = {
   unsubscribeText: (url: string) => string;
   unsubscribeLink: string;
   subject: (title: string, island: string) => string;
+  inquirySubject: (title: string, island: string) => string;
+  inquiryIntro: (title: string, island: string) => string;
+  inquiryDates: (when: string) => string;
+  inquiryParty: (size: number) => string;
+  inquiryPrivacy: string;
+  inquiryReply: string;
 };
 
 const COPY: Record<InvitationLanguage, Copy> = {
@@ -72,6 +78,12 @@ const COPY: Record<InvitationLanguage, Copy> = {
     unsubscribeText: url => `To stop these listing invitations, unsubscribe here: ${url}`,
     unsubscribeLink: "Unsubscribe from these listing invitations",
     subject: (title, island) => `${title} is listed on VakayGo (${island}): free to claim`,
+    inquirySubject: (title, island) => `A traveler asked about ${title} on VakayGo (${island})`,
+    inquiryIntro: (title, island) => `A traveler sent an availability inquiry for ${title} through VakayGo, a travel marketplace where visitors look for places to stay, tours, dining and transport in ${island}.`,
+    inquiryDates: when => `Requested dates: ${when}.`,
+    inquiryParty: size => `Party size: ${size}.`,
+    inquiryPrivacy: "We have not given the traveler your contact details, and this message does not include theirs.",
+    inquiryReply: "To answer, reply to this email with your availability and prices and we will pass your reply to the traveler.",
   },
   es: {
     greeting: title => `Hola, equipo de ${title}:`,
@@ -91,6 +103,12 @@ const COPY: Record<InvitationLanguage, Copy> = {
     unsubscribeText: url => `Para no recibir más invitaciones, cancelen la suscripción aquí: ${url}`,
     unsubscribeLink: "Cancelar la suscripción a estas invitaciones",
     subject: (title, island) => `${title} aparece en VakayGo (${island}): reclámelo gratis`,
+    inquirySubject: (title, island) => `Un viajero preguntó por ${title} en VakayGo (${island})`,
+    inquiryIntro: (title, island) => `Un viajero envió una consulta de disponibilidad para ${title} a través de VakayGo, un mercado de viajes donde los visitantes buscan alojamiento, tours, restaurantes y transporte en ${island}.`,
+    inquiryDates: when => `Fechas solicitadas: ${when}.`,
+    inquiryParty: size => `Número de personas: ${size}.`,
+    inquiryPrivacy: "No le hemos dado sus datos de contacto al viajero, y este mensaje no incluye los del viajero.",
+    inquiryReply: "Para responder, contesten a este correo con su disponibilidad y precios, y le pasaremos su respuesta al viajero.",
   },
   fr: {
     greeting: title => `Bonjour à l’équipe de ${title},`,
@@ -110,13 +128,37 @@ const COPY: Record<InvitationLanguage, Copy> = {
     unsubscribeText: url => `Pour ne plus recevoir ces invitations, désinscrivez-vous ici : ${url}`,
     unsubscribeLink: "Se désinscrire de ces invitations",
     subject: (title, island) => `${title} figure sur VakayGo (${island}) : revendication gratuite`,
+    inquirySubject: (title, island) => `Un voyageur s’est renseigné sur ${title} sur VakayGo (${island})`,
+    inquiryIntro: (title, island) => `Un voyageur a envoyé une demande de disponibilité pour ${title} via VakayGo, une place de marché du voyage où les visiteurs cherchent hébergements, excursions, restaurants et transports en ${island}.`,
+    inquiryDates: when => `Dates demandées : ${when}.`,
+    inquiryParty: size => `Nombre de personnes : ${size}.`,
+    inquiryPrivacy: "Nous n’avons pas communiqué vos coordonnées au voyageur, et ce message ne contient pas les siennes.",
+    inquiryReply: "Pour répondre, répondez à cet e-mail avec vos disponibilités et vos tarifs ; nous transmettrons votre réponse au voyageur.",
   },
 };
 
 export type InvitationInput = {
   title: string; island: string; islandSlug: string; listingUrl: string | null; claimUrl: string; unsubscribeUrl: string;
   operator: string; postalAddress: string; solicitationRequired: boolean;
+  /**
+   * An open traveler inquiry for this listing. When present the invitation leads
+   * with it. Only dates and party size are passed: never the traveler's address
+   * or their free-text message.
+   */
+  inquiry?: InvitationInquiry | null;
 };
+
+export type InvitationInquiry = { startDate: string | null; endDate: string | null; partySize: number | null };
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** "2026-12-18" or "2026-12-18 – 2026-12-20"; null when the traveler gave no usable date. */
+export function inquiryWhenText(inquiry: InvitationInquiry): string | null {
+  const start = typeof inquiry.startDate === "string" && ISO_DATE.test(inquiry.startDate) ? inquiry.startDate : null;
+  if (!start) return null;
+  const end = typeof inquiry.endDate === "string" && ISO_DATE.test(inquiry.endDate) && inquiry.endDate > start ? inquiry.endDate : null;
+  return end ? `${start} – ${end}` : start;
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -129,9 +171,17 @@ export function buildInvitationMessage(input: InvitationInput): { subject: strin
   // A US-law notice is also given in English, whatever language the message is in.
   const solicitation = input.solicitationRequired
     ? [c.solicitation(input.operator), ...(language === "en" ? [] : [COPY.en.solicitation(input.operator)])] : [];
+  const inquiry = input.inquiry ?? null;
+  const when = inquiry ? inquiryWhenText(inquiry) : null;
+  const party = inquiry && Number.isInteger(inquiry.partySize) && (inquiry.partySize as number) >= 1 && (inquiry.partySize as number) <= 100
+    ? inquiry.partySize as number : null;
+  const inquiryFacts = inquiry ? [...(when ? [c.inquiryDates(when)] : []), ...(party ? [c.inquiryParty(party)] : [])].join(" ") : "";
+  const intro = inquiry ? c.inquiryIntro(title, input.island) : c.intro(title, input.island);
+  const inquiryLines = inquiry ? [...(inquiryFacts ? [inquiryFacts] : []), c.inquiryPrivacy, c.inquiryReply] : [];
   const text = [
     c.greeting(title), "",
-    c.intro(title, input.island),
+    intro,
+    ...(inquiryLines.length ? ["", ...inquiryLines] : []),
     ...(input.listingUrl ? [c.seeListing, input.listingUrl, ""] : [""]),
     c.claimText, input.claimUrl, "",
     c.free, c.inquiry, c.notConfirming, "",
@@ -145,7 +195,9 @@ export function buildInvitationMessage(input: InvitationInput): { subject: strin
   const eTitle = escapeHtml(title);
   const html = `<div lang="${language}" style="font-family:Arial,sans-serif;max-width:560px;line-height:1.6">
   <p>${escapeHtml(c.greeting(title)).replace(eTitle, `<strong>${eTitle}</strong>`)}</p>
-  <p>${escapeHtml(c.intro(title, input.island))}</p>${input.listingUrl ? `
+  <p>${escapeHtml(intro)}</p>${inquiryFacts ? `
+  <p><strong>${escapeHtml(inquiryFacts)}</strong></p>` : ""}${inquiry ? `
+  <p>${escapeHtml(c.inquiryPrivacy)} ${escapeHtml(c.inquiryReply)}</p>` : ""}${input.listingUrl ? `
   <p><a href="${escapeHtml(input.listingUrl)}">${escapeHtml(c.seeListingLink(title))}</a></p>` : ""}
   <p>${escapeHtml(c.claimLinkBefore)}<a href="${escapeHtml(input.claimUrl)}">${escapeHtml(c.claimLinkText)}</a>${escapeHtml(c.claimLinkAfter)}</p>
   <p>${escapeHtml(c.free)}</p>
@@ -157,5 +209,5 @@ export function buildInvitationMessage(input: InvitationInput): { subject: strin
   <p>${escapeHtml(input.operator)} · VakayGo<br>${escapeHtml(input.postalAddress).replace(/\r?\n/g, "<br>")}</p>
   <p><a href="${escapeHtml(input.unsubscribeUrl)}">${escapeHtml(c.unsubscribeLink)}</a></p>
 </div>`;
-  return { subject: c.subject(title, input.island), text, html, language };
+  return { subject: inquiry ? c.inquirySubject(title, input.island) : c.subject(title, input.island), text, html, language };
 }

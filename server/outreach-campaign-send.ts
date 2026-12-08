@@ -101,10 +101,13 @@ export async function refreshOutreachTelemetry(): Promise<{ ready: boolean; reas
       }
       }
     } catch (error) {
-      const reason = error instanceof SendcorexError && SAFE_SENDCOREX_REASON.test(error.code)
-        ? error.code
-        : "provider_telemetry_unavailable";
-      reasons.push(reason);
+      // Prefer the provider's own refusal (status + error code) when it is a safe
+      // machine string: "request rejected" alone left the campaign held for weeks
+      // with nothing to say whether the key, its scope or the account was the cause.
+      const reason = error instanceof SendcorexError
+        ? [error.detail, error.code].find(value => typeof value === "string" && SAFE_SENDCOREX_REASON.test(value))
+        : undefined;
+      reasons.push(reason ?? "provider_telemetry_unavailable");
     }
   }
   const ready = reasons.length === 0;

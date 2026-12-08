@@ -230,3 +230,29 @@ Retain all evidence and suppression tables. Do not redeploy the legacy invitatio
 cron as a rollback while its schedule remains active: that older code does not
 honor this release's campaign pause. Any provider/DNS cutover needs its own
 reviewed rollback plan and preserved original records.
+
+## Traveler inquiries on unclaimed listings
+
+A traveler's availability inquiry (`listing_inquiries`) reaches the business two ways.
+Neither shares the traveler's address or free-text message.
+
+1. **Email, automatic.** The inquiry route asks for the listing's one claim
+   invitation after the response is sent, through `sendBusinessInterestOutreachEmail`
+   and every gate above: reviewed permission for that listing, address and provider,
+   suppression, country policy, local business hours, one message per address. An
+   inquiry never widens a gate; it changes the copy (subject "A traveler asked
+   about …", requested dates and party size) and puts the listing first in the
+   invitation queue (`openInquirySql` in `lib/inquiry-relay.ts`: created within 30
+   days, not closed, start date not passed). The copy invites a reply to the
+   message; replies arrive at `support@vakaygo.com` and must be passed on to the
+   traveler by a person.
+2. **Phone, one tap.** Most inquired businesses list only a number. The team alert
+   carries a `wa.me` link with the request written in the destination's language
+   (dates, party size, listing link, claim link). It is built only when the country
+   code is certain: a number written with `+`/`00`, or a 10-digit number at a North
+   American Numbering Plan destination. Nothing is sent until a person presses send.
+
+When the provider refuses the health check, `outreach_campaign_control.health_reason`
+now records `sendcorex_rejected_<status>[_<provider error code>]` (for example
+`sendcorex_rejected_401_invalid_api_key`) instead of the bare
+`sendcorex_request_rejected`. The attempt ledger keeps the stable code.

@@ -439,8 +439,11 @@ export async function sendListingInquiryToTeam(params: {
   partySize: number;
   message: string;
   travelerEmail: string;
+  /** Opens WhatsApp to the business with the request already written (lib/inquiry-relay.ts). */
+  whatsappUrl?: string | null;
 }) {
   const p = params;
+  const whatsappUrl = typeof p.whatsappUrl === "string" && p.whatsappUrl.startsWith("https://wa.me/") ? p.whatsappUrl : null;
   await sendEmail({
     from: FROM,
     to: TEAM_INBOX,
@@ -448,7 +451,8 @@ export async function sendListingInquiryToTeam(params: {
     subject: `ACTION: availability inquiry — ${p.listingTitle} (${p.islandName})`,
     html: shell(
       `
-    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">A traveler asked about an <strong>unclaimed</strong> listing. This is not a booking. Try to reach the business, then reply to the traveler. The business has not received the traveler's details.</p>
+    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">A traveler asked about an <strong>unclaimed</strong> listing. This is not a booking. Try to reach the business, then reply to the traveler. The business has not received the traveler's details. If it has a reviewed email address on file it is also sent one automatic notice with the dates and party size.</p>${whatsappUrl ? `
+    <p style="margin:0 0 16px;line-height:1.6"><a href="${esc(whatsappUrl)}" style="display:inline-block;background:#1A6B6A;color:white;padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:600">Message the business on WhatsApp</a><br><span style="color:#9A9DB0;font-size:12px">Opens WhatsApp with the request already written (dates and party size only). You press send.</span></p>` : ""}
     <div style="background:#F5EDD8;border-radius:12px;padding:16px;margin-bottom:16px">
       <table style="width:100%;font-size:14px;color:#4A4F73">
         ${row("Business", link(p.listingUrl, p.listingTitle))}

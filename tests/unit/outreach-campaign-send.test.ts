@@ -370,6 +370,19 @@ describe("provider telemetry and historical blocks", () => {
     expect(healthWrite?.[1]).toEqual([false, expectedCode, "sendcorex"]);
     expect(mocks.alert).toHaveBeenCalledWith({ kind: "health_hold", reasons: [expectedCode], adminUrl: "https://vakaygo.com/admin/outreach" });
   });
+  it("records why Sendcorex refused the health check, so a revoked key is told apart from a missing scope", async () => {
+    mocks.prerequisites.mockReturnValue({ ...ready(), provider: "sendcorex" });
+    vi.stubEnv("SENDCOREX_API_KEY", "fixture-sendcorex-no-network");
+    vi.stubEnv("SENDCOREX_WEBHOOK_ID", "wh_fixture");
+    vi.stubEnv("SENDCOREX_WEBHOOK_SECRET", "fixture-secret-with-more-than-thirty-two-characters");
+    mocks.fetch.mockImplementation(() => response({ type: "ERROR", code: "INVALID_API_KEY", message: "The API key fixture-sendcorex-no-network is invalid or revoked" }, 401));
+    const result = await refreshOutreachTelemetry();
+    expect(result).toEqual({ ready: false, reasons: ["sendcorex_rejected_401_invalid_api_key"] });
+    const update = mocks.query.mock.calls.find(call => String(call[0]).includes("health_reason=$2"));
+    expect(update?.[1]).toEqual([false, "sendcorex_rejected_401_invalid_api_key", "sendcorex"]);
+    expect(JSON.stringify(result)).not.toContain("fixture-sendcorex-no-network");
+  });
+
   it("falls back to provider_telemetry_unavailable for non-SendcorexError failures during Sendcorex refresh without leaking secrets", async () => {
     mocks.prerequisites.mockReturnValue({ ...ready(), provider: "sendcorex" });
     vi.stubEnv("SENDCOREX_API_KEY", "fixture-sendcorex-no-network");

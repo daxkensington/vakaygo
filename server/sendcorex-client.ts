@@ -3,7 +3,24 @@ import { InvalidOutreachEvent, normalizeOutreachRecipient, type OutreachProvider
 
 const EMAIL_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export class SendcorexError extends Error {
-  constructor(readonly code: string, readonly uncertain = true) { super(code); this.name = "SendcorexError"; }
+  /**
+   * `detail` is an optional, safe machine string that says why the provider
+   * refused (HTTP status and the provider's own error code). `code` stays the
+   * stable value the attempt ledger and holds use; `detail` is for the health
+   * report, so the team can tell a revoked key from a missing scope.
+   */
+  constructor(readonly code: string, readonly uncertain = true, readonly detail?: string) { super(code); this.name = "SendcorexError"; }
+}
+
+/** `sendcorex_rejected_<status>[_<provider code>]`, lower-case and bounded. Never includes response text. */
+export async function sendcorexRejectionDetail(response: Response): Promise<string> {
+  let providerCode = "";
+  try {
+    const body = await response.json() as unknown;
+    const raw = body && typeof body === "object" && !Array.isArray(body) ? (body as Json).code : undefined;
+    if (typeof raw === "string") providerCode = raw.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30);
+  } catch { /* a non-JSON refusal still reports its status */ }
+  return `sendcorex_rejected_${response.status}${providerCode ? `_${providerCode}` : ""}`;
 }
 type Json = Record<string, unknown>;
 function object(value: unknown): Json {
@@ -21,7 +38,9 @@ export class SendcorexClient {
     try { response = await this.fetcher(url, { method: body === undefined ? "GET" : "POST", redirect: "error", signal: this.signal,
       headers: { Authorization: this.key, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }); }
     catch { throw new SendcorexError("sendcorex_transport_unconfirmed"); }
-    if (!response.ok) throw new SendcorexError("sendcorex_request_rejected", response.status >= 500 || response.status === 409);
+    if (!response.ok) {
+      throw new SendcorexError("sendcorex_request_rejected", response.status >= 500 || response.status === 409, await sendcorexRejectionDetail(response));
+    }
     try { return object(await response.json()); }
     catch { throw new SendcorexError("sendcorex_response_invalid"); }
   }
