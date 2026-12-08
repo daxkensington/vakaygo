@@ -5,7 +5,8 @@ import { claimInvitationUrl, unsubscribeInvitationUrl } from "@/server/outreach-
 import { safeWebUrl } from "@/lib/listing-structured-data";
 import { isListingId } from "@/lib/listing-interest";
 import { OPERATING_BUSINESS } from "@/lib/brand";
-import { buildInvitationMessage } from "@/lib/outreach-invitation-copy";
+import { buildInvitationMessage, type InvitationInquiry } from "@/lib/outreach-invitation-copy";
+import { openInquirySql } from "@/lib/inquiry-relay";
 import { isValidBusinessEmail } from "@/lib/outreach-email-validation";
 import { evaluateOutreachCountryGate, requiresSolicitationNotice, type OutreachPermissionRecord } from "@/lib/outreach-country-policy";
 
@@ -269,7 +270,7 @@ export async function sendBusinessInterestOutreachEmail(
   _options?: {
     force?: boolean;
     bypassQuietHours?: boolean;
-    triggeredBy?: "traveler_interest" | "admin" | "cron";
+    triggeredBy?: "traveler_interest" | "traveler_inquiry" | "admin" | "cron";
     recipientOverride?: string;
     markStatusContacted?: boolean;
   }
@@ -286,6 +287,9 @@ export async function sendBusinessInterestOutreachEmail(
             i.slug AS "islandSlug", i.name AS "islandName", i.country AS "islandCountry",
             i.is_active AS "islandActive", o.status AS "outreachStatus", o.contacted_at AS "contactedAt",
             vakaygo_listing_claim_verified(l.id) AS "claimVerified",
+            (SELECT json_build_object('startDate',q.start_date::text,'endDate',q.end_date::text,'partySize',q.party_size)
+               FROM listing_inquiries q WHERE q.listing_id=l.id AND ${openInquirySql("q")}
+              ORDER BY q.created_at DESC LIMIT 1) AS "openInquiry",
             (SELECT coalesce(json_agg(json_build_object('kind',p.permission_kind,'country',p.recipient_country)),'[]'::json)
                FROM outreach_recipient_consents p JOIN outreach_campaign_control cc ON cc.id=true AND cc.provider=p.provider
               WHERE p.listing_id=l.id AND p.recipient_email=lower(btrim(l.type_data->>'email'))
@@ -309,6 +313,15 @@ export async function sendBusinessInterestOutreachEmail(
   if (row.contactedAt) return { sent: false, reason: "already_contacted" };
   if (!isValidBusinessEmail(row.email)) return { sent: false, reason: "no_email_on_file" };
   if (row.addressAlreadyContacted === true) return { sent: false, reason: "address_already_contacted" };
+
+  // An open traveler inquiry changes what the one invitation says, never whether
+  // it may be sent. Only dates and party size are read.
+  const rawInquiry = row.openInquiry && typeof row.openInquiry === "object" ? row.openInquiry as Record<string, unknown> : null;
+  const openInquiry: InvitationInquiry | null = rawInquiry ? {
+    startDate: typeof rawInquiry.startDate === "string" ? rawInquiry.startDate : null,
+    endDate: typeof rawInquiry.endDate === "string" ? rawInquiry.endDate : null,
+    partySize: typeof rawInquiry.partySize === "number" ? rawInquiry.partySize : null,
+  } : null;
 
   // Country policy applies to every caller before an attempt is reserved, so a
   // refused destination never consumes the one-invitation-per-address slot.
@@ -347,6 +360,7 @@ export async function sendBusinessInterestOutreachEmail(
       const { subject, text, html } = buildInvitationMessage({
         title, island, islandSlug, listingUrl, claimUrl, unsubscribeUrl,
         operator: OPERATING_BUSINESS, postalAddress, solicitationRequired: requiresSolicitationNotice(islandSlug),
+        inquiry: openInquiry,
       });
       return { subject, text, html };
     },

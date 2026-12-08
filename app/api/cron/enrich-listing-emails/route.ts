@@ -4,6 +4,7 @@ import { neon } from "@neondatabase/serverless";
 import { OUTREACH_CAMPAIGN_KEY, OUTREACH_HEALTH_MAX_AGE_MS, checkCampaignSendingWindow } from "@/lib/outreach-campaign-policy";
 import { outreachDestinationSlugs, restrictedOutreachCountries } from "@/lib/outreach-country-policy";
 import { isValidBusinessEmail } from "@/lib/outreach-email-validation";
+import { openInquirySql } from "@/lib/inquiry-relay";
 import { sendBusinessInterestOutreachEmail } from "@/server/outreach-automation";
 import { refreshOutreachTelemetry } from "@/server/outreach-campaign-send";
 import { logger } from "@/lib/logger";
@@ -80,10 +81,12 @@ export async function GET(request: NextRequest) {
             WHERE s.recipient=lower(btrim(l.type_data->>'email')))
           AND NOT EXISTS(SELECT 1 FROM outreach_email_attempts a WHERE a.campaign_key=$2
             AND (a.listing_id=l.id OR a.recipient=lower(btrim(l.type_data->>'email'))))
-        -- Most valuable first: types that can take bookings (and brought every past claim),
-        -- then an address on the business's own website domain, then how established it is.
+        -- A business a traveler is waiting to hear from goes first. Then the most valuable:
+        -- types that can take bookings (and brought every past claim), then an address on
+        -- the business's own website domain, then how established it is.
         -- One active permission per listing and provider, so no DISTINCT is needed.
-        ORDER BY CASE WHEN l.type IN ('tour','excursion','vip','transfer','spa') THEN 0 ELSE 1 END,
+        ORDER BY CASE WHEN EXISTS(SELECT 1 FROM listing_inquiries q WHERE q.listing_id=l.id AND ${openInquirySql("q")}) THEN 0 ELSE 1 END,
+          CASE WHEN l.type IN ('tour','excursion','vip','transfer','spa') THEN 0 ELSE 1 END,
           CASE WHEN coalesce(l.type_data->>'website','') ILIKE '%'||split_part(lower(btrim(l.type_data->>'email')),'@',2)||'%' THEN 0 ELSE 1 END,
           l.review_count DESC NULLS LAST, l.avg_rating DESC NULLS LAST, l.id
         LIMIT 200`,

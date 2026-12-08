@@ -1,9 +1,11 @@
-import { NextRequest } from "next/server";
+import { NextRequest, after } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { interestResponse, sameOriginMutation } from "@/server/interest-http";
 import { isListingId } from "@/lib/listing-interest";
 import { sendListingInquiryReceived, sendListingInquiryToTeam } from "@/server/email-requests";
 import { logger } from "@/lib/logger";
+import { inquiryWhatsAppUrl } from "@/lib/inquiry-relay";
+import { sendBusinessInterestOutreachEmail } from "@/server/outreach-automation";
 
 function validDate(value: unknown): string | null | false {
   if (value === null || value === undefined || value === "") return null;
@@ -82,6 +84,10 @@ export async function POST(request: NextRequest) {
             partySize: body.partySize,
             message,
             travelerEmail: email,
+            whatsappUrl: inquiryWhatsAppUrl({
+              listingId: body.listingId, listingTitle: inquiry.title, listingUrl, islandSlug: inquiry.island_slug,
+              businessPhone: inquiry.business_phone, startDate: startDate || null, endDate: endDate || null, partySize: body.partySize,
+            }),
           });
         } catch (error) {
           await db.query("UPDATE listing_inquiries SET team_notified_at=NULL WHERE id=$1 AND team_notified_at=$2", [inquiry.id, claim.team_notified_at]).catch(() => {});
@@ -104,6 +110,17 @@ export async function POST(request: NextRequest) {
           logger.error("Listing inquiry acknowledgement failed", error);
         }
       }
+    }
+    if (created.created) {
+      // Tell the business, after the traveler has their answer. This is the same
+      // gated claim invitation every other caller uses (reviewed permission,
+      // suppression, country policy, local hours, one message per address), so it
+      // often declines; the invitation queue then takes inquired listings first.
+      const inquiredListingId = body.listingId;
+      after(async () => {
+        try { await sendBusinessInterestOutreachEmail(inquiredListingId, { triggeredBy: "traveler_inquiry" }); }
+        catch (error) { logger.error("Listing inquiry business notice failed", error); }
+      });
     }
     return interestResponse({ success: true, inquiryId: inquiry.id, duplicate: !created.created });
   } catch (error) {

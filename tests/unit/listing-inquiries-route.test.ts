@@ -6,6 +6,10 @@ const query = vi.hoisted(() => vi.fn());
 const sendTeam = vi.hoisted(() => vi.fn());
 const sendReceived = vi.hoisted(() => vi.fn());
 const logger = vi.hoisted(() => ({ error: vi.fn() }));
+const notifyBusiness = vi.hoisted(() => vi.fn());
+const afterTasks = vi.hoisted(() => [] as (() => unknown)[]);
+vi.mock("next/server", async importOriginal => ({ ...(await importOriginal<typeof import("next/server")>()), after: (task: () => unknown) => { afterTasks.push(task); } }));
+vi.mock("@/server/outreach-automation", () => ({ sendBusinessInterestOutreachEmail: notifyBusiness }));
 vi.mock("@neondatabase/serverless", () => ({ neon: () => ({ query }) }));
 vi.mock("@/server/email-requests", () => ({ sendListingInquiryToTeam: sendTeam, sendListingInquiryReceived: sendReceived }));
 vi.mock("@/lib/logger", () => ({ logger }));
@@ -32,6 +36,8 @@ beforeEach(() => {
   });
   sendTeam.mockResolvedValue(undefined);
   sendReceived.mockResolvedValue(undefined);
+  notifyBusiness.mockResolvedValue({ sent: false, reason: "campaign_paused" });
+  afterTasks.length = 0;
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -76,6 +82,35 @@ describe("POST /api/listings/inquiries", () => {
     expect(sendReceived).toHaveBeenCalledWith(expect.objectContaining({ to: "traveler@example.invalid", listingTitle: "<Synthetic Tour>" }));
   });
 
+  it("gives the team a one-tap WhatsApp link with dates and party size but nothing about the traveler", async () => {
+    await POST(request(valid()));
+    const url = sendTeam.mock.calls[0][0].whatsappUrl as string;
+    expect(url).toMatch(/^https:\/\/wa\.me\/15550100\?text=/);
+    const text = decodeURIComponent(url.split("?text=")[1]);
+    expect(text).toContain("Dates: 2099-12-10 – 2099-12-12.");
+    expect(text).toContain("Party of 2.");
+    expect(text).toContain(`https://vakaygo.com/operator/claim/${listingId}`);
+    expect(text).not.toContain("traveler@example.invalid");
+    expect(text).not.toContain("not executable");
+  });
+
+  it("offers the business its one gated notice only after the traveler has been answered", async () => {
+    const response = await POST(request(valid()));
+    expect(response.status).toBe(200);
+    expect(notifyBusiness).not.toHaveBeenCalled();
+    expect(afterTasks).toHaveLength(1);
+    await afterTasks[0]();
+    expect(notifyBusiness).toHaveBeenCalledExactlyOnceWith(listingId, { triggeredBy: "traveler_inquiry" });
+  });
+
+  it("does not fail the inquiry or leak details when the business notice throws", async () => {
+    notifyBusiness.mockRejectedValueOnce(new Error("sensitive-provider-detail"));
+    const response = await POST(request(valid()));
+    expect(response.status).toBe(200);
+    await expect(afterTasks[0]()).resolves.toBeUndefined();
+    expect(logger.error).toHaveBeenCalledWith("Listing inquiry business notice failed", expect.any(Error));
+  });
+
   it("deduplicates a recent inquiry without resending accepted notifications", async () => {
     query.mockImplementation((sql: string) => {
       if (sql.includes("vakaygo_create_listing_inquiry")) return Promise.resolve([{ inquiry_id: inquiryId, created: false }]);
@@ -87,6 +122,7 @@ describe("POST /api/listings/inquiries", () => {
     expect(await response.json()).toEqual({ success: true, inquiryId, duplicate: true });
     expect(sendTeam).not.toHaveBeenCalled();
     expect(sendReceived).not.toHaveBeenCalled();
+    expect(afterTasks).toHaveLength(0);
   });
 
   it("returns a saved-inquiry retry state and releases the claim when team mail fails", async () => {

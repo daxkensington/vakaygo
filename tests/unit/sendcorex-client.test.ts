@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SendcorexClient, SendcorexError, parseSendcorexFeedback, parseSendcorexLog, parseSendcorexWebhook, sendcorexEventId, verifySendcorexWebhook } from "@/server/sendcorex-client";
+import { SendcorexClient, SendcorexError, parseSendcorexFeedback, parseSendcorexLog, parseSendcorexWebhook, sendcorexEventId, verifySendcorexWebhook, sendcorexRejectionDetail } from "@/server/sendcorex-client";
 
 const recipient = "business@audit.invalid", id = "11111111-1111-4111-8111-111111111111";
 const input = { from: "hello@vakaygo.com", to: recipient, subject: "Fixture", html: "<p>Fixture</p>", unsubscribe: "https://vakaygo.com/api/outreach/unsubscribe?token=fixture" };
@@ -175,5 +175,31 @@ describe("Sendcorex delivery evidence", () => {
     for (const change of [{ emailId: "bad/id" }, { timestamp: "yesterday" }, { timestamp: "2099-01-01T00:00:00Z" }, { data: { recipientEmail: "invalid" } }]) {
       expect(() => parseSendcorexWebhook({ event: "delivered", emailId: id, timestamp, data: { recipientEmail: recipient }, ...change })).toThrow();
     }
+  });
+});
+
+describe("Sendcorex refusal detail", () => {
+  it("reports the status and the provider's own error code without any response text", async () => {
+    const refused = vi.fn().mockResolvedValueOnce(response({ code: "INVALID_API_KEY", message: "The API key sk_private_value is invalid or revoked", fix: "private guidance" }, 401));
+    const error = await new SendcorexClient("fixture", AbortSignal.timeout(1000), refused).command("domain", "list_domains").catch(e => e);
+    expect(error).toMatchObject({ code: "sendcorex_request_rejected", uncertain: false, detail: "sendcorex_rejected_401_invalid_api_key" });
+    expect(JSON.stringify({ ...error, message: error.message })).not.toMatch(/sk_private_value|private guidance/);
+  });
+
+  it.each([
+    [response({ code: "Missing Scope: domain.read!!" }, 403), "sendcorex_rejected_403_missing_scope_domain_read"],
+    [response({ code: "X".repeat(200) }, 429), `sendcorex_rejected_429_${"x".repeat(30)}`],
+    [response({ code: 42 }, 402), "sendcorex_rejected_402"],
+    [response(["not", "an", "object"], 400), "sendcorex_rejected_400"],
+    [new Response("<html>bad gateway</html>", { status: 502 }), "sendcorex_rejected_502"],
+  ])("bounds and sanitizes the detail", async (reply, detail) => {
+    expect(await sendcorexRejectionDetail(reply)).toBe(detail);
+    expect(detail).toMatch(/^sendcorex_[a-z0-9_]{1,54}$/);
+  });
+
+  it("keeps a server error uncertain so the campaign still pauses for review", async () => {
+    const down = vi.fn().mockResolvedValueOnce(response({ code: "UPSTREAM" }, 503));
+    await expect(new SendcorexClient("fixture", AbortSignal.timeout(1000), down).command("domain", "list_domains"))
+      .rejects.toMatchObject({ code: "sendcorex_request_rejected", uncertain: true, detail: "sendcorex_rejected_503_upstream" });
   });
 });

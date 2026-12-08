@@ -108,6 +108,34 @@ describe("claim invitation sender", () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
+  it("leads with an open traveler inquiry, using only its dates and party size", async () => {
+    let message: { subject: string; text: string; html: string } | undefined;
+    mocks.query.mockResolvedValue([{ ...listing(), openInquiry: { startDate: "2026-12-18", endDate: "2026-12-20", partySize: 4, travelerEmail: "traveler@example.invalid", message: "private note" } }]);
+    mocks.deliver.mockImplementation(async input => { message = input.buildMessage(attemptId); return { sent: true, email: input.recipient, attemptId }; });
+    expect(await sendBusinessInterestOutreachEmail(listingId, { triggeredBy: "traveler_inquiry" })).toEqual({ sent: true, email: "owner@business.example", attemptId });
+    expect(message?.subject).toBe("A traveler asked about Example & <Charters> on VakayGo (Grenada)");
+    expect(message?.text).toContain("Requested dates: 2026-12-18 – 2026-12-20. Party size: 4.");
+    expect(message?.text).toContain(`https://vakaygo.com/campaign/claim/${attemptId}?listing=${listingId}`);
+    expect(message?.text).toContain(`https://vakaygo.com/campaign/unsubscribe/${attemptId}`);
+    expect(`${message?.text} ${message?.html}`).not.toMatch(/traveler@example|private note/);
+    const input = mocks.deliver.mock.calls[0][0];
+    expect(Object.keys(input).sort()).toEqual(["buildMessage", "islandCountry", "islandSlug", "listingId", "recipient"]);
+    expect(mocks.query).toHaveBeenCalledTimes(1);
+    expect(mocks.query.mock.calls[0][0]).toContain("FROM listing_inquiries q WHERE q.listing_id=l.id AND q.created_at>now()-interval '30 days'");
+  });
+
+  it.each([
+    [{ claimVerified: true }, "listing_already_claimed"],
+    [{ contactedAt: "2026-10-19T10:00:00Z" }, "already_contacted"],
+    [{ email: null }, "no_email_on_file"],
+    [{ addressAlreadyContacted: true }, "address_already_contacted"],
+    [{ islandSlug: "martinique", permissions: [{ kind: "business_outreach_permission", country: "MQ" }] }, "country_on_hold"],
+  ])("an open inquiry never bypasses %j", async (patch, reason) => {
+    mocks.query.mockResolvedValue([{ ...listing(), openInquiry: { startDate: "2026-12-18", endDate: null, partySize: 2 }, ...patch }]);
+    expect(await sendBusinessInterestOutreachEmail(listingId, { triggeredBy: "traveler_inquiry" })).toEqual({ sent: false, reason });
+    expect(mocks.deliver).not.toHaveBeenCalled();
+  });
+
   it.each(["puerto-rico", "us-virgin-islands"])("identifies the message as a solicitation for %s recipients", async islandSlug => {
     let message: { subject: string; text: string; html: string } | undefined;
     mocks.query.mockResolvedValue([{ ...listing(), islandSlug, islandName: "Fixture Territory", permissions: [{ kind: "business_outreach_permission", country: islandSlug === "puerto-rico" ? "PR" : "VI" }] }]);
