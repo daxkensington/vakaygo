@@ -595,6 +595,8 @@ export async function sendInquiryAnswerToTeam(params: {
 export async function sendInquiryNoAnswerYet(params: {
   to: string; listingTitle: string; listingUrl: string; islandName: string; whenText: string; partySize: number;
   alternatives: InquiryAlternativeLink[];
+  /** True only when a text or email about this inquiry actually reached the business's number or address. */
+  businessNotified?: boolean;
 }) {
   const p = params;
   await sendEmail({
@@ -604,7 +606,7 @@ export async function sendInquiryNoAnswerYet(params: {
     subject: `No answer yet from ${p.listingTitle}`,
     html: shell(
       `
-    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">We have not heard back from <strong>${esc(p.listingTitle)}</strong> about your availability inquiry yet. We passed on your dates and party size and will email you if it answers. <strong>Nothing is reserved and no payment was taken.</strong></p>
+    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">We have not heard back from <strong>${esc(p.listingTitle)}</strong> about your availability inquiry yet. ${p.businessNotified ? "We passed on your dates and party size and will email you if it answers." : "If it answers us, we will email you."} <strong>Nothing is reserved and no payment was taken.</strong></p>
     <div style="background:#F5EDD8;border-radius:12px;padding:16px;margin-bottom:16px">
       <table style="width:100%;font-size:14px;color:#4A4F73">
         ${row("Requested dates", esc(p.whenText))}

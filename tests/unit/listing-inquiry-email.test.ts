@@ -131,11 +131,16 @@ it("tells a traveler once that there is no answer yet, with other listings and n
   expect(mail.subject).toBe("No answer yet from <Synthetic Tour>");
   expect(mail.html).toContain("We have not heard back from <strong>&lt;Synthetic Tour&gt;</strong>");
   expect(mail.html).toContain("Nothing is reserved and no payment was taken.");
+  // Without proof that a notice reached the business, the email does not say the request was passed on.
+  expect(mail.html).toContain("If it answers us, we will email you.");
+  expect(mail.html).not.toContain("We passed on your dates");
   expect(mail.html).toContain("here are other options in Grenada you can ask:");
   expect(mail.html).toContain("This is the only reminder we send for this inquiry.");
   expect(mail.html).not.toContain("evil.example");
   await sendInquiryNoAnswerYet({ ...answerBase, alternatives: [] });
   expect(sendEmail.mock.calls.at(-1)![0].html).not.toContain("other options in Grenada");
+  await sendInquiryNoAnswerYet({ ...answerBase, alternatives, businessNotified: true });
+  expect(sendEmail.mock.calls.at(-1)![0].html).toContain("We passed on your dates and party size and will email you if it answers.");
 });
 
 it("tells the team what happens automatically after an inquiry", async () => {

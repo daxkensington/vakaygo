@@ -144,7 +144,7 @@ export const FOLLOWUP_CLAIM_SQL = `UPDATE listing_inquiries q SET traveler_follo
   FROM listings l JOIN islands i ON i.id=l.island_id
   WHERE q.id=$1::uuid AND l.id=q.listing_id AND q.business_answered_at IS NULL AND q.traveler_followup_at IS NULL AND ${OPEN_Q}
   RETURNING q.traveler_email AS "travelerEmail", q.start_date::text AS "startDate", q.end_date::text AS "endDate",
-    q.party_size AS "partySize",
+    q.party_size AS "partySize", (q.business_notice_status='sent') IS TRUE AS "businessNotified",
     l.id AS "listingId", l.title, l.slug, l.type::text AS type, l.island_id AS "islandId", i.slug AS "islandSlug", i.name AS "islandName"`;
 
 /** $1 inquiry id. Only the worker holding the claim calls this, and nobody else can claim while it is held. */

@@ -66,7 +66,10 @@ describe("runInquiryFollowups", () => {
     expect(mail.sendInquiryNoAnswerYet).toHaveBeenCalledExactlyOnceWith({
       to: "traveler@example.invalid", listingTitle: "Beacon Taxi", listingUrl: "https://vakaygo.com/st-vincent/beacon-taxi", islandName: "St. Vincent",
       whenText: "2027-02-12", partySize: 4, alternatives: [{ title: "Island Cabs", url: "https://vakaygo.com/st-vincent/island-cabs", rating: 4.8, reviews: 31 }],
+      // The fixture row carries no notice, so the email must not claim the request was passed on.
+      businessNotified: false,
     });
+    expect(FOLLOWUP_CLAIM_SQL).toContain(`(q.business_notice_status='sent') IS TRUE AS "businessNotified"`);
     expect(calls(query, FOLLOWUP_RELEASE_SQL)).toHaveLength(0);
   });
 

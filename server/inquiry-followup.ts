@@ -51,6 +51,8 @@ export async function runInquiryFollowups(options: { dryRun?: boolean; query?: Q
         to: String(row.travelerEmail || ""), listingTitle: String(row.title || ""),
         listingUrl: publicListingUrl(islandSlug, String(row.slug || "")), islandName: String(row.islandName || ""),
         whenText: inquiryDatesText(row.startDate, row.endDate), partySize: Number(row.partySize) || 1, alternatives,
+        // Only say the request was passed on when a notice really went out.
+        businessNotified: row.businessNotified === true,
       });
       result.sent++;
     } catch (error) {
