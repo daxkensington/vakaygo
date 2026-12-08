@@ -159,6 +159,11 @@ const MESSAGES: Record<BudgetFeature, { caller: string; global: string }> = {
     caller: "You have reached today's limit for verification texts. Please try again tomorrow.",
     global: "Phone verification is unavailable for the rest of today. Please try again tomorrow.",
   },
+  // Never shown to a visitor: inquiry texts are sent by the site, not on request.
+  inquiry_sms: {
+    caller: "Inquiry texts have reached their limit for today.",
+    global: "Inquiry texts have reached their limit for today.",
+  },
 };
 
 /** The JSON response for a refused call: 429 for a spent budget, 503 when the meter itself is down. */

@@ -15,7 +15,7 @@
  * Sized against real traffic (about 30 people a day in November 2026) with
  * room for 20 times that; raise them when real demand gets close.
  */
-export type BudgetFeature = "concierge" | "smart_search" | "search_summary" | "tts" | "phone_sms";
+export type BudgetFeature = "concierge" | "smart_search" | "search_summary" | "tts" | "phone_sms" | "inquiry_sms";
 
 export interface FeatureBudget {
   /** Calls per UTC day for one anonymous address. */
@@ -39,6 +39,9 @@ export const USAGE_BUDGETS: Readonly<Record<BudgetFeature, FeatureBudget>> = {
   tts: { perCallerCalls: 40, perAccountCalls: 40, perCallerUnits: 40_000, globalCalls: 400, globalUnits: 400_000 },
   // A code is one text. The account limit of five an hour stays in server/phone-verification.ts.
   phone_sms: { perCallerCalls: 10, perAccountCalls: 6, globalCalls: 150 },
+  // Texts the site sends a business about a traveler inquiry (server/inquiry-sms.ts). No visitor
+  // is the caller: every text is counted against one system bucket, so the three limits are the same number.
+  inquiry_sms: { perCallerCalls: 25, perAccountCalls: 25, globalCalls: 25 },
 };
 
 export type BudgetScope = "caller" | "global";

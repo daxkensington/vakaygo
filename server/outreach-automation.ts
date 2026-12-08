@@ -7,6 +7,7 @@ import { isListingId } from "@/lib/listing-interest";
 import { OPERATING_BUSINESS } from "@/lib/brand";
 import { buildInvitationMessage, type InvitationInquiry } from "@/lib/outreach-invitation-copy";
 import { openInquirySql } from "@/lib/inquiry-relay";
+import { issueInquiryAnswerUrl } from "@/server/inquiry-answer";
 import { isValidBusinessEmail } from "@/lib/outreach-email-validation";
 import { evaluateOutreachCountryGate, requiresSolicitationNotice, type OutreachPermissionRecord } from "@/lib/outreach-country-policy";
 
@@ -287,7 +288,7 @@ export async function sendBusinessInterestOutreachEmail(
             i.slug AS "islandSlug", i.name AS "islandName", i.country AS "islandCountry",
             i.is_active AS "islandActive", o.status AS "outreachStatus", o.contacted_at AS "contactedAt",
             vakaygo_listing_claim_verified(l.id) AS "claimVerified",
-            (SELECT json_build_object('startDate',q.start_date::text,'endDate',q.end_date::text,'partySize',q.party_size)
+            (SELECT json_build_object('id',q.id,'startDate',q.start_date::text,'endDate',q.end_date::text,'partySize',q.party_size)
                FROM listing_inquiries q WHERE q.listing_id=l.id AND ${openInquirySql("q")}
               ORDER BY q.created_at DESC LIMIT 1) AS "openInquiry",
             (SELECT coalesce(json_agg(json_build_object('kind',p.permission_kind,'country',p.recipient_country)),'[]'::json)
@@ -322,6 +323,7 @@ export async function sendBusinessInterestOutreachEmail(
     endDate: typeof rawInquiry.endDate === "string" ? rawInquiry.endDate : null,
     partySize: typeof rawInquiry.partySize === "number" ? rawInquiry.partySize : null,
   } : null;
+  const openInquiryId = rawInquiry && typeof rawInquiry.id === "string" ? rawInquiry.id : null;
 
   // Country policy applies to every caller before an attempt is reserved, so a
   // refused destination never consumes the one-invitation-per-address slot.
@@ -338,6 +340,11 @@ export async function sendBusinessInterestOutreachEmail(
   const recipient = row.email.trim().toLowerCase();
   if (_options?.recipientOverride && _options.recipientOverride.trim().toLowerCase() !== recipient) {
     return { sent: false, reason: "recipient_override_not_supported" };
+  }
+  // The private page where the business answers the inquiry. It is issued only
+  // once every gate above has passed, and its absence never blocks the message.
+  if (openInquiry && openInquiryId) {
+    openInquiry.answerUrl = await issueInquiryAnswerUrl(openInquiryId, (text, params) => db.query(text, params)).catch(() => null);
   }
   return deliverClaimInvitation({
     listingId,

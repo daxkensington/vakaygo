@@ -6,6 +6,8 @@ import { sendListingInquiryReceived, sendListingInquiryToTeam } from "@/server/e
 import { logger } from "@/lib/logger";
 import { inquiryWhatsAppUrl } from "@/lib/inquiry-relay";
 import { sendBusinessInterestOutreachEmail } from "@/server/outreach-automation";
+import { issueInquiryAnswerUrl } from "@/server/inquiry-answer";
+import { notifyBusinessOfInquiry } from "@/server/inquiry-sms";
 
 function validDate(value: unknown): string | null | false {
   if (value === null || value === undefined || value === "") return null;
@@ -73,6 +75,9 @@ export async function POST(request: NextRequest) {
       ) as { team_notified_at: string }[];
       if (claim) {
         try {
+          // The business's private answer page, for the WhatsApp text. Null until
+          // migration 0026 is applied, or if it cannot be issued; the alert still goes.
+          const answerUrl = await issueInquiryAnswerUrl(inquiry.id, (text, params) => db.query(text, params)).catch(() => null);
           await sendListingInquiryToTeam({
             inquiryId: inquiry.id,
             listingTitle: inquiry.title,
@@ -87,6 +92,7 @@ export async function POST(request: NextRequest) {
             whatsappUrl: inquiryWhatsAppUrl({
               listingId: body.listingId, listingTitle: inquiry.title, listingUrl, islandSlug: inquiry.island_slug,
               businessPhone: inquiry.business_phone, startDate: startDate || null, endDate: endDate || null, partySize: body.partySize,
+              answerUrl,
             }),
           });
         } catch (error) {
@@ -112,14 +118,20 @@ export async function POST(request: NextRequest) {
       }
     }
     if (created.created) {
-      // Tell the business, after the traveler has their answer. This is the same
-      // gated claim invitation every other caller uses (reviewed permission,
+      // Tell the business, after the traveler has their answer. Email first: the
+      // same gated claim invitation every other caller uses (reviewed permission,
       // suppression, country policy, local hours, one message per address), so it
       // often declines; the invitation queue then takes inquired listings first.
+      // When no email went out, the inquiry is queued for one text message, with
+      // its own gates (server/inquiry-sms.ts). Neither can fail the request.
       const inquiredListingId = body.listingId;
+      const createdInquiryId = inquiry.id;
       after(async () => {
-        try { await sendBusinessInterestOutreachEmail(inquiredListingId, { triggeredBy: "traveler_inquiry" }); }
+        let emailed = false;
+        try { emailed = (await sendBusinessInterestOutreachEmail(inquiredListingId, { triggeredBy: "traveler_inquiry" }))?.sent === true; }
         catch (error) { logger.error("Listing inquiry business notice failed", error); }
+        try { await notifyBusinessOfInquiry(createdInquiryId, { emailed }); }
+        catch (error) { logger.error("Listing inquiry text failed", error); }
       });
     }
     return interestResponse({ success: true, inquiryId: inquiry.id, duplicate: !created.created });

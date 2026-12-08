@@ -451,7 +451,7 @@ export async function sendListingInquiryToTeam(params: {
     subject: `ACTION: availability inquiry — ${p.listingTitle} (${p.islandName})`,
     html: shell(
       `
-    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">A traveler asked about an <strong>unclaimed</strong> listing. This is not a booking. Try to reach the business, then reply to the traveler. The business has not received the traveler's details. If it has a reviewed email address on file it is also sent one automatic notice with the dates and party size.</p>${whatsappUrl ? `
+    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">A traveler asked about an <strong>unclaimed</strong> listing. This is not a booking. Try to reach the business, then reply to the traveler. The business has not received the traveler's details. It is sent one automatic notice with the dates, the party size and a private answer link: by email when it has a reviewed address on file, otherwise by text message where that is allowed. If it answers there, the traveler is emailed and you are told. A traveler with no answer after two days gets one follow-up with other options.</p>${whatsappUrl ? `
     <p style="margin:0 0 16px;line-height:1.6"><a href="${esc(whatsappUrl)}" style="display:inline-block;background:#1A6B6A;color:white;padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:600">Message the business on WhatsApp</a><br><span style="color:#9A9DB0;font-size:12px">Opens WhatsApp with the request already written (dates and party size only). You press send.</span></p>` : ""}
     <div style="background:#F5EDD8;border-radius:12px;padding:16px;margin-bottom:16px">
       <table style="width:100%;font-size:14px;color:#4A4F73">
@@ -499,6 +499,121 @@ export async function sendListingInquiryReceived(params: {
     </div>
     <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">Our team will try to contact the business and reply by email. We cannot guarantee that the business will respond or that your dates will be available. You can return to ${link(p.listingUrl, "the listing")} or reply to this email if your plans change.</p>`,
       { eyebrow: "Inquiry received — not a booking", title: p.listingTitle, tone: "gold" }
+    ),
+  });
+}
+
+type InquiryAlternativeLink = { title: string; url: string; rating: number | null; reviews: number };
+
+function alternativesBlock(alternatives: InquiryAlternativeLink[], intro: string): string {
+  const items = alternatives.filter(item => item.url.startsWith("https://vakaygo.com/")).slice(0, 3);
+  if (!items.length) return "";
+  return `
+    <p style="color:#4A4F73;margin:0 0 8px;line-height:1.6">${esc(intro)}</p>
+    <ul style="color:#4A4F73;margin:0 0 16px;padding-left:20px;line-height:1.6">${items.map(item =>
+      `<li style="margin:0 0 4px">${link(item.url, item.title)}${item.rating ? ` <span style="color:#9A9DB0">(${esc(item.rating.toFixed(1))} from ${esc(String(item.reviews))} ${item.reviews === 1 ? "review" : "reviews"})</span>` : ""}</li>`).join("")}</ul>`;
+}
+
+/** What a business typed on the answer page, shown as plain text: escaped, with line breaks kept. */
+function quotedBusinessText(text: string): string {
+  return `<div style="border-left:3px solid #C8912E;padding:4px 0 4px 12px;margin:0 0 16px;color:#1C2333;font-size:14px;line-height:1.6;white-space:pre-wrap">${esc(text.slice(0, 600))}</div>`;
+}
+
+/**
+ * Traveler: the business answered an availability inquiry on its private answer
+ * page (lib/inquiry-answer.ts). The words are the business's own and unverified,
+ * and an answer is not a booking; the message says both.
+ */
+export async function sendInquiryAnswerToTraveler(params: {
+  to: string; listingTitle: string; listingUrl: string; islandName: string; whenText: string; partySize: number;
+  available: boolean; details: string; contact: string; alternatives: InquiryAlternativeLink[];
+}) {
+  const p = params;
+  const contactHref = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(p.contact) ? `mailto:${p.contact}` : null;
+  await sendEmail({
+    from: FROM,
+    to: p.to,
+    replyTo: TEAM_INBOX,
+    subject: p.available ? `${p.listingTitle} can take you: reply from the business` : `${p.listingTitle} is not available for your dates`,
+    html: shell(
+      `
+    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">${p.available
+      ? `<strong>${esc(p.listingTitle)}</strong> answered your availability inquiry and says it can take you.`
+      : `<strong>${esc(p.listingTitle)}</strong> answered your availability inquiry and says it is not available for this request.`} <strong>This is not a booking, nothing is reserved, and no payment was taken.</strong></p>
+    <div style="background:#F5EDD8;border-radius:12px;padding:16px;margin-bottom:16px">
+      <table style="width:100%;font-size:14px;color:#4A4F73">
+        ${row("Requested dates", esc(p.whenText))}
+        ${row("Party size", String(p.partySize))}
+      </table>
+    </div>${p.details ? `
+    <p style="color:#4A4F73;margin:0 0 8px;line-height:1.6">Message from the business:</p>
+    ${quotedBusinessText(p.details)}` : ""}${p.available ? (p.contact ? `
+    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">To arrange it, contact the business directly: <strong>${contactHref ? link(contactHref, p.contact) : esc(p.contact)}</strong></p>` : `
+    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">The business did not add contact details to its answer. Its public details are on ${link(p.listingUrl, "the listing")}, or reply to this email and our team will help.</p>`) : ""}
+    ${alternativesBlock(p.alternatives, `Other options in ${p.islandName} you can ask instead:`)}
+    <p style="color:#9A9DB0;font-size:12px;margin:16px 0 0;line-height:1.5">The answer above was written by the business and passed on by VakayGo as received. We have not verified it, and prices and availability can change until you confirm them with the business.</p>`,
+      { eyebrow: p.available ? "Reply to your inquiry — not a booking" : "Reply to your inquiry", title: p.listingTitle, tone: p.available ? "teal" : "gold" }
+    ),
+  });
+}
+
+/** Team inbox: a business answered on its own and the traveler has been told. Nothing to do. */
+export async function sendInquiryAnswerToTeam(params: {
+  inquiryId: string; travelerEmail: string; listingTitle: string; listingUrl: string; islandName: string;
+  whenText: string; partySize: number; available: boolean; details: string; contact: string;
+}) {
+  const p = params;
+  await sendEmail({
+    from: FROM,
+    to: TEAM_INBOX,
+    replyTo: p.travelerEmail,
+    subject: `Answered by the business: ${p.listingTitle} (${p.islandName})`,
+    html: shell(
+      `
+    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">The business answered this availability inquiry on its private answer page, and the answer was emailed to the traveler. <strong>No action is needed.</strong> The inquiry is closed.</p>
+    <div style="background:#F5EDD8;border-radius:12px;padding:16px;margin-bottom:16px">
+      <table style="width:100%;font-size:14px;color:#4A4F73">
+        ${row("Business", link(p.listingUrl, p.listingTitle))}
+        ${row("Answer", p.available ? "Can take them" : "Not available")}
+        ${row("Requested dates", esc(p.whenText))}
+        ${row("Party size", String(p.partySize))}
+        ${row("Contact given", p.contact ? esc(p.contact) : "—")}
+      </table>
+    </div>${p.details ? quotedBusinessText(p.details) : ""}
+    <div style="background:#EAF4F4;border-radius:12px;padding:16px">
+      <table style="width:100%;font-size:14px;color:#4A4F73">
+        ${row("Traveler email", link(`mailto:${p.travelerEmail}`, p.travelerEmail))}
+        ${row("Inquiry id", esc(p.inquiryId))}
+      </table>
+    </div>`,
+      { eyebrow: "Availability inquiry answered", title: p.listingTitle }
+    ),
+  });
+}
+
+/** Traveler: no answer from the business after two days (or with the date close), with other places to ask. */
+export async function sendInquiryNoAnswerYet(params: {
+  to: string; listingTitle: string; listingUrl: string; islandName: string; whenText: string; partySize: number;
+  alternatives: InquiryAlternativeLink[];
+}) {
+  const p = params;
+  await sendEmail({
+    from: FROM,
+    to: p.to,
+    replyTo: TEAM_INBOX,
+    subject: `No answer yet from ${p.listingTitle}`,
+    html: shell(
+      `
+    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">We have not heard back from <strong>${esc(p.listingTitle)}</strong> about your availability inquiry yet. We passed on your dates and party size and will email you if it answers. <strong>Nothing is reserved and no payment was taken.</strong></p>
+    <div style="background:#F5EDD8;border-radius:12px;padding:16px;margin-bottom:16px">
+      <table style="width:100%;font-size:14px;color:#4A4F73">
+        ${row("Requested dates", esc(p.whenText))}
+        ${row("Party size", String(p.partySize))}
+      </table>
+    </div>
+    ${alternativesBlock(p.alternatives, `So you are not left waiting, here are other options in ${p.islandName} you can ask:`)}
+    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">You can return to ${link(p.listingUrl, "the listing")} or reply to this email if your plans change. This is the only reminder we send for this inquiry.</p>`,
+      { eyebrow: "Your inquiry — no answer yet", title: p.listingTitle, tone: "gold" }
     ),
   });
 }
