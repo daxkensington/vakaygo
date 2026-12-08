@@ -52,6 +52,29 @@ The signed Stripe endpoint needs `account.updated`, `account.application.deautho
 
 To pause, turn off both launch controls and keep checkout-safety, refunds, mail, and the correct provider credentials available. Existing links are expired only after verifying the actual platform and matching session metadata. Expiry failures remain retryable independently of activation. Checkout closure updates only the same session's closure marker; it cannot fabricate payment or overwrite a replacement link. Historical cancellations and refunds remain available. A paid event rejected by the final eligibility/date/identity checks goes to the durable rejected-payment refund flow instead of confirming a booking.
 
+## What runs without a person, and what waits for one
+
+Runs on its own:
+
+- A business with a connected Stripe account activates itself once the provider reports it ready (`activateOnboarding`). No administrator is involved.
+- Claimed businesses that stall get next-step reminders (`/api/cron/onboarding-nudges`).
+- A traveler inquiry on an unclaimed listing sends the gated invitation and puts a one-tap message in the team alert (`docs/outreach-campaign.md`).
+
+Waits for an administrator, by design:
+
+- **Payout profiles** (`/admin/payout-profiles`). A payout profile is a business's own PayPal, Wise or bank-wire details plus a W-8BEN certification, for manual settlement. It can only be submitted when the listing has **no** connected Stripe account (`upsertOperatorPayoutProfile` refuses otherwise), and the Stripe platform currently allows connected accounts in Canada only, so it is the path every Caribbean business takes. No provider verifies those details. Verifying one calls `vakaygo_activate_listing`, which makes the listing bookable; travelers then pay the platform, and each settlement to the business is sent by hand and recorded with its reference (`complete_payout`). There is deliberately no automatic approval: "approve when Stripe has verified the business" can never apply to a profile, and nothing else checks that the account belongs to the business.
+- New listings created by operators (`/admin/listings?status=pending_review`), pending claims, open disputes, reports and identity checks.
+
+So that waiting is never silent, `/api/cron/ops-alerts` (every 10 minutes; policy in `lib/ops-stalls.ts`) sends the person who runs the site a phone alert, repeated once a day while the cause remains:
+
+| Alert | Raised when |
+|---|---|
+| Invitations are not sending | `outreach_campaign_control.health_ready` has been false for an hour (the recorded reason and what to do about it are included), the campaign paused itself, or the health check has produced no result for an hour. A recovery notice follows when it passes again. |
+| Items waiting for review | Any payout profile, operator listing, claim, dispute, report or identity check has waited more than 24 hours. Payout profiles are listed by business with the checks the database can make (phone-verified claim, setup, agreement, tax form, country and account-holder matches). Names and account details are compared inside the database and never leave it. |
+| A payout profile needs review | Immediately when a business submits or changes one. |
+
+Alerts go to Telegram when `OPS_TELEGRAM_BOT_TOKEN` and `OPS_TELEGRAM_CHAT_ID` are set in Vercel, and to the team inbox when they are not or Telegram refuses (`server/ops-alert.ts`). One alert per key per window is enforced by a row in `usage_budget_counters` (feature `ops_alert`); no migration was needed. `?dryRun=1` reports what would be sent without sending or writing. Kill switch: feature flag `ops_alerts_enabled` set to off; the watch is on when the flag does not exist.
+
 ## Verification before launch
 
 Run the repository's typecheck, lint baseline, translation check, unit/regression suites, isolated PostgreSQL integrity/concurrency/onboarding/account-bootstrap tests, production build, and browser checks against the exact release head. Focused coverage includes `tests/regression/business-onboarding.cjs`, `tests/regression/booking-eligibility.cjs`, `tests/regression/checkout-safety.cjs`, `tests/sql/onboarding-eligibility.sql`, `tests/sql/account-bootstrap.sql`, and `tests/e2e/booking-eligibility.spec.ts`.
