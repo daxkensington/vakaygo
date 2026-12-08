@@ -28,14 +28,14 @@ export default function robots(): MetadataRoute.Robots {
         // they're public landing pages, not sensitive endpoints. All
         // sensitive auth routes (token links, OAuth callbacks) are
         // under /api/auth and are already blocked via /api.
-        disallow: ["/admin", "/operator", "/api", "/dashboard"],
+        disallow: ["/admin", "/operator", "/api", "/dashboard", "/answer"],
       },
       {
         // Allow AI Answer Engines (OpenAI, Claude, Perplexity, Google, Apple, DuckDuckGo, You.com)
         // to crawl and cite destination guides, hubs, and llms indexes.
         userAgent: AI_ANSWER_ENGINE_BOTS,
         allow: ["/", "/llms.txt", "/llms-full.txt", "/api/og"],
-        disallow: ["/admin", "/operator", "/api", "/dashboard"],
+        disallow: ["/admin", "/operator", "/api", "/dashboard", "/answer"],
       },
       {
         // Block aggressive scrapers

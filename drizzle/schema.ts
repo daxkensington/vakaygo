@@ -43,14 +43,48 @@ export const listingInquiries = pgTable("listing_inquiries", {
   teamNotifiedAt: timestamp("team_notified_at", { withTimezone: true }),
   travelerNotifiedAt: timestamp("traveler_notified_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  // Inquiry automation (migration 0026). Only the hash of the answer link's token is stored.
+  answerTokenHash: varchar("answer_token_hash", { length: 64 }),
+  businessAnswer: varchar("business_answer", { length: 16 }),
+  businessAnswerDetails: text("business_answer_details").notNull().default(""),
+  businessAnswerContact: varchar("business_answer_contact", { length: 160 }).notNull().default(""),
+  businessAnsweredAt: timestamp("business_answered_at", { withTimezone: true }),
+  travelerAnswerNotifiedAt: timestamp("traveler_answer_notified_at", { withTimezone: true }),
+  businessNoticeChannel: varchar("business_notice_channel", { length: 16 }),
+  businessNoticeStatus: varchar("business_notice_status", { length: 48 }),
+  businessNoticeAt: timestamp("business_notice_at", { withTimezone: true }),
+  travelerFollowupAt: timestamp("traveler_followup_at", { withTimezone: true }),
 }, t => [
   index("listing_inquiries_listing_created_idx").on(t.listingId, t.createdAt),
   index("listing_inquiries_email_created_idx").on(t.travelerEmail, t.createdAt),
   index("listing_inquiries_status_created_idx").on(t.status, t.createdAt),
+  uniqueIndex("listing_inquiries_answer_token_idx").on(t.answerTokenHash).where(sql`${t.answerTokenHash} IS NOT NULL`),
+  index("listing_inquiries_notice_status_idx").on(t.businessNoticeStatus, t.createdAt).where(sql`${t.businessNoticeStatus} IS NOT NULL`),
   check("listing_inquiries_dates_check", sql`${t.endDate} IS NULL OR ${t.startDate} IS NULL OR ${t.endDate} >= ${t.startDate}`),
   check("listing_inquiries_party_size_check", sql`${t.partySize} BETWEEN 1 AND 100`),
   check("listing_inquiries_message_check", sql`length(${t.message}) <= 2000`),
   check("listing_inquiries_status_check", sql`${t.status} IN ('new','reviewing','closed')`),
+  check("listing_inquiries_answer_token_check", sql`${t.answerTokenHash} IS NULL OR ${t.answerTokenHash} ~ '^[0-9a-f]{64}$'`),
+  check("listing_inquiries_business_answer_check", sql`${t.businessAnswer} IS NULL OR ${t.businessAnswer} IN ('available','unavailable')`),
+  check("listing_inquiries_answer_time_check", sql`(${t.businessAnswer} IS NULL) = (${t.businessAnsweredAt} IS NULL)`),
+  check("listing_inquiries_answer_details_check", sql`length(${t.businessAnswerDetails}) <= 600`),
+  check("listing_inquiries_notice_channel_check", sql`${t.businessNoticeChannel} IS NULL OR ${t.businessNoticeChannel} IN ('sms','email')`),
+]);
+
+/** Business phone numbers considered for an inquiry text: 30-day spacing and opt-outs (migration 0026). */
+export const inquirySmsRecipients = pgTable("inquiry_sms_recipients", {
+  phone: varchar("phone", { length: 15 }).primaryKey(),
+  lastInquiryId: uuid("last_inquiry_id").references(() => listingInquiries.id, { onDelete: "set null" }),
+  reservedAt: timestamp("reserved_at", { withTimezone: true }),
+  lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+  sentCount: integer("sent_count").notNull().default(0),
+  suppressedAt: timestamp("suppressed_at", { withTimezone: true }),
+  suppressionReason: varchar("suppression_reason", { length: 48 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  check("inquiry_sms_recipients_phone_check", sql`${t.phone} ~ '^[1-9][0-9]{7,14}$'`),
+  check("inquiry_sms_recipients_count_check", sql`${t.sentCount} >= 0`),
 ]);
 
 export const businessOutreach = pgTable("business_outreach", {

@@ -1,14 +1,19 @@
 /**
  * Getting a traveler's availability inquiry to an unclaimed business.
  *
- * Two routes exist, and neither shares the traveler's address or free text:
+ * Three routes exist, and none shares the traveler's address or free text:
  *  1. Email, automatically, through the claim-invitation campaign and all of
  *     its gates (reviewed permission, suppression, country policy, local hours,
  *     one message per address). Only about one inquired business in five has an
  *     address on file.
- *  2. Phone. Most inquired businesses (taxis, car rentals, small tour boats) list
- *     only a number, so the team alert carries a one-tap WhatsApp link with the
- *     request already written. A person still presses send.
+ *  2. Text message, automatically, when no email went out and the number is in
+ *     an allowed range (lib/inquiry-sms.ts, server/inquiry-sms.ts).
+ *  3. WhatsApp by hand. The team alert carries a one-tap link with the request
+ *     already written, for the businesses neither of the above reached.
+ *
+ * Every message carries the business's private answer page when one could be
+ * issued (lib/inquiry-answer.ts): the business answers there and the traveler
+ * is emailed, with nobody in between.
  */
 import { DESTINATION_COUNTRY_CODES } from "@/lib/outreach-country-policy";
 import { invitationLanguage, inquiryWhenText, tidyBusinessName, type InvitationInquiry } from "@/lib/outreach-invitation-copy";
@@ -53,6 +58,7 @@ const RELAY_COPY = {
     dates: (when: string) => `Dates: ${when}.`,
     party: (size: number) => `Party of ${size}.`,
     canYou: "Can you take them? Reply here and we will pass your answer on.",
+    answer: (url: string) => `Or answer in one tap, and the traveler is emailed your reply: ${url}`,
     listing: (url: string) => `Your free listing: ${url}`,
     claim: (url: string) => `To receive requests like this directly, claim it here (free): ${url}`,
   },
@@ -62,6 +68,7 @@ const RELAY_COPY = {
     dates: (when: string) => `Fechas: ${when}.`,
     party: (size: number) => `Grupo de ${size}.`,
     canYou: "¿Pueden atenderlo? Respondan aquí y le pasamos su respuesta.",
+    answer: (url: string) => `O respondan con un toque, y el viajero recibe su respuesta por correo: ${url}`,
     listing: (url: string) => `Su ficha gratuita: ${url}`,
     claim: (url: string) => `Para recibir solicitudes como esta directamente, reclámenla aquí (gratis): ${url}`,
   },
@@ -71,6 +78,7 @@ const RELAY_COPY = {
     dates: (when: string) => `Dates : ${when}.`,
     party: (size: number) => `Groupe de ${size}.`,
     canYou: "Pouvez-vous le recevoir ? Répondez ici et nous transmettrons votre réponse.",
+    answer: (url: string) => `Ou répondez en un geste, et le voyageur reçoit votre réponse par e-mail : ${url}`,
     listing: (url: string) => `Votre fiche gratuite : ${url}`,
     claim: (url: string) => `Pour recevoir ces demandes directement, revendiquez-la ici (gratuit) : ${url}`,
   },
@@ -79,6 +87,11 @@ const RELAY_COPY = {
 export type InquiryRelayInput = InvitationInquiry & {
   listingId: string; listingTitle: string; listingUrl: string; islandSlug: string; businessPhone: string | null;
 };
+
+/** Only the site's own private answer page (lib/inquiry-answer.ts) is ever put in a message. */
+export function isInquiryAnswerUrl(url: unknown): url is string {
+  return typeof url === "string" && /^https:\/\/vakaygo\.com\/answer\/[A-Za-z0-9_-]{16}$/.test(url);
+}
 
 /** The message a team member sends the business. Dates and party size only. */
 export function inquiryRelayMessage(input: InquiryRelayInput): string {
@@ -90,6 +103,7 @@ export function inquiryRelayMessage(input: InquiryRelayInput): string {
     c.hello(title),
     [c.asked, ...(when ? [c.dates(when)] : []), ...(party ? [c.party(party)] : [])].join(" "),
     c.canYou,
+    ...(isInquiryAnswerUrl(input.answerUrl) ? [c.answer(input.answerUrl)] : []),
     c.listing(input.listingUrl),
     c.claim(`https://vakaygo.com/operator/claim/${input.listingId}`),
   ].join("\n\n");

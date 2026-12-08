@@ -79,6 +79,10 @@
     {
       "path": "/api/cron/complete-past-trips",
       "schedule": "40 */6 * * *"
+    },
+    {
+      "path": "/api/cron/inquiry-automation",
+      "schedule": "10,40 * * * *"
     }
   ]
 }

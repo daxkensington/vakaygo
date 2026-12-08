@@ -233,24 +233,106 @@ reviewed rollback plan and preserved original records.
 
 ## Traveler inquiries on unclaimed listings
 
-A traveler's availability inquiry (`listing_inquiries`) reaches the business two ways.
-Neither shares the traveler's address or free-text message.
+A traveler's availability inquiry (`listing_inquiries`) completes without a person:
+the business gets one automatic notice with a private answer link, its answer is
+emailed to the traveler, and a traveler who hears nothing gets one follow-up with
+other listings to ask. The team inbox is copied on each step and does not need to
+act. Nothing sent to the business carries the traveler's address or free-text
+message. Schema: migration `0026_inquiry_automation`.
 
-1. **Email, automatic.** The inquiry route asks for the listing's one claim
-   invitation after the response is sent, through `sendBusinessInterestOutreachEmail`
-   and every gate above: reviewed permission for that listing, address and provider,
-   suppression, country policy, local business hours, one message per address. An
-   inquiry never widens a gate; it changes the copy (subject "A traveler asked
-   about …", requested dates and party size) and puts the listing first in the
-   invitation queue (`openInquirySql` in `lib/inquiry-relay.ts`: created within 30
-   days, not closed, start date not passed). The copy invites a reply to the
-   message; replies arrive at `support@vakaygo.com` and must be passed on to the
-   traveler by a person.
-2. **Phone, one tap.** Most inquired businesses list only a number. The team alert
-   carries a `wa.me` link with the request written in the destination's language
-   (dates, party size, listing link, claim link). It is built only when the country
-   code is certain: a number written with `+`/`00`, or a 10-digit number at a North
-   American Numbering Plan destination. Nothing is sent until a person presses send.
+### The answer page
+
+`https://vakaygo.com/answer/<token>` (`app/answer/[token]/route.ts`, copy in
+`lib/inquiry-answer.ts`, en/es/fr by destination). It shows the listing name, the
+dates and the party size, and asks "Yes, we can take them" (optional details up to
+600 characters, and one phone number or email address the business wants passed
+on) or "Not available".
+
+- The token is 16 URL-safe characters (96 bits) of an HMAC of the inquiry id under
+  the session secret. Only its SHA-256 is stored (`answer_token_hash`), and it stops
+  working when the inquiry is no longer open (`openInquirySql`: 30 days, not closed,
+  date not passed). Unknown and expired links get the same page.
+- Never cached or indexed: `Cache-Control: private, no-store`, `X-Robots-Tag:
+  noindex, nofollow`, `/answer` disallowed in `robots.txt`, no referrer. The route
+  is outside `/api`, so it applies the shared rate limit itself; recording is
+  refused when the shared limiter is unavailable.
+- Opening the link records nothing (mail scanners open every link). The answer is
+  recorded on POST, once: the first answer wins, closes the inquiry
+  (`status='closed'`), and later visits show what was recorded plus the free claim
+  link.
+- The traveler is emailed the answer straight away (`sendInquiryAnswerToTraveler`):
+  the business's words escaped and quoted as unverified, "This is not a booking,
+  nothing is reserved, and no payment was taken". "Not available" includes up to
+  three other listings. If that email fails, the cron below retries it for 7 days.
+
+### How the business is told (one notice per inquiry)
+
+1. **Email, when the listing has a reviewed address.** The inquiry route asks for
+   the listing's one claim invitation after the response is sent, through
+   `sendBusinessInterestOutreachEmail` and every gate above: reviewed permission for
+   that listing, address and provider, suppression, country policy, local business
+   hours, one message per address. An inquiry never widens a gate; it changes the
+   copy (subject "A traveler asked about …", requested dates and party size, the
+   answer link) and puts the listing first in the invitation queue. Every legal line
+   stays, and replying to the message still works: replies arrive at
+   `support@vakaygo.com` and are passed on by a person.
+2. **Text message, when no email went out** (`server/inquiry-sms.ts`, policy and
+   copy in `lib/inquiry-sms.ts`). One transactional text in a single 160-character
+   segment: "VakayGo: a traveler asks if <business> can take <n> people on <dates>.
+   Answer: <link> Reply STOP to opt out" (Spanish at Spanish-speaking destinations).
+   No claim pitch, nothing about the traveler. Every gate must pass:
+   - flag `inquiry_sms_enabled` (kill switch at `/admin/feature-flags`);
+   - the inquiry is open and unanswered, the listing active and **unclaimed**, and
+     the business has not opted out of outreach;
+   - the listing phone resolves to an international number without guessing a
+     country code (`internationalPhoneDigits`);
+   - the number is in `INQUIRY_SMS_DESTINATIONS`: Antigua and Barbuda, Aruba, The
+     Bahamas, Barbados, Belize, Bonaire, British Virgin Islands, Cayman Islands,
+     Curaçao, Dominica, Dominican Republic, Grenada, Jamaica, Mexico, St. Kitts and
+     Nevis, St. Lucia, St. Vincent and the Grenadines, Trinidad and Tobago, Turks and
+     Caicos. Never the United States or Canada (including Puerto Rico and the US
+     Virgin Islands: any +1 number whose area code is not listed is treated as one),
+     never a prior-opt-in country (Greece, Spain, Italy, Croatia, Costa Rica), never
+     a held one (Martinique, Guadeloupe, Colombia). The list is code, not a setting;
+   - Monday to Saturday, 09:00 to 18:00 at the destination. Outside that the
+     inquiry stays `queued` and the cron sends it in the next window;
+   - one text per inquiry, and one per phone number per 30 days
+     (`inquiry_sms_recipients`);
+   - the number is not suppressed. Twilio refusals 21610 (the recipient replied
+     STOP), 21211 (invalid number) and 21614 (not a mobile) suppress it for good.
+     There is no inbound webhook: a STOP reply is handled by Twilio, and we learn of
+     it from 21610 on the next attempt, 30 days or more later;
+   - the durable daily budget `inquiry_sms` (25 a day, `lib/usage-budget-policy.ts`).
+     When it is spent the inquiry goes back to the queue for the next day.
+
+   The outcome is on the inquiry: `business_notice_channel` (`sms`/`email`),
+   `business_notice_status` (`queued`, `sending`, `sent`, `skipped:<gate>`,
+   `failed:<reason>`) and `business_notice_at`. A text that fails or is skipped
+   never fails the traveler's request. A timeout is recorded as `failed:uncertain`
+   and never retried, because the text may have been delivered. Only inquiries made
+   after this release are ever queued; older ones are never texted.
+3. **WhatsApp, one tap, for the team.** The team alert still carries a `wa.me` link
+   with the request written in the destination's language, now including the answer
+   link. Nothing is sent until a person presses send.
+
+Delivery needs `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_PHONE_NUMBER`,
+SMS geo permissions enabled in the Twilio console for each destination country
+above (a disabled country is recorded as `failed:twilio_21408`), and a sender number
+that can send international SMS.
+
+### The traveler follow-up
+
+`/api/cron/inquiry-automation` (every 30 minutes, `?dryRun=1` counts only) sends
+queued texts, retries answer emails, and emails a traveler **once** when an open
+inquiry has had no answer after 48 hours, or after 12 hours when the requested date
+is within two days (`server/inquiry-followup.ts`, kill switch
+`inquiry_followup_enabled`). The email says we have not heard back and lists up to
+three other active listings of the same type at the same destination: claimed
+businesses first, then the best rated. Each part runs on its own; until migration
+0026 is applied the cron answers 200 with `migrationPending: true` and does nothing.
+The first run after the migration follows up every open inquiry older than 48
+hours, including ones made before the release; check the count with `?dryRun=1`, or
+turn `inquiry_followup_enabled` off first.
 
 When the provider refuses the health check, `outreach_campaign_control.health_reason`
 now records `sendcorex_rejected_<status>[_<provider error code>]` (for example

@@ -183,6 +183,13 @@
       "when": 1794931200000,
       "tag": "0025_shared_rate_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796742000000,
+      "tag": "0026_inquiry_automation",
+      "breakpoints": true
     }
   ]
 }

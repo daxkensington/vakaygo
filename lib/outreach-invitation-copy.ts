@@ -57,6 +57,9 @@ type Copy = {
   inquiryParty: (size: number) => string;
   inquiryPrivacy: string;
   inquiryReply: string;
+  inquiryAnswerText: string;
+  inquiryAnswerLink: string;
+  inquiryAnswerOr: string;
 };
 
 const COPY: Record<InvitationLanguage, Copy> = {
@@ -84,6 +87,9 @@ const COPY: Record<InvitationLanguage, Copy> = {
     inquiryParty: size => `Party size: ${size}.`,
     inquiryPrivacy: "We have not given the traveler your contact details, and this message does not include theirs.",
     inquiryReply: "To answer, reply to this email with your availability and prices and we will pass your reply to the traveler.",
+    inquiryAnswerText: "Answer on your private page, and the traveler is emailed your reply right away:",
+    inquiryAnswerLink: "Answer this inquiry",
+    inquiryAnswerOr: "You can also reply to this email with your availability and prices and we will pass your reply on.",
   },
   es: {
     greeting: title => `Hola, equipo de ${title}:`,
@@ -109,6 +115,9 @@ const COPY: Record<InvitationLanguage, Copy> = {
     inquiryParty: size => `Número de personas: ${size}.`,
     inquiryPrivacy: "No le hemos dado sus datos de contacto al viajero, y este mensaje no incluye los del viajero.",
     inquiryReply: "Para responder, contesten a este correo con su disponibilidad y precios, y le pasaremos su respuesta al viajero.",
+    inquiryAnswerText: "Respondan en su página privada, y el viajero recibe su respuesta por correo de inmediato:",
+    inquiryAnswerLink: "Responder a esta consulta",
+    inquiryAnswerOr: "También pueden contestar a este correo con su disponibilidad y precios, y le pasaremos su respuesta.",
   },
   fr: {
     greeting: title => `Bonjour à l’équipe de ${title},`,
@@ -134,6 +143,9 @@ const COPY: Record<InvitationLanguage, Copy> = {
     inquiryParty: size => `Nombre de personnes : ${size}.`,
     inquiryPrivacy: "Nous n’avons pas communiqué vos coordonnées au voyageur, et ce message ne contient pas les siennes.",
     inquiryReply: "Pour répondre, répondez à cet e-mail avec vos disponibilités et vos tarifs ; nous transmettrons votre réponse au voyageur.",
+    inquiryAnswerText: "Répondez sur votre page privée, et le voyageur reçoit aussitôt votre réponse par e-mail :",
+    inquiryAnswerLink: "Répondre à cette demande",
+    inquiryAnswerOr: "Vous pouvez aussi répondre à cet e-mail avec vos disponibilités et vos tarifs ; nous transmettrons votre réponse.",
   },
 };
 
@@ -148,9 +160,15 @@ export type InvitationInput = {
   inquiry?: InvitationInquiry | null;
 };
 
-export type InvitationInquiry = { startDate: string | null; endDate: string | null; partySize: number | null };
+export type InvitationInquiry = {
+  startDate: string | null; endDate: string | null; partySize: number | null;
+  /** The business's private answer page for this inquiry (lib/inquiry-answer.ts), when one could be issued. */
+  answerUrl?: string | null;
+};
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** Only the site's own answer page is ever linked (same rule as lib/inquiry-relay.ts, which imports this module). */
+const ANSWER_URL = /^https:\/\/vakaygo\.com\/answer\/[A-Za-z0-9_-]{16}$/;
 
 /** "2026-12-18" or "2026-12-18 – 2026-12-20"; null when the traveler gave no usable date. */
 export function inquiryWhenText(inquiry: InvitationInquiry): string | null {
@@ -177,7 +195,10 @@ export function buildInvitationMessage(input: InvitationInput): { subject: strin
     ? inquiry.partySize as number : null;
   const inquiryFacts = inquiry ? [...(when ? [c.inquiryDates(when)] : []), ...(party ? [c.inquiryParty(party)] : [])].join(" ") : "";
   const intro = inquiry ? c.inquiryIntro(title, input.island) : c.intro(title, input.island);
-  const inquiryLines = inquiry ? [...(inquiryFacts ? [inquiryFacts] : []), c.inquiryPrivacy, c.inquiryReply] : [];
+  // The private answer page, when one was issued; replying to the message always works too.
+  const answerUrl = inquiry && typeof inquiry.answerUrl === "string" && ANSWER_URL.test(inquiry.answerUrl) ? inquiry.answerUrl : null;
+  const inquiryLines = inquiry ? [...(inquiryFacts ? [inquiryFacts] : []), c.inquiryPrivacy,
+    ...(answerUrl ? [c.inquiryAnswerText, answerUrl, c.inquiryAnswerOr] : [c.inquiryReply])] : [];
   const text = [
     c.greeting(title), "",
     intro,
@@ -197,7 +218,9 @@ export function buildInvitationMessage(input: InvitationInput): { subject: strin
   <p>${escapeHtml(c.greeting(title)).replace(eTitle, `<strong>${eTitle}</strong>`)}</p>
   <p>${escapeHtml(intro)}</p>${inquiryFacts ? `
   <p><strong>${escapeHtml(inquiryFacts)}</strong></p>` : ""}${inquiry ? `
-  <p>${escapeHtml(c.inquiryPrivacy)} ${escapeHtml(c.inquiryReply)}</p>` : ""}${input.listingUrl ? `
+  <p>${escapeHtml(c.inquiryPrivacy)}${answerUrl ? "" : ` ${escapeHtml(c.inquiryReply)}`}</p>` : ""}${answerUrl ? `
+  <p>${escapeHtml(c.inquiryAnswerText)} <a href="${escapeHtml(answerUrl)}"><strong>${escapeHtml(c.inquiryAnswerLink)}</strong></a></p>
+  <p>${escapeHtml(c.inquiryAnswerOr)}</p>` : ""}${input.listingUrl ? `
   <p><a href="${escapeHtml(input.listingUrl)}">${escapeHtml(c.seeListingLink(title))}</a></p>` : ""}
   <p>${escapeHtml(c.claimLinkBefore)}<a href="${escapeHtml(input.claimUrl)}">${escapeHtml(c.claimLinkText)}</a>${escapeHtml(c.claimLinkAfter)}</p>
   <p>${escapeHtml(c.free)}</p>
