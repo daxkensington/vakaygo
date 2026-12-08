@@ -48,7 +48,7 @@ const TELEGRAM_TEXT_LIMIT = 3_900;
 
 /** Takes the send claim; a returned row means this call owns the alert. */
 export const CLAIM_ALERT_SQL = `INSERT INTO usage_budget_counters(day,feature,bucket,calls,units)
-  SELECT (now() AT TIME ZONE 'utc')::date,$1,$2,1,0
+  SELECT (now() AT TIME ZONE 'utc')::date,$1::varchar,$2::varchar,1,0
   WHERE NOT EXISTS (SELECT 1 FROM usage_budget_counters
     WHERE feature=$1 AND bucket=$2 AND updated_at>now()-($3::int*interval '1 hour'))
   ON CONFLICT (day,feature,bucket) DO UPDATE

@@ -52,7 +52,7 @@ export const OUTREACH_CONTROL_SQL = `SELECT enabled,pause_reason AS "pauseReason
 /** Records the first time the problem was seen and returns it; later runs get the same time back. */
 export const MARK_UNHEALTHY_SINCE_SQL = `WITH made AS (
     INSERT INTO usage_budget_counters(day,feature,bucket,calls,units)
-    SELECT (now() AT TIME ZONE 'utc')::date,$1,$2,0,0
+    SELECT (now() AT TIME ZONE 'utc')::date,$1::varchar,$2::varchar,0,0
     WHERE NOT EXISTS (SELECT 1 FROM usage_budget_counters WHERE feature=$1 AND bucket=$2)
     ON CONFLICT (day,feature,bucket) DO NOTHING RETURNING updated_at
   ) SELECT coalesce((SELECT min(updated_at) FROM usage_budget_counters WHERE feature=$1 AND bucket=$2),
