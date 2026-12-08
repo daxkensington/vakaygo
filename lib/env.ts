@@ -34,6 +34,9 @@ const EnvSchema = z.object({
   BLOB_READ_WRITE_TOKEN: z.string().optional(),
   VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),
+  // Phone alerts for the person who runs the site (server/ops-alert.ts). Both or neither.
+  OPS_TELEGRAM_BOT_TOKEN: z.string().optional(),
+  OPS_TELEGRAM_CHAT_ID: z.string().optional(),
 });
 
 type Env = z.infer<typeof EnvSchema>;

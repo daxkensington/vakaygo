@@ -54,6 +54,7 @@ npx playwright test tests/e2e/homepage.spec.ts
 - **`server/admin-auth.ts`** — `requireUser()`, `requireAdmin()`, `requireOperator()`, `assertListingOwnership()`, `createSessionToken()`, `verifySessionToken()`, `setSessionCookie()`, `clearSessionCookie()`.
 - **`lib/rate-limit.ts`** — Token-bucket rate limiter. Already wired in `proxy.ts` for all `/api/*`. It is per server instance and only smooths bursts; it does not cap spend.
 - **`server/usage-budget.ts`** — Durable daily budgets (Postgres, shared by every instance) for paid calls a visitor can trigger: concierge, AI search, text-to-speech, verification texts. Limits in `lib/usage-budget-policy.ts`. Any new public route that calls a paid provider must call `consumeUsageBudget()` first.
+- **`server/ops-alert.ts`** — `sendOpsAlert({ key, title, lines, url?, dedupeHours? })`: alerts to the person who runs the site. Telegram when `OPS_TELEGRAM_BOT_TOKEN` + `OPS_TELEGRAM_CHAT_ID` are set, otherwise (or if Telegram refuses) the team inbox. Never throws; one alert per key per window via `usage_budget_counters` (feature `ops_alert`). Pass business names and counts only: no traveler data, contact details or account details. Payout profiles (manual PayPal/Wise/bank details) are never approved automatically; see "What runs without a person" in `docs/operator-onboarding.md`.
 - **`lib/pricing.ts`** — Category-specific fee rates (traveler + operator). Each listing type has its own rates.
 - **`lib/image-utils.ts`** — `getImageUrl()` routes external images through `/api/images/proxy`. Always use this for Google Places, Facebook CDN, and Yelp CDN URLs.
 
@@ -119,6 +120,7 @@ When adding a new type, update: schema enum, all UI type configs (listing-card, 
 | complete-past-trips | Every 6h (:40) | Completes confirmed, paid trips 48 h after they end (no cancellation pending, no open dispute) so escrow release, payouts and reviews proceed. Counts only until flag `booking_auto_complete_enabled` is on; `?dryRun=1` — `lib/trip-completion.ts` |
 | inquiry-automation | Every 30 min (:10, :40) | Traveler inquiries on unclaimed listings: sends queued business texts in local daytime (flag `inquiry_sms_enabled`, 25/day budget), retries answer emails, and emails a traveler once after 48h without an answer with up to 3 alternatives (flag `inquiry_followup_enabled`). `?dryRun=1` counts only — `server/inquiry-sms.ts`, `server/inquiry-followup.ts`, `docs/outreach-campaign.md` |
 | onboarding-readiness | Every 10 min | Refreshes Stripe Connect readiness; must run more often than the 15-minute readiness TTL (`PROVIDER_READINESS_TTL_MS`) |
+| ops-alerts | Every 10 min | Phone alerts for what is stuck waiting on a person: invitations not sending for an hour (with the provider's reason), and payout profiles, operator listings, claims, disputes, reports or identity checks waiting more than a day. Repeats daily; reads only, approves nothing. `?dryRun=1`; off switch flag `ops_alerts_enabled` — `lib/ops-stalls.ts`, `server/ops-stalls.ts` |
 
 ## Data Enrichment Scripts
 
