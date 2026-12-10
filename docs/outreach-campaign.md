@@ -309,7 +309,9 @@ on) or "Not available".
    `business_notice_status` (`queued`, `sending`, `sent`, `skipped:<gate>`,
    `failed:<reason>`) and `business_notice_at`. A text that fails or is skipped
    never fails the traveler's request. A timeout is recorded as `failed:uncertain`
-   and never retried, because the text may have been delivered. Only inquiries made
+   and never retried, because the text may have been delivered. The cron also
+   marks a send claim older than 45 minutes as `failed:uncertain`, retaining its
+   phone reservation. A dry run reports the number of these claims. Only inquiries made
    after this release are ever queued; older ones are never texted.
 3. **WhatsApp, one tap, for the team.** The team alert still carries a `wa.me` link
    with the request written in the destination's language, now including the answer

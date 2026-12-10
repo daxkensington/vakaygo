@@ -125,6 +125,17 @@ export const SMS_QUEUED_SQL = `SELECT q.id FROM listing_inquiries q
 export const SMS_EXPIRE_QUEUED_SQL = `UPDATE listing_inquiries q SET business_notice_status='skipped:inquiry_closed', business_notice_at=now()
   WHERE q.business_notice_status='queued' AND NOT (q.business_answered_at IS NULL AND ${OPEN_Q})`;
 
+// Outlast the maximum hosted invocation, including a request's after() work.
+const SMS_STALE_CLAIM = `business_notice_status='sending' AND business_notice_at<now()-interval '45 minutes'`;
+
+export const SMS_COUNT_STALE_CLAIMS_SQL = `SELECT count(*)::int AS count FROM listing_inquiries WHERE ${SMS_STALE_CLAIM}`;
+
+/** The provider outcome is unknown. Keep the original claim timestamp and phone reservation. */
+export const SMS_MARK_STALE_UNCERTAIN_SQL = `WITH marked AS (
+    UPDATE listing_inquiries SET business_notice_status='failed:uncertain'
+    WHERE ${SMS_STALE_CLAIM} RETURNING id
+  ) SELECT count(*)::int AS count FROM marked`;
+
 export const FLAG_SQL = `SELECT enabled FROM feature_flags WHERE key=$1`;
 
 // ─── Traveler follow-up ───────────────────────────────────────────

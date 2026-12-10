@@ -13,7 +13,8 @@ vi.mock("twilio", () => ({ default: () => { throw new Error("tests pass their ow
 
 import { inquirySmsGate, notifyBusinessOfInquiry, processInquirySms, runInquirySmsQueue, type InquirySmsGateInput } from "@/server/inquiry-sms";
 import {
-  FLAG_SQL, NOTICE_EMAILED_SQL, SMS_CLAIM_SQL, SMS_EXPIRE_QUEUED_SQL, SMS_FINISH_SQL, SMS_LOAD_SQL, SMS_PHONE_SUPPRESSED_SQL, SMS_QUEUED_SQL,
+  FLAG_SQL, NOTICE_EMAILED_SQL, SMS_CLAIM_SQL, SMS_COUNT_STALE_CLAIMS_SQL, SMS_EXPIRE_QUEUED_SQL, SMS_FINISH_SQL, SMS_LOAD_SQL,
+  SMS_MARK_STALE_UNCERTAIN_SQL, SMS_PHONE_SUPPRESSED_SQL, SMS_QUEUED_SQL,
   SMS_QUEUE_SQL, SMS_RELEASE_PHONE_SQL, SMS_REQUEUE_SQL, SMS_RESERVE_PHONE_SQL, SMS_SENT_PHONE_SQL, SMS_SUPPRESS_PHONE_SQL,
 } from "@/lib/inquiry-automation-sql";
 
@@ -33,7 +34,7 @@ const loaded = (patch: Record<string, unknown> = {}) => ({
 });
 
 type Call = [string, unknown[]];
-function harness(options: { row?: Record<string, unknown> | null; flag?: boolean; reserve?: boolean; suppressed?: boolean; claim?: boolean; queue?: boolean; queued?: string[] } = {}) {
+function harness(options: { row?: Record<string, unknown> | null; flag?: boolean; reserve?: boolean; suppressed?: boolean; claim?: boolean; queue?: boolean; queued?: string[]; staleClaims?: number } = {}) {
   const calls: Call[] = [];
   const query = vi.fn(async (text: string, params: unknown[]) => {
     calls.push([text, params]);
@@ -44,6 +45,7 @@ function harness(options: { row?: Record<string, unknown> | null; flag?: boolean
     if (text === SMS_PHONE_SUPPRESSED_SQL) return [{ suppressed: options.suppressed === true }];
     if (text === SMS_QUEUE_SQL) return options.queue === false ? [] : [{ id: inquiryId }];
     if (text === SMS_QUEUED_SQL) return (options.queued ?? [inquiryId]).map(id => ({ id }));
+    if (text === SMS_COUNT_STALE_CLAIMS_SQL || text === SMS_MARK_STALE_UNCERTAIN_SQL) return [{ count: options.staleClaims ?? 0 }];
     return [];
   });
   const send = vi.fn<(to: string, body: string) => Promise<void>>(async () => {});
@@ -259,9 +261,9 @@ describe("when an inquiry is created", () => {
 
 describe("queue cron", () => {
   it("only counts on a dry run", async () => {
-    const h = harness();
-    expect(await runInquirySmsQueue({ ...h.deps, dryRun: true })).toEqual({ enabled: true, due: 1, sent: 0, skipped: 0, failed: 0, waiting: 0 });
-    expect(h.calls.map(call => call[0])).toEqual([FLAG_SQL, SMS_QUEUED_SQL]);
+    const h = harness({ staleClaims: 2 });
+    expect(await runInquirySmsQueue({ ...h.deps, dryRun: true })).toEqual({ enabled: true, due: 1, staleClaims: 2, markedUncertain: 0, sent: 0, skipped: 0, failed: 0, waiting: 0 });
+    expect(h.calls.map(call => call[0])).toEqual([FLAG_SQL, SMS_QUEUED_SQL, SMS_COUNT_STALE_CLAIMS_SQL]);
     expect(h.send).not.toHaveBeenCalled();
   });
 
@@ -270,6 +272,16 @@ describe("queue cron", () => {
     expect(await runInquirySmsQueue(h.deps)).toMatchObject({ enabled: false, due: 1, sent: 0 });
     expect(h.send).not.toHaveBeenCalled();
     expect(h.ran(SMS_EXPIRE_QUEUED_SQL)).toHaveLength(0);
+    expect(h.ran(SMS_MARK_STALE_UNCERTAIN_SQL)).toHaveLength(0);
+  });
+
+  it("reports abandoned claims without sending or releasing a phone reservation", async () => {
+    const h = harness({ queued: [], staleClaims: 2 });
+    expect(await runInquirySmsQueue(h.deps)).toMatchObject({ due: 0, staleClaims: 2, markedUncertain: 2, sent: 0 });
+    expect(h.ran(SMS_MARK_STALE_UNCERTAIN_SQL)).toHaveLength(1);
+    expect(h.ran(SMS_RELEASE_PHONE_SQL)).toHaveLength(0);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith("Inquiry text claims marked uncertain", { count: 2 });
   });
 
   it("works through the queue, and one failure does not stop the rest", async () => {
@@ -281,7 +293,7 @@ describe("queue cron", () => {
       if (text === SMS_LOAD_SQL && ++loads === 1) throw new Error("connection reset");
       return base(text, params);
     });
-    expect(await runInquirySmsQueue(h.deps)).toEqual({ enabled: true, due: 2, sent: 1, skipped: 0, failed: 0, waiting: 1 });
+    expect(await runInquirySmsQueue(h.deps)).toEqual({ enabled: true, due: 2, staleClaims: 0, markedUncertain: 0, sent: 1, skipped: 0, failed: 0, waiting: 1 });
     expect(h.ran(SMS_EXPIRE_QUEUED_SQL)).toHaveLength(1);
     expect(h.send).toHaveBeenCalledOnce();
     expect(logger.error).toHaveBeenCalledWith("Inquiry text failed", expect.any(Error));

@@ -22,6 +22,7 @@ const NAMES = {
   SMS_REQUEUE_SQL: "sms_requeue", SMS_RESERVE_PHONE_SQL: "reserve_phone", SMS_PHONE_SUPPRESSED_SQL: "phone_suppressed",
   SMS_RELEASE_PHONE_SQL: "release_phone", SMS_SUPPRESS_PHONE_SQL: "suppress_phone", SMS_SENT_PHONE_SQL: "sent_phone",
   NOTICE_EMAILED_SQL: "notice_emailed", SMS_QUEUE_SQL: "sms_queue", SMS_QUEUED_SQL: "sms_queued", SMS_EXPIRE_QUEUED_SQL: "expire_queued",
+  SMS_COUNT_STALE_CLAIMS_SQL: "count_stale_sms_claims", SMS_MARK_STALE_UNCERTAIN_SQL: "mark_stale_sms_uncertain",
   FLAG_SQL: "flag", FOLLOWUP_DUE_SQL: "followup_due", FOLLOWUP_CLAIM_SQL: "followup_claim", FOLLOWUP_RELEASE_SQL: "followup_release",
 };
 const statements = Object.keys(S).filter(key => key.endsWith("_SQL"));
@@ -248,6 +249,21 @@ must("a finished text was finished again", `${col(q(2), "business_notice_status"
 run("SMS_QUEUE_SQL", q(4));
 run("SMS_FINISH_SQL", q(4), "skipped:listing_claimed", null, "queued");
 must("a skipped text was not recorded, or was given a channel", `${col(q(4), "business_notice_status")}='skipped:listing_claimed' AND ${col(q(4), "business_notice_channel")} IS NULL`);
+
+emit(`UPDATE listing_inquiries SET business_notice_status='sending', business_notice_at=now()-interval '46 minutes' WHERE id='${q(5)}';`);
+emit(`UPDATE listing_inquiries SET business_notice_status='sending', business_notice_at=now()-interval '44 minutes' WHERE id='${q(6)}';`);
+emit(`INSERT INTO inquiry_sms_recipients(phone,last_inquiry_id,reserved_at) VALUES('17845550197','${q(5)}',now()-interval '46 minutes');`);
+t = rows("SMS_COUNT_STALE_CLAIMS_SQL");
+must("dry run did not count exactly one stale claim", `(SELECT count FROM ${t})=1 AND ${col(q(5), "business_notice_status")}='sending'`);
+run("SMS_MARK_STALE_UNCERTAIN_SQL");
+must("stale claim was not marked uncertain", `${col(q(5), "business_notice_status")}='failed:uncertain' AND ${col(q(5), "business_notice_at")}=now()-interval '46 minutes'`);
+must("a live claim or sent notice was changed", `${col(q(6), "business_notice_status")}='sending' AND ${col(q(2), "business_notice_status")}='sent'`);
+must("stale claim released or counted the phone reservation", `(SELECT reserved_at IS NOT NULL AND sent_count=0 FROM inquiry_sms_recipients WHERE phone='17845550197')`);
+run("SMS_QUEUE_SQL", q(5));
+must("an uncertain notice was queued again", `${col(q(5), "business_notice_status")}='failed:uncertain'`);
+t = rows("SMS_COUNT_STALE_CLAIMS_SQL");
+must("a marked claim was still counted as stale", `(SELECT count FROM ${t})=0`);
+
 emit(`DELETE FROM listing_inquiries WHERE id='${q(7)}';`);
 must("removing an inquiry removed a number or its opt-out", `${recipient("suppressed_at")} IS NOT NULL`);
 
