@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { neon } from "@neondatabase/serverless";
 import { logger } from "@/lib/logger";
-import { FLAG_SQL, FOLLOWUP_CLAIM_SQL, FOLLOWUP_DUE_SQL, FOLLOWUP_RELEASE_SQL } from "@/lib/inquiry-automation-sql";
+import { FLAG_SQL, FOLLOWUP_CLAIM_SQL, FOLLOWUP_DUE_SQL } from "@/lib/inquiry-automation-sql";
 import { inquiryAlternativesOrNone, inquiryDatesText, publicListingUrl } from "@/server/inquiry-answer";
+import { deliverClaimedInquiryEmail } from "@/server/inquiry-email-delivery";
 
 /**
  * One follow-up to a traveler whose inquiry has had no answer from the
@@ -38,27 +40,25 @@ export async function runInquiryFollowups(options: { dryRun?: boolean; query?: Q
   const { sendInquiryNoAnswerYet } = await import("@/server/email-requests");
   for (const item of due) {
     const inquiryId = String(item.id);
-    let claimed = false;
+    const leaseId = randomUUID();
     try {
-      const [row] = rowsOf(await query(FOLLOWUP_CLAIM_SQL, [inquiryId]));
+      const [row] = rowsOf(await query(FOLLOWUP_CLAIM_SQL, [inquiryId, leaseId]));
       // Answered, closed or already followed up since the list was read.
       if (!row) continue;
-      claimed = true;
       const islandSlug = String(row.islandSlug || "");
       const alternatives = await inquiryAlternativesOrNone(
         { islandId: Number(row.islandId), islandSlug, type: String(row.type || ""), listingId: String(row.listingId || "") }, query);
-      await sendInquiryNoAnswerYet({
+      const accepted = await deliverClaimedInquiryEmail(query, inquiryId, "followup", leaseId, delivery => sendInquiryNoAnswerYet({
         to: String(row.travelerEmail || ""), listingTitle: String(row.title || ""),
         listingUrl: publicListingUrl(islandSlug, String(row.slug || "")), islandName: String(row.islandName || ""),
         whenText: inquiryDatesText(row.startDate, row.endDate), partySize: Number(row.partySize) || 1, alternatives,
         // Only say the request was passed on when a notice really went out.
         businessNotified: row.businessNotified === true,
-      });
-      result.sent++;
+      }, delivery));
+      if (accepted) result.sent++;
+      else result.failed++;
     } catch (error) {
       result.failed++;
-      // Release the claim so the next run tries again; never when nothing was claimed.
-      if (claimed) await query(FOLLOWUP_RELEASE_SQL, [inquiryId]).catch(() => {});
       logger.error("Inquiry follow-up failed", error);
     }
   }

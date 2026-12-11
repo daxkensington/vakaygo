@@ -62,7 +62,7 @@ function settled(found: AnswerContext | null | "unavailable"): NextResponse | nu
   // Unknown and expired links get the same page, so a link cannot be probed.
   if (!found) return html(renderAnswerExpired(), 404);
   if (found.state === "expired") return html(renderAnswerExpired(invitationLanguage(found.islandSlug)), 410);
-  if (found.state === "answered" && found.answer) return html(renderAnswerRecorded({ inquiry: pageInquiry(found), answer: found.answer }));
+  if (found.state === "answered" && found.answer) return html(renderAnswerRecorded({ inquiry: pageInquiry(found), answer: found.answer, deliveryPending: true }));
   return null;
 }
 
@@ -117,8 +117,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // Someone answered a moment ago, or the request closed: show what is on record.
     return settled(await context(token)) ?? html(renderAnswerExpired(invitationLanguage(open.islandSlug)), 410);
   }
-  // The answer is saved; the cron retries the email if this attempt fails.
-  try { await deliverBusinessAnswer(recorded.inquiryId); }
+  let deliveryPending = true;
+  try { deliveryPending = await deliverBusinessAnswer(recorded.inquiryId) !== "sent"; }
   catch (error) { logger.error("Inquiry answer delivery failed", error); }
-  return html(renderAnswerRecorded({ inquiry: pageInquiry(open), answer: parsed.value }));
+  return html(renderAnswerRecorded({ inquiry: pageInquiry(open), answer: parsed.value, deliveryPending }));
 }

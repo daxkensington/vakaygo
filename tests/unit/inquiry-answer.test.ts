@@ -20,7 +20,7 @@ import {
 } from "@/server/inquiry-answer";
 import {
   ALTERNATIVES_SQL, ANSWER_CONTEXT_SQL, CLAIM_ANSWER_DELIVERY_SQL, ISSUE_ANSWER_LINK_SQL, PENDING_ANSWER_DELIVERIES_SQL,
-  RECORD_ANSWER_SQL, RELEASE_ANSWER_DELIVERY_SQL,
+  AUTHORIZE_INQUIRY_EMAIL_SQL, FINISH_INQUIRY_EMAIL_SQL, RECORD_ANSWER_SQL,
 } from "@/lib/inquiry-automation-sql";
 import { isInquiryAnswerUrl } from "@/lib/inquiry-relay";
 import { DEMO_OPERATOR_ID } from "@/lib/booking-validation";
@@ -31,7 +31,7 @@ const inquiry = (patch: Record<string, unknown> = {}) => ({
   listingId, listingTitle: "BEACON TAXI <ST. VINCENT>", islandSlug: "st-vincent", startDate: "2027-02-12", endDate: "2027-02-14", partySize: 7, ...patch,
 });
 
-beforeEach(() => { vi.clearAllMocks(); mail.sendInquiryAnswerToTraveler.mockResolvedValue(undefined); mail.sendInquiryAnswerToTeam.mockResolvedValue(undefined); });
+beforeEach(() => { vi.clearAllMocks(); mail.sendInquiryAnswerToTraveler.mockImplementation(async (_message, options) => { await options.beforeSend("1".repeat(64)); return "resend-accepted"; }); mail.sendInquiryAnswerToTeam.mockResolvedValue(undefined); });
 
 describe("answer link", () => {
   it("is derived from the inquiry id and the server secret, short enough for a text", () => {
@@ -192,6 +192,7 @@ describe("telling the traveler", () => {
   ];
   function db(first: Record<string, unknown> | null) {
     return vi.fn(async (text: string) => {
+      if (text === AUTHORIZE_INQUIRY_EMAIL_SQL || text === FINISH_INQUIRY_EMAIL_SQL) return [{ id: inquiryId }];
       if (text === CLAIM_ANSWER_DELIVERY_SQL) return first ? [first] : [];
       if (text === ALTERNATIVES_SQL) return alternatives;
       return [];
@@ -204,7 +205,7 @@ describe("telling the traveler", () => {
     expect(mail.sendInquiryAnswerToTraveler).toHaveBeenCalledExactlyOnceWith({
       to: "traveler@example.invalid", listingTitle: "Beacon Taxi", listingUrl: "https://vakaygo.com/st-vincent/beacon-taxi", islandName: "St. Vincent",
       whenText: "2027-02-12 to 2027-02-14", partySize: 7, available: true, details: "$60 each way", contact: "+1 784 555 0100", alternatives: [],
-    });
+    }, expect.objectContaining({ idempotencyKey: `vakaygo/inquiry-email/v2/answer/${inquiryId}` }));
     expect(mail.sendInquiryAnswerToTeam).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inquiryId, travelerEmail: "traveler@example.invalid", available: true }));
     // The owner's phone hears about it once, with the business and outcome and nothing about the traveler.
     expect(ops.sendOpsAlert).toHaveBeenCalledTimes(1);
@@ -236,6 +237,7 @@ describe("telling the traveler", () => {
 
   it("still sends the answer when the alternatives lookup fails", async () => {
     const query = vi.fn(async (text: string) => {
+      if (text === AUTHORIZE_INQUIRY_EMAIL_SQL || text === FINISH_INQUIRY_EMAIL_SQL) return [{ id: inquiryId }];
       if (text === CLAIM_ANSWER_DELIVERY_SQL) return [claimed({ answer: "unavailable" })];
       if (text === ALTERNATIVES_SQL) throw new Error("statement timeout");
       return [];
@@ -249,11 +251,11 @@ describe("telling the traveler", () => {
     expect(mail.sendInquiryAnswerToTraveler).not.toHaveBeenCalled();
   });
 
-  it("releases its claim when the email fails, so the cron can retry, and does not tell the team", async () => {
+  it("keeps the lease when the email fails and does not tell the team", async () => {
     mail.sendInquiryAnswerToTraveler.mockRejectedValueOnce(new Error("provider down"));
     const query = db(claimed());
     expect(await deliverBusinessAnswer(inquiryId, query)).toBe("failed");
-    expect(query).toHaveBeenCalledWith(RELEASE_ANSWER_DELIVERY_SQL, [inquiryId]);
+    expect(query.mock.calls.some(call => call[0] === FINISH_INQUIRY_EMAIL_SQL)).toBe(false);
     expect(mail.sendInquiryAnswerToTeam).not.toHaveBeenCalled();
   });
 
@@ -261,12 +263,13 @@ describe("telling the traveler", () => {
     mail.sendInquiryAnswerToTeam.mockRejectedValueOnce(new Error("provider down"));
     const query = db(claimed());
     expect(await deliverBusinessAnswer(inquiryId, query)).toBe("sent");
-    expect(query.mock.calls.some(call => call[0] === RELEASE_ANSWER_DELIVERY_SQL)).toBe(false);
+    expect(query.mock.calls.some(call => call[0] === FINISH_INQUIRY_EMAIL_SQL)).toBe(true);
   });
 
   it("retries pending answers from the cron, and only counts on a dry run", async () => {
     const query = vi.fn(async (text: string) => {
       if (text === PENDING_ANSWER_DELIVERIES_SQL) return [{ id: inquiryId }];
+      if (text === AUTHORIZE_INQUIRY_EMAIL_SQL || text === FINISH_INQUIRY_EMAIL_SQL) return [{ id: inquiryId }];
       if (text === CLAIM_ANSWER_DELIVERY_SQL) return [claimed()];
       return [];
     });

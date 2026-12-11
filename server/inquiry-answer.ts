@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { neon } from "@neondatabase/serverless";
 import { SESSION_SECRET } from "@/lib/env";
 import { logger } from "@/lib/logger";
@@ -6,8 +6,9 @@ import { DEMO_OPERATOR_ID } from "@/lib/booking-validation";
 import { ANSWER_TOKEN_PATTERN, inquiryAnswerUrl, type BusinessAnswer } from "@/lib/inquiry-answer";
 import {
   ALTERNATIVES_SQL, ANSWER_CONTEXT_SQL, CLAIM_ANSWER_DELIVERY_SQL, ISSUE_ANSWER_LINK_SQL,
-  PENDING_ANSWER_DELIVERIES_SQL, RECORD_ANSWER_SQL, RELEASE_ANSWER_DELIVERY_SQL,
+  PENDING_ANSWER_DELIVERIES_SQL, RECORD_ANSWER_SQL,
 } from "@/lib/inquiry-automation-sql";
+import { deliverClaimedInquiryEmail } from "@/server/inquiry-email-delivery";
 
 /**
  * Answer links for traveler inquiries, and what happens when a business uses one.
@@ -129,12 +130,12 @@ export function inquiryDatesText(startDate: unknown, endDate: unknown): string {
 }
 
 /**
- * Emails a recorded answer to the traveler, exactly once. The claim is taken
- * first and released if the send fails, so the cron can try again; the team
- * copy is sent only after the traveler's, and its failure changes nothing.
+ * Emails a recorded answer using a durable lease and bounded provider replay.
+ * The team notification follows recorded acceptance of the traveler email.
  */
 export async function deliverBusinessAnswer(inquiryId: string, query: Query = defaultQuery): Promise<"sent" | "already" | "failed"> {
-  const [row] = rowsOf(await query(CLAIM_ANSWER_DELIVERY_SQL, [inquiryId]));
+  const leaseId = randomUUID();
+  const [row] = rowsOf(await query(CLAIM_ANSWER_DELIVERY_SQL, [inquiryId, leaseId]));
   if (!row) return "already";
   const islandSlug = String(row.islandSlug || "");
   const available = row.answer === "available";
@@ -143,17 +144,13 @@ export async function deliverBusinessAnswer(inquiryId: string, query: Query = de
     whenText: inquiryDatesText(row.startDate, row.endDate), partySize: Number(row.partySize) || 1, available,
     details: String(row.details || ""), contact: String(row.contact || ""),
   };
-  let mail: typeof import("@/server/email-requests");
-  try {
-    mail = await import("@/server/email-requests");
+  const mail = await import("@/server/email-requests");
+  const accepted = await deliverClaimedInquiryEmail(query, inquiryId, "answer", leaseId, async delivery => {
     const alternatives = available ? [] : await inquiryAlternativesOrNone(
       { islandId: Number(row.islandId), islandSlug, type: String(row.type || ""), listingId: String(row.listingId || "") }, query);
-    await mail.sendInquiryAnswerToTraveler({ to: String(row.travelerEmail || ""), ...message, alternatives });
-  } catch (error) {
-    await query(RELEASE_ANSWER_DELIVERY_SQL, [inquiryId]).catch(() => {});
-    logger.error("Inquiry answer email failed", error);
-    return "failed";
-  }
+    return mail.sendInquiryAnswerToTraveler({ to: String(row.travelerEmail || ""), ...message, alternatives }, delivery);
+  });
+  if (!accepted) return "failed";
   try { await mail.sendInquiryAnswerToTeam({ inquiryId, travelerEmail: String(row.travelerEmail || ""), ...message }); }
   catch (error) { logger.error("Inquiry answer team notice failed", error); }
   // The owner's phone: a business that answers is the one to follow up with for a claim.
