@@ -142,38 +142,39 @@ describe("GET /api/cron/inquiry-automation", () => {
     expect(jobs.runInquirySmsQueue).not.toHaveBeenCalled();
   });
 
-  it("runs texts, answer retries and follow-ups", async () => {
+  it("runs texts and holds both traveler email jobs", async () => {
     const { GET, dynamic } = await route();
     const response = await GET(request());
     expect(response.status).toBe(200);
     expect(dynamic).toBe("force-dynamic");
     expect(await response.json()).toMatchObject({ ok: true, dryRun: false, migrationPending: false, failed: [],
-      texts: { sent: 1, waiting: 1 }, answers: { sent: 0 }, followups: { sent: 1 } });
-    for (const job of [jobs.runInquirySmsQueue, jobs.deliverPendingBusinessAnswers, followups.run]) expect(job).toHaveBeenCalledExactlyOnceWith({ dryRun: false });
+      texts: { sent: 1, waiting: 1 }, travelerEmailPaused: true, answers: null, followups: null });
+    expect(jobs.runInquirySmsQueue).toHaveBeenCalledExactlyOnceWith({ dryRun: false });
+    expect(jobs.deliverPendingBusinessAnswers).not.toHaveBeenCalled();
+    expect(followups.run).not.toHaveBeenCalled();
   });
 
   it("passes ?dryRun=1 to every part", async () => {
     const { GET } = await route();
     expect((await (await GET(request("/api/cron/inquiry-automation?dryRun=1"))).json()).dryRun).toBe(true);
-    for (const job of [jobs.runInquirySmsQueue, jobs.deliverPendingBusinessAnswers, followups.run]) expect(job).toHaveBeenCalledExactlyOnceWith({ dryRun: true });
+    expect(jobs.runInquirySmsQueue).toHaveBeenCalledExactlyOnceWith({ dryRun: true });
+    expect(jobs.deliverPendingBusinessAnswers).not.toHaveBeenCalled();
+    expect(followups.run).not.toHaveBeenCalled();
   });
 
-  it("runs the other parts when one fails, and answers 500 so the failure is seen", async () => {
+  it("answers 500 when the active SMS step fails and still holds all traveler email", async () => {
     jobs.runInquirySmsQueue.mockRejectedValueOnce(new Error("twilio client broke"));
     const { GET } = await route();
     const response = await GET(request());
     expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({ ok: false, failed: ["texts"], texts: null, followups: { sent: 1 } });
-    expect(followups.run).toHaveBeenCalledTimes(1);
+    expect(await response.json()).toMatchObject({ ok: false, failed: ["texts"], texts: null, travelerEmailPaused: true, followups: null });
+    expect(followups.run).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledWith("Inquiry automation: texts failed", expect.any(Error));
   });
 
   it("waits quietly, with 200, until migration 0026 is applied", async () => {
-    const missingColumn = Object.assign(new Error('column q.business_notice_status does not exist'), { code: "42703" });
     const missingTable = Object.assign(new Error("wrapped"), { cause: { code: "42P01" } });
     jobs.runInquirySmsQueue.mockRejectedValueOnce(missingTable);
-    jobs.deliverPendingBusinessAnswers.mockRejectedValueOnce(missingColumn);
-    followups.run.mockRejectedValueOnce(missingColumn);
     const { GET } = await route();
     const response = await GET(request());
     expect(response.status).toBe(200);
@@ -191,10 +192,11 @@ describe("GET /api/cron/inquiry-automation", () => {
 describe("migration 0026", () => {
   const sql = readFileSync("drizzle/migrations/0026_inquiry_automation.sql", "utf8");
 
-  it("is the last entry of the journal, after 0025", () => {
+  it("keeps both inquiry migrations in order after 0025", () => {
     const { entries } = JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8")) as { entries: { idx: number; tag: string; when: number }[] };
     const last = entries.at(-1)!;
-    expect(last).toMatchObject({ idx: 26, tag: "0026_inquiry_automation" });
+    expect(entries.at(-2)).toMatchObject({ idx: 26, tag: "0026_inquiry_automation" });
+    expect(last).toMatchObject({ idx: 27, tag: "0027_inquiry_email_deliveries" });
     expect(last.when).toBeGreaterThan(entries.at(-2)!.when);
     expect(entries.map(entry => entry.idx)).toEqual(entries.map((_, index) => index));
   });

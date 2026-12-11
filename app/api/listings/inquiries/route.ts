@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
   try {
     const db = neon(process.env.DATABASE_URL!);
     const [created] = await db.query(
-      "SELECT * FROM vakaygo_create_listing_inquiry($1,$2,$3,$4,$5,$6)",
+      "SELECT * FROM vakaygo_create_listing_inquiry_with_delivery($1,$2,$3,$4,$5,$6)",
       [body.listingId, email, startDate, endDate, body.partySize, message]
     ) as { inquiry_id: string; created: boolean }[];
     if (!created?.inquiry_id) return interestResponse({ error: "This listing is not accepting inquiries right now." }, 409);

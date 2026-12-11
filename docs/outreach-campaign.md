@@ -322,17 +322,11 @@ that can send international SMS.
 
 ### The traveler follow-up
 
-`/api/cron/inquiry-automation` (every 30 minutes, `?dryRun=1` counts only) sends
-queued texts, retries answer emails, and emails a traveler **once** when an open
-inquiry has had no answer after 48 hours, or after 12 hours when the requested date
-is within two days (`server/inquiry-followup.ts`, kill switch
-`inquiry_followup_enabled`). The email says we have not heard back and lists up to
-three other active listings of the same type at the same destination: claimed
-businesses first, then the best rated. Each part runs on its own; until migration
-0026 is applied the cron answers 200 with `migrationPending: true` and does nothing.
-The first run after the migration follows up every open inquiry older than 48
-hours, including ones made before the release; check the count with `?dryRun=1`, or
-turn `inquiry_followup_enabled` off first.
+This rollback build holds traveler answer and follow-up emails. The private
+answer page still records replies, and the inquiry form still enrolls new
+inquiries through migration 0027. The cron reports `travelerEmailPaused: true`
+and continues to handle business texts with the existing SMS control. Keep the
+0027 schema, historical claim markers, and provider acceptance records in place.
 
 When the provider refuses the health check, `outreach_campaign_control.health_reason`
 now records `sendcorex_rejected_<status>[_<provider error code>]` (for example
