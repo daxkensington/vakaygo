@@ -106,11 +106,11 @@ function useAnalyticsConsent() {
   return value;
 }
 
-export function AnalyticsGate() {
+export function AnalyticsGate({ isVercel = process.env.VERCEL === "1" }: { isVercel?: boolean } = {}) {
   const pathname = usePathname();
   const { ready, status } = useAnalyticsConsent();
   if (!ready || status !== "accepted" || isAdminAnalyticsPath(pathname)) return null;
-  return <>{process.env.VERCEL === "1" && <Analytics />}<GoogleAnalytics /></>;
+  return <>{isVercel && <Analytics />}<GoogleAnalytics /></>;
 }
 
 export function CookieSettingsButton() {

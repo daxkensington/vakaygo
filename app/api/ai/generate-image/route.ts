@@ -45,11 +45,12 @@ export async function POST(request: Request) {
     const fullPrompt = `${stylePrefix}${prompt.slice(0, 1000)}`;
 
     // Generate image via Grok API
+    const grokApiKey = process.env.GROK_API_KEY || process.env.XAI_API_KEY;
     const grokRes = await fetch("https://api.x.ai/v1/images/generations", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.GROK_API_KEY}`,
+        Authorization: `Bearer ${grokApiKey}`,
       },
       body: JSON.stringify({
         model: "grok-imagine-image",

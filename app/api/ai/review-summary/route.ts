@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import { reviews, listings, users } from "@/drizzle/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import { requireUser } from "@/server/admin-auth";
+import { isListingId } from "@/lib/listing-interest";
+import { budgetCaller, budgetRefusal, consumeUsageBudget } from "@/server/usage-budget";
 
 import { logger } from "@/lib/logger";
 // In-memory cache for review summaries
@@ -12,6 +14,8 @@ const summaryCache = new Map<
   { summary: string; reviewCount: number; timestamp: number }
 >();
 const CACHE_TTL = 1000 * 60 * 60; // 1 hour
+const MAX_REVIEWS_FOR_PROMPT = 40;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
 export async function POST(request: Request) {
   try {
@@ -20,18 +24,19 @@ export async function POST(request: Request) {
     const auth = await requireUser();
     if (!auth.ok) return auth.error;
 
-    const { listingId } = await request.json();
+    const body = await request.json().catch(() => null);
+    const listingId = body?.listingId;
 
-    if (!listingId) {
+    if (!isListingId(listingId)) {
       return NextResponse.json(
-        { error: "listingId is required" },
+        { error: "A valid listingId is required" },
         { status: 400 }
       );
     }
 
     const db = drizzle(neon(process.env.DATABASE_URL!));
 
-    // Fetch all published reviews for this listing
+    // Fetch published reviews for this listing (bounded to keep prompt size capped)
     const reviewResults = await db
       .select({
         rating: reviews.rating,
@@ -44,7 +49,8 @@ export async function POST(request: Request) {
       .where(
         and(eq(reviews.listingId, listingId), eq(reviews.isPublished, true))
       )
-      .orderBy(reviews.createdAt);
+      .orderBy(desc(reviews.createdAt))
+      .limit(MAX_REVIEWS_FOR_PROMPT);
 
     if (reviewResults.length < 3) {
       return NextResponse.json(
@@ -63,6 +69,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ summary: cached.summary, cached: true });
     }
 
+    if (!process.env.GEMINI_API_KEY) {
+      return NextResponse.json({ error: "AI summary unavailable" }, { status: 503 });
+    }
+
+    const budget = await consumeUsageBudget("ai_analysis", budgetCaller(request, auth.userId));
+    if (!budget.allowed) return budgetRefusal("ai_analysis", budget);
+
     // Get listing info for context
     const [listing] = await db
       .select({ title: listings.title, type: listings.type })
@@ -70,18 +83,20 @@ export async function POST(request: Request) {
       .where(eq(listings.id, listingId))
       .limit(1);
 
-    const reviewsText = reviewResults
+    const reviewsText = [...reviewResults]
+      .reverse()
       .map(
         (r) =>
-          `${r.travelerName || "Traveler"} (${r.rating}/5): ${r.title ? r.title + " - " : ""}${r.comment || "No comment"}`
+          `${(r.travelerName || "Traveler").slice(0, 60)} (${r.rating}/5): ${r.title ? r.title.slice(0, 120) + " - " : ""}${(r.comment || "No comment").slice(0, 500)}`
       )
       .join("\n");
 
-    const prompt = `Summarize these customer reviews for a ${listing?.type || "travel"} listing called '${listing?.title || "this listing"}' in 2-3 sentences. Highlight the most common praise and any noted concerns. Be balanced and helpful.\n\nReviews:\n${reviewsText}`;
+    const prompt = `Summarize these customer reviews for a ${listing?.type || "travel"} listing called '${(listing?.title || "this listing").slice(0, 120)}' in 2-3 sentences. Highlight the most common praise and any noted concerns. Be balanced and helpful.\n\nReviews:\n${reviewsText}`;
 
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${process.env.GEMINI_API_KEY}`,
       {
+        signal: AbortSignal.timeout(20_000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

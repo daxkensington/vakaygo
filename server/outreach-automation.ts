@@ -36,7 +36,10 @@ const PREFERRED_LOCAL_PREFIXES = [
 ];
 
 function getHmacSecret(): string {
-  return process.env.AUTH_SECRET || process.env.CRON_SECRET || "vakaygo-outreach-default-secret";
+  const secret = process.env.AUTH_SECRET || process.env.CRON_SECRET;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "test") return "vakaygo-outreach-test-secret";
+  throw new Error("AUTH_SECRET or CRON_SECRET must be configured for outreach tokens");
 }
 
 export function createOutreachUnsubscribeToken(listingId: string): string {

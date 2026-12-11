@@ -7,6 +7,7 @@ import { requireUser } from "@/server/admin-auth";
 import { isMessageId } from "@/lib/message-input";
 
 import { logger } from "@/lib/logger";
+import { budgetCaller, budgetRefusal, consumeUsageBudget } from "@/server/usage-budget";
 
 function getDb() {
   return drizzle(neon(process.env.DATABASE_URL!));
@@ -55,6 +56,9 @@ export async function POST(request: Request) {
         { status: 503 }
       );
     }
+
+    const budget = await consumeUsageBudget("ai_analysis", budgetCaller(request, userId));
+    if (!budget.allowed) return budgetRefusal("ai_analysis", budget);
 
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
       signal: AbortSignal.timeout(15000),

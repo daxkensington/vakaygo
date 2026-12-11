@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import { reviews, listings, users } from "@/drizzle/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
+import { isListingId } from "@/lib/listing-interest";
+import { budgetCaller, budgetRefusal, consumeUsageBudget } from "@/server/usage-budget";
 
 import { logger } from "@/lib/logger";
 // In-memory cache for review intelligence results
@@ -11,6 +13,8 @@ const intelligenceCache = new Map<
   { data: ReviewIntelligence; reviewCount: number; timestamp: number }
 >();
 const CACHE_TTL = 1000 * 60 * 60 * 2; // 2 hours
+const MAX_REVIEWS_FOR_PROMPT = 40;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
 type KeywordEntry = {
   word: string;
@@ -32,18 +36,19 @@ type ReviewIntelligence = {
 
 export async function POST(request: Request) {
   try {
-    const { listingId } = await request.json();
+    const body = await request.json().catch(() => null);
+    const listingId = body?.listingId;
 
-    if (!listingId) {
+    if (!isListingId(listingId)) {
       return NextResponse.json(
-        { error: "listingId is required" },
+        { error: "A valid listingId is required" },
         { status: 400 }
       );
     }
 
     const db = drizzle(neon(process.env.DATABASE_URL!));
 
-    // Fetch all published reviews for this listing
+    // Fetch published reviews for this listing (bounded to keep prompts small)
     const reviewResults = await db
       .select({
         rating: reviews.rating,
@@ -57,7 +62,8 @@ export async function POST(request: Request) {
       .where(
         and(eq(reviews.listingId, listingId), eq(reviews.isPublished, true))
       )
-      .orderBy(reviews.createdAt);
+      .orderBy(desc(reviews.createdAt))
+      .limit(MAX_REVIEWS_FOR_PROMPT);
 
     if (reviewResults.length < 3) {
       return NextResponse.json(
@@ -66,7 +72,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Check cache
+    // Check cache before consuming paid AI budget
     const cached = intelligenceCache.get(listingId);
     if (
       cached &&
@@ -76,6 +82,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ ...cached.data, cached: true });
     }
 
+    if (!process.env.GEMINI_API_KEY) {
+      return NextResponse.json({ error: "AI analysis unavailable" }, { status: 503 });
+    }
+
+    const budget = await consumeUsageBudget("ai_analysis", budgetCaller(request));
+    if (!budget.allowed) return budgetRefusal("ai_analysis", budget);
+
     // Get listing info for context
     const [listing] = await db
       .select({ title: listings.title, type: listings.type })
@@ -83,14 +96,15 @@ export async function POST(request: Request) {
       .where(eq(listings.id, listingId))
       .limit(1);
 
-    const reviewsText = reviewResults
+    const reviewsText = [...reviewResults]
+      .reverse()
       .map(
         (r, i) =>
-          `Review ${i + 1} (${r.rating}/5, ${new Date(r.createdAt).toISOString().slice(0, 10)}): ${r.title ? r.title + " - " : ""}${r.comment || "No comment"}`
+          `Review ${i + 1} (${r.rating}/5, ${new Date(r.createdAt).toISOString().slice(0, 10)}): ${r.title ? r.title.slice(0, 120) + " - " : ""}${(r.comment || "No comment").slice(0, 500)}`
       )
       .join("\n");
 
-    const prompt = `Analyze these customer reviews for a ${listing?.type || "travel"} listing called "${listing?.title || "this listing"}" and return a comprehensive JSON analysis.
+    const prompt = `Analyze these customer reviews for a ${listing?.type || "travel"} listing called "${(listing?.title || "this listing").slice(0, 120)}" and return a comprehensive JSON analysis.
 
 Reviews:
 ${reviewsText}
@@ -113,8 +127,9 @@ Return ONLY valid JSON with this exact structure (no markdown, no code blocks):
 For keywordCloud, extract 8-15 meaningful keywords/phrases mentioned across reviews. Count actual occurrences. Assign sentiment based on context.`;
 
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${process.env.GEMINI_API_KEY}`,
       {
+        signal: AbortSignal.timeout(20_000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
