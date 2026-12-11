@@ -74,3 +74,14 @@ describe("search accent folding and plural stemming", () => {
     expect(stemTerm("beaches")).toBe("beach");
   });
 });
+
+describe("guides layout canonical isolation (404 protection)", () => {
+  it("keeps canonical on guides/page.tsx and off guides/layout.tsx so /guides/* 404s do not leak canonical", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const layoutSrc = fs.readFileSync(path.join(process.cwd(), "app/(marketing)/guides/layout.tsx"), "utf8");
+    const pageSrc = fs.readFileSync(path.join(process.cwd(), "app/(marketing)/guides/page.tsx"), "utf8");
+    expect(layoutSrc).not.toContain("canonical");
+    expect(pageSrc).toContain('canonical: "https://vakaygo.com/guides"');
+  });
+});
