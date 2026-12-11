@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
-import { deliverPendingBusinessAnswers } from "@/server/inquiry-answer";
-import { runInquiryFollowups } from "@/server/inquiry-followup";
 import { runInquirySmsQueue } from "@/server/inquiry-sms";
 
 export const dynamic = "force-dynamic";
@@ -13,9 +11,7 @@ export const maxDuration = 60;
  *
  *  1. Texts to businesses that were waiting for local daytime, the daily limit
  *     or Twilio (server/inquiry-sms.ts; kill switch `inquiry_sms_enabled`).
- *  2. Answers a business recorded whose email to the traveler failed.
- *  3. One follow-up to a traveler with no answer after 48 hours, with other
- *     listings to ask (server/inquiry-followup.ts; `inquiry_followup_enabled`).
+ * This rollback build holds scheduled traveler answers and follow-ups.
  *
  *   ?dryRun=1  — count what is due; sends and changes nothing.
  *
@@ -40,14 +36,12 @@ export async function GET(request: Request) {
     }
   };
   const texts = await part("texts", () => runInquirySmsQueue({ dryRun }));
-  const answers = await part("answers", () => deliverPendingBusinessAnswers({ dryRun }));
-  const followups = await part("followups", () => runInquiryFollowups({ dryRun }));
-  if (!dryRun && ((texts?.sent ?? 0) || (answers?.sent ?? 0) || (followups?.sent ?? 0))) {
-    logger.info("Inquiry automation", { texts: texts?.sent ?? 0, answers: answers?.sent ?? 0, followups: followups?.sent ?? 0 });
+  if (!dryRun && (texts?.sent ?? 0)) {
+    logger.info("Inquiry automation", { texts: texts?.sent ?? 0 });
   }
   if (migrationPending) logger.warn("Inquiry automation is waiting for migration 0026_inquiry_automation");
   return NextResponse.json(
-    { ok: failed.length === 0, dryRun, migrationPending, texts, answers, followups, failed, timestamp: new Date().toISOString() },
+    { ok: failed.length === 0, dryRun, migrationPending, texts, travelerEmailPaused: true, answers: null, followups: null, failed, timestamp: new Date().toISOString() },
     { status: failed.length ? 500 : 200 }
   );
 }

@@ -100,14 +100,14 @@ describe("GET /answer/[token]", () => {
 });
 
 describe("POST /answer/[token]", () => {
-  it("records the answer, emails the traveler and shows the claim link", async () => {
+  it("records the answer and shows the claim link with email paused", async () => {
     const response = await post("answer=available&details=%2460+each+way&contact=%2B1+784+555+0100&website=");
     expect(response.status).toBe(200);
     expect(limiter.sharedRateLimit).toHaveBeenCalledWith("203.0.113.9", "write");
     expect(answers.recordBusinessAnswer).toHaveBeenCalledExactlyOnceWith(token, { answer: "available", details: "$60 each way", contact: "+1 784 555 0100" });
-    expect(answers.deliverBusinessAnswer).toHaveBeenCalledExactlyOnceWith(inquiryId);
+    expect(answers.deliverBusinessAnswer).not.toHaveBeenCalled();
     const html = await response.text();
-    expect(html).toContain("Thank you. Your answer is on its way.");
+    expect(html).toContain("Thank you. Your answer is saved.");
     expect(html).toContain(`https://vakaygo.com/operator/claim/${listingId}`);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
   });
@@ -117,12 +117,11 @@ describe("POST /answer/[token]", () => {
     expect(answers.recordBusinessAnswer).toHaveBeenCalledWith(token, { answer: "unavailable", details: "", contact: "" });
   });
 
-  it("keeps the answer when the email to the traveler fails; the cron retries it", async () => {
-    answers.deliverBusinessAnswer.mockRejectedValueOnce(new Error("provider down"));
+  it("keeps the answer without calling the traveler email worker", async () => {
     const response = await post("answer=available");
     expect(response.status).toBe(200);
-    expect(await response.text()).toContain("Thank you. Your answer is on its way.");
-    expect(logger.error).toHaveBeenCalledWith("Inquiry answer delivery failed", expect.any(Error));
+    expect(await response.text()).toContain("Thank you. Your answer is saved.");
+    expect(answers.deliverBusinessAnswer).not.toHaveBeenCalled();
   });
 
   it("shows what is on record, and sends nothing, when the inquiry was answered a moment ago", async () => {
