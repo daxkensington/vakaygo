@@ -343,6 +343,14 @@ first attempt and only with an unchanged payload. An expired claim or a payload
 conflict requires manual review. A stored provider acceptance records that the
 provider accepted the message. Check provider events for delivery or bounce.
 
+The admin flag `inquiry_traveler_email_enabled` pauses both direct answer email
+and scheduled answer and follow-up email. Business answers are still recorded.
+The pause blocks new claims and provider authorization, preserves existing
+claims, and allows an already authorized result to be recorded. It leaves the
+separate follow-up and SMS controls in place. Dry runs still count due rows.
+Before changing releases with delivery paused, allow requests already
+authorized to finish. Keep migration 0027 and the delivery ledger on rollback.
+
 When the provider refuses the health check, `outreach_campaign_control.health_reason`
 now records `sendcorex_rejected_<status>[_<provider error code>]` (for example
 `sendcorex_rejected_401_invalid_api_key`) instead of the bare

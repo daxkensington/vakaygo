@@ -97,6 +97,7 @@ for (const key of Object.keys(NAMES)) emit(`PREPARE ${NAMES[key]} AS ${S[key]};`
 
 // ─── The migration itself ─────────────────────────────────────────
 must("both kill switches are seeded on", `(SELECT count(*) FROM feature_flags WHERE key IN ('inquiry_sms_enabled','inquiry_followup_enabled') AND enabled AND rollout_percent=100)=2`);
+must("traveler email control is unavailable or changes enabled behavior", `(SELECT enabled AND rollout_percent=100 FROM feature_flags WHERE key='inquiry_traveler_email_enabled')`);
 let t = rows("FLAG_SQL", "inquiry_sms_enabled");
 must("flag statement reads the kill switch", `(SELECT enabled FROM ${t})`);
 t = rows("FLAG_SQL", "no_such_flag");
@@ -160,6 +161,13 @@ must("the direct answer route claimed a historical inquiry", `${email(q(1), "ans
 emit(`UPDATE listing_inquiries SET traveler_email_delivery_v2=true WHERE id IN ('${q(1)}','${q(2)}','${q(3)}');`);
 t = rows("PENDING_ANSWER_DELIVERIES_SQL");
 must("the recorded enrolled answer is not waiting to be emailed", `(SELECT array_agg(id::text) FROM ${t})=ARRAY['${q(1)}']`);
+emit("UPDATE feature_flags SET enabled=false WHERE key='inquiry_traveler_email_enabled';");
+run("CLAIM_ANSWER_DELIVERY_SQL", q(1), leaseA);
+run("FOLLOWUP_CLAIM_SQL", q(2), leaseA);
+must("a paused email path acquired a lease or touched a legacy claim marker", `${email(q(1), "answer", "lease_id")} IS NULL AND ${email(q(2), "followup", "lease_id")} IS NULL AND ${col(q(1), "traveler_answer_notified_at")} IS NULL AND ${col(q(2), "traveler_followup_at")} IS NULL`);
+t = rows("PENDING_ANSWER_DELIVERIES_SQL");
+must("a dry run stopped counting a due answer while paused", `(SELECT array_agg(id::text) FROM ${t})=ARRAY['${q(1)}']`);
+emit("UPDATE feature_flags SET enabled=true WHERE key='inquiry_traveler_email_enabled';");
 run("CLAIM_ANSWER_DELIVERY_SQL", q(2), leaseA);
 must("an inquiry without an answer was claimed for delivery", `${col(q(2), "traveler_answer_notified_at")} IS NULL`);
 run("CLAIM_ANSWER_DELIVERY_SQL", q(1), leaseA);
@@ -168,8 +176,16 @@ run("CLAIM_ANSWER_DELIVERY_SQL", q(1), leaseB);
 must("an active lease was superseded", `${email(q(1), "answer", "lease_id")}='${leaseA}'`);
 t = rows("PENDING_ANSWER_DELIVERIES_SQL");
 must("an active claim is still pending", `(SELECT count(*) FROM ${t})=0`);
+emit("UPDATE feature_flags SET enabled=false WHERE key='inquiry_traveler_email_enabled';");
+run("AUTHORIZE_INQUIRY_EMAIL_SQL", q(1), "answer", leaseA, payload);
+must("an existing lease prepared a provider request while paused", `${email(q(1), "answer", "payload_sha256")} IS NULL AND ${email(q(1), "answer", "lease_id")}='${leaseA}'`);
+emit("UPDATE feature_flags SET enabled=true WHERE key='inquiry_traveler_email_enabled';");
 run("AUTHORIZE_INQUIRY_EMAIL_SQL", q(1), "answer", leaseA, payload);
 must("provider payload was not bound", `${email(q(1), "answer", "payload_sha256")}='${payload}'`);
+emit("UPDATE feature_flags SET enabled=false WHERE key='inquiry_traveler_email_enabled';");
+run("HOLD_CHANGED_INQUIRY_EMAIL_SQL", q(1), "answer", leaseA, changedPayload);
+must("a refused authorization mutated the claim during the pause", `${email(q(1), "answer", "review_reason")} IS NULL AND ${email(q(1), "answer", "payload_sha256")}='${payload}'`);
+emit("UPDATE feature_flags SET enabled=true WHERE key='inquiry_traveler_email_enabled';");
 emit(`UPDATE inquiry_email_deliveries SET lease_until=now()-interval '1 minute' WHERE inquiry_id='${q(1)}' AND kind='answer';`);
 t = rows("PENDING_ANSWER_DELIVERIES_SQL");
 must("a recently abandoned lease is not eligible", `(SELECT count(*) FROM ${t} WHERE id='${q(1)}')=1`);
@@ -177,8 +193,10 @@ run("CLAIM_ANSWER_DELIVERY_SQL", q(1), leaseB);
 run("FINISH_INQUIRY_EMAIL_SQL", q(1), "answer", leaseA, "stale-provider");
 must("an expired lease finalized a fresh claim", `${email(q(1), "answer", "accepted_at")} IS NULL AND ${email(q(1), "answer", "lease_id")}='${leaseB}'`);
 run("AUTHORIZE_INQUIRY_EMAIL_SQL", q(1), "answer", leaseB, payload);
+emit("UPDATE feature_flags SET enabled=false WHERE key='inquiry_traveler_email_enabled';");
 run("FINISH_INQUIRY_EMAIL_SQL", q(1), "answer", leaseB, "accepted-provider");
-must("provider acceptance was not durably recorded", `${email(q(1), "answer", "provider_email_id")}='accepted-provider'`);
+must("an already authorized provider result was discarded by the pause", `${email(q(1), "answer", "provider_email_id")}='accepted-provider'`);
+emit("UPDATE feature_flags SET enabled=true WHERE key='inquiry_traveler_email_enabled';");
 t = rows("PENDING_ANSWER_DELIVERIES_SQL");
 must("an accepted answer is still eligible", `(SELECT count(*) FROM ${t})=0`);
 

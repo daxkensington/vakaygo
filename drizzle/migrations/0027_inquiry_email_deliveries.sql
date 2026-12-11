@@ -32,3 +32,7 @@ BEGIN
   RETURN QUERY SELECT saved.inquiry_id, saved.created;
 END;
 $$;
+--> statement-breakpoint
+INSERT INTO feature_flags(key,enabled,rollout_percent,description)
+VALUES('inquiry_traveler_email_enabled',true,100,'Send recorded business answers and inquiry follow-up emails to travelers. Pausing prevents new provider requests and keeps all durable email claims and acceptance records.')
+ON CONFLICT (key) DO NOTHING;

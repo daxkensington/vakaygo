@@ -50,6 +50,7 @@ const ANSWER_DUE = "q.business_answered_at>now()-interval '7 days'";
 const FOLLOWUP_DUE = `q.business_answered_at IS NULL AND ${OPEN_Q}
   AND (q.created_at<now()-interval '48 hours'
     OR (q.start_date IS NOT NULL AND q.start_date<=current_date+2 AND q.created_at<now()-interval '12 hours'))`;
+const TRAVELER_EMAIL_ENABLED = "EXISTS (SELECT 1 FROM feature_flags WHERE key='inquiry_traveler_email_enabled' AND enabled)";
 
 // Resend keeps keys for 24 hours. The two-hour margin exceeds a hosted invocation.
 const RETRYABLE_DELIVERY = `d.accepted_at IS NULL AND d.review_reason IS NULL
@@ -64,7 +65,7 @@ const emailCandidates = (kind: "answer" | "followup", due: string, legacyMarker:
 /** $1 inquiry id, $2 attempt UUID. Keep the old claim marker as a latch for a rolled-back worker. */
 function claimEmail(kind: "answer" | "followup", due: string, legacyMarker: string, extra: string) {
   return `WITH eligible AS (
-    SELECT q.id ${emailCandidates(kind, due, legacyMarker)} AND q.id=$1::uuid FOR UPDATE OF q
+    SELECT q.id ${emailCandidates(kind, due, legacyMarker)} AND q.id=$1::uuid AND ${TRAVELER_EMAIL_ENABLED} FOR UPDATE OF q
   ), claimed AS (
     INSERT INTO inquiry_email_deliveries AS d (inquiry_id, kind, lease_id, lease_until)
       SELECT id, '${kind}', $2::uuid, now()+interval '45 minutes' FROM eligible
@@ -93,6 +94,7 @@ export const PENDING_ANSWER_DELIVERIES_SQL = `SELECT q.id ${emailCandidates("ans
  */
 export const AUTHORIZE_INQUIRY_EMAIL_SQL = `UPDATE inquiry_email_deliveries d SET payload_sha256=coalesce(d.payload_sha256,$4)
   WHERE d.inquiry_id=$1::uuid AND d.kind=$2 AND d.lease_id=$3::uuid AND d.lease_until>now()
+    AND ${TRAVELER_EMAIL_ENABLED}
     AND d.first_attempt_at>now()-interval '22 hours' AND d.accepted_at IS NULL AND d.review_reason IS NULL
     AND (d.payload_sha256 IS NULL OR d.payload_sha256=$4)
     AND EXISTS (SELECT 1 FROM listing_inquiries q WHERE q.id=d.inquiry_id AND q.traveler_email_delivery_v2
@@ -102,7 +104,7 @@ export const AUTHORIZE_INQUIRY_EMAIL_SQL = `UPDATE inquiry_email_deliveries d SE
 /** $1 inquiry id, $2 kind, $3 attempt UUID, $4 payload hash that did not get authorization. */
 export const HOLD_CHANGED_INQUIRY_EMAIL_SQL = `UPDATE inquiry_email_deliveries SET review_reason='payload_changed'
   WHERE inquiry_id=$1::uuid AND kind=$2 AND lease_id=$3::uuid AND lease_until>now() AND accepted_at IS NULL
-    AND payload_sha256<>$4 AND review_reason IS NULL`;
+    AND ${TRAVELER_EMAIL_ENABLED} AND payload_sha256<>$4 AND review_reason IS NULL`;
 
 /** $1 inquiry id, $2 kind, $3 attempt UUID. Provider reported the key already has another payload. */
 export const HOLD_CONFLICTED_INQUIRY_EMAIL_SQL = `UPDATE inquiry_email_deliveries SET review_reason='provider_conflict'
