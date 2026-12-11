@@ -6,6 +6,10 @@ vi.mock("@/server/admin-auth", () => ({ requireUser: state.auth }));
 vi.mock("@/server/session-validation", () => ({ verifyCurrentSessionToken: state.session }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "synthetic-session" }) }) }));
 vi.mock("@/lib/logger", () => ({ logger: { error: vi.fn() } }));
+vi.mock("@/server/usage-budget", async importOriginal => ({
+  ...await importOriginal<typeof import("@/server/usage-budget")>(),
+  consumeUsageBudget: vi.fn(async () => ({ allowed: true, durable: true })),
+}));
 vi.mock("@neondatabase/serverless", () => ({ neon: () => ({}) }));
 vi.mock("drizzle-orm/neon-http", () => ({ drizzle: () => ({
   select: () => { state.reads++; const chain = { from: () => chain, innerJoin: () => chain, where: (condition: unknown) => { state.queries.push(condition); return chain; }, orderBy: () => chain, limit: async () => state.rows.shift() || [] }; return chain; },

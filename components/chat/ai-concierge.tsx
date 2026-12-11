@@ -57,22 +57,23 @@ const LOCALE_TO_LANG: Record<string, string> = {
   pt: "pt-BR",
   nl: "nl-NL",
   de: "de-DE",
+  ar: "ar-SA",
 };
 
 const WELCOME_MESSAGES: Record<string, string> = {
-  coral: "Hey! I'm Coral, your AI travel concierge. I can search real listings, check availability, compare options, and help plan your Caribbean adventure. What are you looking for?",
-  captain: "Ahoy! Captain Jack here. I've sailed every island in the Caribbean and I know the best spots — tourist traps and hidden treasures alike. Where shall we set course?",
-  luxe: "Welcome. I'm Luxe, your premium Caribbean concierge. I specialize in the finest experiences — from private villas to exclusive dining. How may I elevate your journey?",
-  backpacker: "Yo! I'm Ziggy! Ready to find you the most epic Caribbean experiences without burning through your wallet. Hidden gems, street food, local vibes — what's the move?",
-  local: "Hey darlin'! Auntie Mae here. I know every back road, family kitchen, and secret beach across these islands. Tell me what you're looking for and I'll set you right.",
-  party: "What's good! DJ Tropic in the house. Beach parties, rum bars, carnival season, live music — I know where the energy is across all 21 islands. What vibe are we chasing?",
+  coral: "Hey! I'm Coral, your AI travel concierge. I can search real listings, compare options, and help plan your getaway across 34 destinations. What are you looking for?",
+  captain: "Ahoy! Captain Jack here. I've sailed these waters and know the best spots — tourist traps and hidden treasures alike. Where shall we set course?",
+  luxe: "Welcome. I'm Luxe, your premium travel concierge. I specialize in the finest experiences — from private villas to exclusive dining. How may I elevate your journey?",
+  backpacker: "Yo! I'm Ziggy! Ready to find you the most epic local experiences without burning through your wallet. Hidden gems, street food, local vibes — what's the move?",
+  local: "Hey darlin'! Auntie Mae here. I know every back road, family kitchen, and secret beach across these destinations. Tell me what you're looking for and I'll set you right.",
+  party: "What's good! DJ Tropic in the house. Beach clubs, rum bars, carnival season, live music — I know where the energy is across all 34 destinations. What vibe are we chasing?",
 };
 
 // ─── Constants ──────────────────────────────────────────────────
 const QUICK_SUGGESTIONS = [
   "Best stays in Grenada",
   "Top-rated restaurants",
-  "Find tours under $100",
+  "Boat excursions in Curaçao",
   "Tell me about Barbados",
 ];
 

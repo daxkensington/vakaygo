@@ -9,6 +9,8 @@ import { sendBusinessInterestOutreachEmail } from "@/server/outreach-automation"
 import { issueInquiryAnswerUrl } from "@/server/inquiry-answer";
 import { notifyBusinessOfInquiry } from "@/server/inquiry-sms";
 
+export const maxDuration = 60;
+
 function validDate(value: unknown): string | null | false {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

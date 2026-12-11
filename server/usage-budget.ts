@@ -164,6 +164,18 @@ const MESSAGES: Record<BudgetFeature, { caller: string; global: string }> = {
     caller: "Inquiry texts have reached their limit for today.",
     global: "Inquiry texts have reached their limit for today.",
   },
+  trip_generate: {
+    caller: "You have reached today's limit for AI trip generation. You can still build and edit trips manually.",
+    global: "AI trip generation has reached its daily limit. You can still build and edit trips manually.",
+  },
+  ai_analysis: {
+    caller: "You have reached today's limit for AI analysis and translation.",
+    global: "AI analysis and translation has reached its daily limit. Please try again tomorrow.",
+  },
+  contact_email: {
+    caller: "You have sent several messages today. Please wait before sending another, or email hello@vakaygo.com directly.",
+    global: "Our contact form is temporarily busy. Please email hello@vakaygo.com directly.",
+  },
 };
 
 /** The JSON response for a refused call: 429 for a spent budget, 503 when the meter itself is down. */

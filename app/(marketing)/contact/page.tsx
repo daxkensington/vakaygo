@@ -22,6 +22,7 @@ export default function ContactPage() {
     category: "",
     subject: "",
     message: "",
+    website: "",
   });
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
@@ -131,7 +132,7 @@ export default function ContactPage() {
                       <button
                         onClick={() => {
                           setSuccess(false);
-                          setForm({ name: "", email: "", category: "", subject: "", message: "" });
+                          setForm({ name: "", email: "", category: "", subject: "", message: "", website: "" });
                         }}
                         className="text-gold-700 font-semibold hover:text-gold-700 transition-colors"
                       >
@@ -154,6 +155,18 @@ export default function ContactPage() {
                       )}
 
                       <form onSubmit={handleSubmit} className="space-y-5">
+                        <div className="sr-only" aria-hidden="true">
+                          <label htmlFor="contact-website">Website</label>
+                          <input
+                            id="contact-website"
+                            name="website"
+                            type="text"
+                            tabIndex={-1}
+                            autoComplete="off"
+                            value={form.website}
+                            onChange={(e) => setForm({ ...form, website: e.target.value })}
+                          />
+                        </div>
                         <fieldset disabled={loading} className="min-w-0 space-y-5">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                           <div>

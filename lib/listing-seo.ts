@@ -171,12 +171,26 @@ const TEMPLATED_REPLACEMENTS: [RegExp, string][] = [
   [/\bis a popular restaurant & local dining\b/gi, "is a restaurant & local dining"],
 ];
 
+const REPEATED_LOCATION_RE =
+  /\b([A-Z][\p{L}&'.-]*(?:\s+(?:[A-Z&][\p{L}&'.-]*|and|the|of)){0,5}),\s*([A-Z][\p{L}&'.-]*(?:\s+(?:[A-Z&][\p{L}&'.-]*|and|the|of)){0,5})(?=[,.;:!?\s]|$)/gu;
+
+/** Collapses adjacent duplicate place names under differing spellings (e.g. "St Kitts & Nevis, St. Kitts & Nevis" → "St. Kitts & Nevis"). */
+export function dedupeLocationInText(text: string): string {
+  return text.replace(REPEATED_LOCATION_RE, (full, first: string, second: string) => {
+    const k1 = placeKey(first);
+    const k2 = placeKey(second);
+    if (k1.length >= 4 && k1 === k2) return second;
+    return full;
+  });
+}
+
 /** Removes known generated claims while retaining factual and operator-written descriptions. */
 export function stripTemplatedDescription(text: string | null | undefined): string {
   if (!text) return "";
   let out = text;
   for (const pattern of TEMPLATED_SENTENCES) out = out.replace(pattern, "");
   for (const [pattern, replacement] of TEMPLATED_REPLACEMENTS) out = out.replace(pattern, replacement);
+  out = dedupeLocationInText(out);
   return out.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim().replace(/[\s,;]+$/, "");
 }
 
@@ -269,4 +283,32 @@ export function buildTopicHubTitle(
     if (candidate.length <= HUB_TITLE_TARGET) return candidate;
   }
   return `${prefix} in ${cleanName}`;
+}
+
+/** Formats guide page <title> <= 60 chars, strips duplicate brand suffix, and keeps any year label current. */
+export function buildGuideTitle(
+  metaTitle: string | null | undefined,
+  title: string,
+  year: number = new Date().getUTCFullYear(),
+): string {
+  const base = (metaTitle || title || "Travel Guide")
+    .replace(/\s*\|\s*VakayGo\s*$/i, "")
+    .replace(/\(202\d\)/g, `(${year})`)
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const brand = " | VakayGo";
+  if (base.length + brand.length <= HUB_TITLE_TARGET) return `${base}${brand}`;
+  if (base.length <= HUB_TITLE_TARGET) return base;
+
+  // Prefer keeping the main clause before ":" or "—" (e.g. "Mallorca Travel Guide (2026)")
+  const colonIdx = base.indexOf(":");
+  if (colonIdx > 12) {
+    const lead = base.slice(0, colonIdx).trim();
+    if (lead.length + brand.length <= HUB_TITLE_TARGET) return `${lead}${brand}`;
+    if (lead.length <= HUB_TITLE_TARGET) return lead;
+  }
+
+  const clipped = base.slice(0, HUB_TITLE_TARGET - brand.length).replace(/\s+\S*$/, "").replace(/[,;:\-—\s]+$/, "");
+  return clipped.length >= 16 ? `${clipped}${brand}` : base.slice(0, HUB_TITLE_TARGET).replace(/\s+\S*$/, "").trim();
 }

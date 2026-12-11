@@ -243,12 +243,19 @@ export function Header() {
           <div className={`transition-colors ${scrolled || !isLanding ? "text-navy-500" : "text-white/80"}`}>
             <CurrencySwitcher />
           </div>
-          <div className={`transition-colors ${scrolled || !isLanding ? "text-navy-500" : "text-white/80"}`}>
-            <LanguageSwitcher />
-          </div>
+          <LanguageSwitcher />
 
           {user ? (
             <div className="flex items-center gap-3">
+              {user.role === "admin" && (
+                <Link
+                  href="/admin"
+                  className="flex items-center gap-1.5 text-navy-500 hover:text-gold-500 transition-colors"
+                >
+                  <LayoutDashboard size={16} />
+                  Admin
+                </Link>
+              )}
               {user.role === "operator" && (
                 <Link
                   href="/operator"
@@ -298,7 +305,7 @@ export function Header() {
           <div className={`xl:hidden transition-colors ${scrolled || !isLanding ? "text-navy-600" : "text-white/90"}`}>
             <CurrencySwitcher />
           </div>
-          {user && <div className="hidden md:block"><NotificationBell key={`${user.id}:${user.role}:${user.email}`} scrolled={scrolled} isLanding={isLanding} /></div>}
+          {user && <div><NotificationBell key={`${user.id}:${user.role}:${user.email}`} scrolled={scrolled} isLanding={isLanding} /></div>}
         <button
           aria-label={mobileOpen ? "Close menu" : "Open menu"}
           aria-expanded={mobileOpen}
@@ -323,8 +330,10 @@ export function Header() {
           <Link href="/for-businesses" className="block text-navy-600 font-medium py-2" onClick={() => setMobileOpen(false)}>
             For Businesses
           </Link>
-          {["Islands", "Map", "Services"].map(label => <Link key={label} href={"/"+label.toLowerCase()} className="block text-navy-600 font-medium py-2" onClick={() => setMobileOpen(false)}>{label}</Link>)}
-          <div className="py-3 text-navy-600"><CurrencySwitcher /></div>
+          <Link href="/islands" className="block text-navy-600 font-medium py-2" onClick={() => setMobileOpen(false)}>
+            Destinations
+          </Link>
+          {["Map", "Services"].map(label => <Link key={label} href={"/"+label.toLowerCase()} className="block text-navy-600 font-medium py-2" onClick={() => setMobileOpen(false)}>{label}</Link>)}
           {user ? (
             <>
               <Link href="/trips" className="block text-navy-600 font-medium py-2" onClick={() => setMobileOpen(false)}>
@@ -343,6 +352,11 @@ export function Header() {
               <Link href="/profile" className="block text-navy-600 font-medium py-2" onClick={() => setMobileOpen(false)}>
                 Profile
               </Link>
+              {user.role === "admin" && (
+                <Link href="/admin" className="block text-gold-700 font-medium py-2" onClick={() => setMobileOpen(false)}>
+                  Admin Dashboard
+                </Link>
+              )}
               {user.role === "operator" && (
                 <Link href="/operator" className="block text-gold-700 font-medium py-2" onClick={() => setMobileOpen(false)}>
                   Operator Dashboard

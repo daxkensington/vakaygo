@@ -16,9 +16,11 @@ type TrustBadgesProps = {
   claimVerified?: boolean;
   /** Imported listings carry Google's rating, claimed or not. */
   ratingSource?: "google" | "vakaygo";
+  /** Listing cancellation policy (free cancellation badge omitted for non_refundable/strict). */
+  cancellationPolicy?: string | null;
 };
 
-export function TrustBadges({ isInstantBook, bookingEligible = false, avgRating, reviewCount, isFeatured, unclaimed = false, claimVerified = false, ratingSource = "vakaygo" }: TrustBadgesProps) {
+export function TrustBadges({ isInstantBook, bookingEligible = false, avgRating, reviewCount, isFeatured, unclaimed = false, claimVerified = false, ratingSource = "vakaygo", cancellationPolicy }: TrustBadgesProps) {
   const rating = avgRating ? parseFloat(avgRating) : 0;
   const badges: { icon: typeof Shield; label: string; color: string }[] = [];
 
@@ -39,8 +41,9 @@ export function TrustBadges({ isInstantBook, bookingEligible = false, avgRating,
     );
   }
 
-  // Booking promises require current eligibility.
-  if (bookingEligible) badges.push({
+  // Booking promises require current eligibility and a policy that actually allows free cancellation.
+  const hasFreeCancellation = cancellationPolicy !== "non_refundable" && cancellationPolicy !== "strict";
+  if (bookingEligible && hasFreeCancellation) badges.push({
     icon: Clock,
     label: "Free cancellation",
     color: "bg-teal-50 text-teal-700",

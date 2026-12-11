@@ -24,13 +24,14 @@ export async function POST(request: Request) {
 
     const systemPrompt = SMART_SEARCH_SYSTEM_PROMPT;
 
+    const grokApiKey = process.env.GROK_API_KEY || process.env.XAI_API_KEY;
     return await withAiSearchDeadline(request.signal, async signal => {
       const res = await fetch("https://api.x.ai/v1/chat/completions", {
         signal,
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${process.env.GROK_API_KEY}`,
+          Authorization: `Bearer ${grokApiKey}`,
         },
         body: JSON.stringify({
           model: "grok-3-mini",

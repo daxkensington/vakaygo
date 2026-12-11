@@ -1,8 +1,20 @@
 import { NextResponse } from "next/server";
 import { sendEmail } from "@/server/mail-client";
+import { budgetCaller, budgetRefusal, consumeUsageBudget } from "@/server/usage-budget";
 
 import { logger } from "@/lib/logger";
 // Key comes only from the environment — never hardcode secrets in source.
+
+function isCrossSiteRequest(request: Request): boolean {
+  if (request.headers.get("sec-fetch-site") === "cross-site") return true;
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  try {
+    return origin !== new URL(request.url).origin;
+  } catch {
+    return true;
+  }
+}
 
 
 const FROM = "VakayGo <hello@vakaygo.com>";
@@ -27,11 +39,23 @@ function escapeHtml(s: string): string {
 }
 
 export async function POST(request: Request) {
+  if (isCrossSiteRequest(request)) {
+    return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+  }
   const body: unknown = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return NextResponse.json({ error: "Please provide valid contact details" }, { status: 400 });
   }
   const fields = body as Record<string, unknown>;
+  // Silent honeypot for automated form bots.
+  if (fields.website !== undefined) {
+    if (typeof fields.website !== "string" || fields.website.length > 200) {
+      return NextResponse.json({ error: "Please provide valid contact details" }, { status: 400 });
+    }
+    if (fields.website.trim()) {
+      return NextResponse.json({ success: true });
+    }
+  }
   if (["name", "email", "category", "subject", "message"].some(key => typeof fields[key] !== "string")) {
     return NextResponse.json({ error: "Please provide valid contact details" }, { status: 400 });
   }
@@ -68,17 +92,21 @@ export async function POST(request: Request) {
       );
     }
 
+    const budget = await consumeUsageBudget("contact_email", budgetCaller(request));
+    if (!budget.allowed) return budgetRefusal("contact_email", budget);
+
     const eName = escapeHtml(name);
     const eEmail = escapeHtml(email);
     const eCategory = escapeHtml(category);
     const eSubject = escapeHtml(subject);
     const eMessage = escapeHtml(message);
+    const cleanSubject = subject.replace(/[\r\n]+/g, " ").trim();
 
     await sendEmail({
       from: FROM,
       to: "bookings@vakaygo.com",
       replyTo: email,
-      subject: `[${eCategory}] ${eSubject}`,
+      subject: `[${category}] ${cleanSubject}`,
       html: `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"></head>

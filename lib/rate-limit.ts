@@ -54,7 +54,9 @@ export function getEndpointType(pathname: string, method: string): EndpointType 
   if (
     pathname.startsWith("/api/ai") ||
     pathname.startsWith("/api/chat") ||
-    pathname.startsWith("/api/tts")
+    pathname.startsWith("/api/tts") ||
+    pathname === "/api/trips/generate" ||
+    pathname === "/api/messages/translate"
   )
     return "ai";
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") return "write";

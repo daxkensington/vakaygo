@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }));
 const mail = vi.hoisted(() => ({ sendInquiryNoAnswerYet: vi.fn(), sendInquiryAnswerToTraveler: vi.fn(), sendInquiryAnswerToTeam: vi.fn() }));
 const jobs = vi.hoisted(() => ({ runInquirySmsQueue: vi.fn(), deliverPendingBusinessAnswers: vi.fn() }));
+const followups = vi.hoisted(() => ({ run: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ logger }));
 vi.mock("@/lib/env", () => ({ SESSION_SECRET: () => new TextEncoder().encode("unit-test-secret-of-at-least-32-characters") }));
 vi.mock("@/server/email-requests", () => mail);
@@ -115,7 +116,6 @@ describe("runInquiryFollowups", () => {
 });
 
 describe("GET /api/cron/inquiry-automation", () => {
-  const followups = vi.hoisted(() => ({ run: vi.fn() }));
   const request = (path = "/api/cron/inquiry-automation", secret: string | null = "cron-test-secret") =>
     new Request(`https://vakaygo.com${path}`, { headers: secret ? { authorization: `Bearer ${secret}` } : {} });
 

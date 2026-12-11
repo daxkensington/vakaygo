@@ -2,10 +2,20 @@ import { NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import { listings, islands } from "@/drizzle/schema";
-import { eq, and, ilike, or } from "drizzle-orm";
+import { eq, and, or, asc, sql } from "drizzle-orm";
 
 import { logger } from "@/lib/logger";
 import { publicDirectoryListings, publicDestinations } from "@/server/public-listing-eligibility";
+import { foldAccents, likeEscape } from "@/lib/search-terms";
+import { currentListingBookable, currentListingClaimVerified } from "@/server/listing-bookability-sql";
+
+const ACCENT_FROM = "áàâäãåéèêëíìîïóòôöõøúùûüñç";
+const ACCENT_TO = "aaaaaaeeeeiiiioooooouuuunc";
+
+function foldSql(expr: ReturnType<typeof sql>) {
+  return sql`translate(lower(coalesce(${expr}, '')), ${ACCENT_FROM}, ${ACCENT_TO})`;
+}
+
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -16,7 +26,9 @@ export async function GET(request: Request) {
     }
 
     const db = drizzle(neon(process.env.DATABASE_URL!));
-    const pattern = `%${q}%`;
+    const folded = foldAccents(q).toLowerCase().slice(0, 100);
+    const pattern = `%${likeEscape(folded)}%`;
+    const prefixPattern = `${likeEscape(folded)}%`;
 
     const [listingResults, islandResults] = await Promise.all([
       db
@@ -33,10 +45,20 @@ export async function GET(request: Request) {
           and(
             publicDirectoryListings(),
             or(
-              ilike(listings.title, pattern),
-              ilike(listings.headline, pattern)
+              sql`${foldSql(sql`${listings.title}`)} LIKE ${pattern}`,
+              sql`${foldSql(sql`${listings.headline}`)} LIKE ${pattern}`,
+              sql`${foldSql(sql`${listings.parish}`)} LIKE ${pattern}`,
+              sql`${foldSql(sql`${islands.name}`)} LIKE ${pattern}`
             )
           )
+        )
+        .orderBy(
+          sql`CASE WHEN ${foldSql(sql`${listings.title}`)} LIKE ${prefixPattern} THEN 0 WHEN ${foldSql(sql`${listings.title}`)} LIKE ${pattern} THEN 1 ELSE 2 END`,
+          sql`(${currentListingBookable()}) DESC`,
+          sql`(${currentListingClaimVerified()}) DESC`,
+          sql`${listings.reviewCount} DESC NULLS LAST`,
+          sql`${listings.avgRating} DESC NULLS LAST`,
+          asc(listings.id)
         )
         .limit(8),
       db
@@ -46,7 +68,11 @@ export async function GET(request: Request) {
         })
         .from(islands)
         .where(
-          and(publicDestinations(), ilike(islands.name, pattern))
+          and(publicDestinations(), sql`${foldSql(sql`${islands.name}`)} LIKE ${pattern}`)
+        )
+        .orderBy(
+          sql`CASE WHEN ${foldSql(sql`${islands.name}`)} LIKE ${prefixPattern} THEN 0 ELSE 1 END`,
+          asc(islands.name)
         )
         .limit(4),
     ]);

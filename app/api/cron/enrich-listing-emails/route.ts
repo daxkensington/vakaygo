@@ -10,6 +10,7 @@ import { refreshOutreachTelemetry } from "@/server/outreach-campaign-send";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function isAuthorizedCron(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
@@ -103,8 +104,11 @@ export async function GET(request: NextRequest) {
     const result = await sendBusinessInterestOutreachEmail(String(candidate.id), { triggeredBy: "cron" });
     return NextResponse.json({ ok: true, attempted: 1, sent: result.sent ? 1 : 0,
       listingId: candidate.id, reason: result.reason, attemptId: result.attemptId });
-  } catch {
-    logger.error("Claim invitation cron unavailable", { code: "OUTREACH_CRON_UNAVAILABLE" });
+  } catch (error) {
+    logger.error("Claim invitation cron unavailable", null, {
+      code: "OUTREACH_CRON_UNAVAILABLE",
+      errorName: error instanceof Error ? error.name : "unknown",
+    });
     return NextResponse.json({ error: "Claim invitation campaign unavailable", attempted }, { status: 503 });
   }
 }
