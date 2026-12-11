@@ -13,7 +13,7 @@ vi.mock("@neondatabase/serverless", () => ({ neon: () => { throw new Error("test
 
 import { INQUIRY_FOLLOWUP_BATCH, INQUIRY_FOLLOWUP_FLAG, runInquiryFollowups } from "@/server/inquiry-followup";
 import {
-  ALTERNATIVES_SQL, FLAG_SQL, FOLLOWUP_CLAIM_SQL, FOLLOWUP_DUE_SQL, FOLLOWUP_RELEASE_SQL,
+  ALTERNATIVES_SQL, AUTHORIZE_INQUIRY_EMAIL_SQL, FINISH_INQUIRY_EMAIL_SQL, FLAG_SQL, FOLLOWUP_CLAIM_SQL, FOLLOWUP_DUE_SQL,
 } from "@/lib/inquiry-automation-sql";
 import { openInquirySql } from "@/lib/inquiry-relay";
 import { DEMO_OPERATOR_ID } from "@/lib/booking-validation";
@@ -30,6 +30,7 @@ function db(options: { enabled?: boolean; due?: string[]; claims?: Record<string
   return vi.fn(async (text: string, values: unknown[]) => {
     if (text === FLAG_SQL) return options.enabled === false ? [{ enabled: false }] : [{ enabled: true }];
     if (text === FOLLOWUP_DUE_SQL) return (options.due ?? [first]).map(id => ({ id }));
+    if (text === AUTHORIZE_INQUIRY_EMAIL_SQL || text === FINISH_INQUIRY_EMAIL_SQL) return [{ id: values[0] }];
     if (text === FOLLOWUP_CLAIM_SQL) {
       const claims: Record<string, Record<string, unknown> | null> = options.claims ?? { [first]: claimed() };
       const row = claims[String(values[0])];
@@ -41,7 +42,7 @@ function db(options: { enabled?: boolean; due?: string[]; claims?: Record<string
 }
 const calls = (query: ReturnType<typeof db>, text: string) => query.mock.calls.filter(call => call[0] === text);
 
-beforeEach(() => { vi.clearAllMocks(); mail.sendInquiryNoAnswerYet.mockResolvedValue(undefined); });
+beforeEach(() => { vi.clearAllMocks(); mail.sendInquiryNoAnswerYet.mockImplementation(async (_message, options) => { await options.beforeSend("1".repeat(64)); return "resend-accepted"; }); });
 
 describe("which inquiries are due a follow-up", () => {
   it("are open, unanswered, never followed up, and two days old or close to the date", () => {
@@ -52,7 +53,7 @@ describe("which inquiries are due a follow-up", () => {
     expect(FOLLOWUP_DUE_SQL).toContain("interval '12 hours'");
     expect(FOLLOWUP_CLAIM_SQL).toContain("traveler_followup_at IS NULL");
     expect(FOLLOWUP_CLAIM_SQL).toContain("business_answered_at IS NULL");
-    expect(FOLLOWUP_RELEASE_SQL).toContain("traveler_followup_at=NULL");
+    expect(FOLLOWUP_DUE_SQL).toContain("q.traveler_email_delivery_v2");
   });
 });
 
@@ -68,9 +69,9 @@ describe("runInquiryFollowups", () => {
       whenText: "2027-02-12", partySize: 4, alternatives: [{ title: "Island Cabs", url: "https://vakaygo.com/st-vincent/island-cabs", rating: 4.8, reviews: 31 }],
       // The fixture row carries no notice, so the email must not claim the request was passed on.
       businessNotified: false,
-    });
+    }, expect.objectContaining({ idempotencyKey: `vakaygo/inquiry-email/v2/followup/${first}` }));
     expect(FOLLOWUP_CLAIM_SQL).toContain(`(q.business_notice_status='sent') IS TRUE AS "businessNotified"`);
-    expect(calls(query, FOLLOWUP_RELEASE_SQL)).toHaveLength(0);
+    expect(calls(query, FINISH_INQUIRY_EMAIL_SQL)).toHaveLength(1);
   });
 
   it("only counts on a dry run", async () => {
@@ -92,16 +93,16 @@ describe("runInquiryFollowups", () => {
   it("skips an inquiry that was answered or followed up since the list was read", async () => {
     const query = db({ due: [first, second], claims: { [first]: null, [second]: claimed({ title: "Second" }) } });
     expect(await runInquiryFollowups({ query })).toEqual({ enabled: true, dryRun: false, due: 2, sent: 1, failed: 0 });
-    expect(mail.sendInquiryNoAnswerYet).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ listingTitle: "Second" }));
-    expect(calls(query, FOLLOWUP_RELEASE_SQL)).toHaveLength(0);
+    expect(mail.sendInquiryNoAnswerYet).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ listingTitle: "Second" }), expect.any(Object));
+    expect(calls(query, FINISH_INQUIRY_EMAIL_SQL)).toHaveLength(1);
   });
 
-  it("releases its claim when the email fails, and carries on with the next inquiry", async () => {
+  it("retains the lease when the email fails and carries on with the next inquiry", async () => {
     mail.sendInquiryNoAnswerYet.mockRejectedValueOnce(new Error("provider down"));
     const query = db({ due: [first, second], claims: { [first]: claimed(), [second]: claimed() } });
     expect(await runInquiryFollowups({ query })).toEqual({ enabled: true, dryRun: false, due: 2, sent: 1, failed: 1 });
-    expect(calls(query, FOLLOWUP_RELEASE_SQL)).toEqual([[FOLLOWUP_RELEASE_SQL, [first]]]);
-    expect(logger.error).toHaveBeenCalledWith("Inquiry follow-up failed", expect.any(Error));
+    expect(calls(query, FINISH_INQUIRY_EMAIL_SQL)).toEqual([[FINISH_INQUIRY_EMAIL_SQL, [second, "followup", expect.any(String), "resend-accepted"]]]);
+    expect(logger.warn).toHaveBeenCalledWith("Inquiry email acceptance not recorded", { kind: "followup" });
   });
 
   it("still sends the follow-up when no alternatives can be found", async () => {
@@ -179,7 +180,7 @@ describe("GET /api/cron/inquiry-automation", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, migrationPending: true, failed: [], texts: null, answers: null, followups: null });
     expect(logger.error).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith("Inquiry automation is waiting for migration 0026_inquiry_automation");
+    expect(logger.warn).toHaveBeenCalledWith("Inquiry automation is waiting for its schema migrations");
   });
 
   it("is scheduled every 30 minutes", () => {
@@ -191,10 +192,11 @@ describe("GET /api/cron/inquiry-automation", () => {
 describe("migration 0026", () => {
   const sql = readFileSync("drizzle/migrations/0026_inquiry_automation.sql", "utf8");
 
-  it("is the last entry of the journal, after 0025", () => {
+  it("keeps both inquiry migrations in order after 0025", () => {
     const { entries } = JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8")) as { entries: { idx: number; tag: string; when: number }[] };
     const last = entries.at(-1)!;
-    expect(last).toMatchObject({ idx: 26, tag: "0026_inquiry_automation" });
+    expect(entries.at(-2)).toMatchObject({ idx: 26, tag: "0026_inquiry_automation" });
+    expect(last).toMatchObject({ idx: 27, tag: "0027_inquiry_email_deliveries" });
     expect(last.when).toBeGreaterThan(entries.at(-2)!.when);
     expect(entries.map(entry => entry.idx)).toEqual(entries.map((_, index) => index));
   });

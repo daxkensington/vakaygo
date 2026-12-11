@@ -330,11 +330,18 @@ inquiry has had no answer after 48 hours, or after 12 hours when the requested d
 is within two days (`server/inquiry-followup.ts`, kill switch
 `inquiry_followup_enabled`). The email says we have not heard back and lists up to
 three other active listings of the same type at the same destination: claimed
-businesses first, then the best rated. Each part runs on its own; until migration
-0026 is applied the cron answers 200 with `migrationPending: true` and does nothing.
-The first run after the migration follows up every open inquiry older than 48
-hours, including ones made before the release; check the count with `?dryRun=1`, or
-turn `inquiry_followup_enabled` off first.
+businesses first, then the best rated. Apply migration 0027 before deploying the
+email delivery code. The new inquiry creation function enrolls new inquiries in
+the delivery ledger. Existing inquiries retain their previous markers and are
+excluded from automatic answer and follow-up delivery. Review their provider
+records before contacting a traveler about an older inquiry.
+
+The ledger retains the first attempt, provider acceptance, and the outbound
+payload's SHA-256. It does not store a copy of the email. A claim can be retried
+after 45 minutes with the original Resend idempotency key, within 22 hours of the
+first attempt and only with an unchanged payload. An expired claim or a payload
+conflict requires manual review. A stored provider acceptance records that the
+provider accepted the message. Check provider events for delivery or bounce.
 
 When the provider refuses the health check, `outreach_campaign_control.health_reason`
 now records `sendcorex_rejected_<status>[_<provider error code>]` (for example

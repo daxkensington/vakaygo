@@ -190,6 +190,13 @@
       "when": 1796742000000,
       "tag": "0026_inquiry_automation",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796947200000,
+      "tag": "0027_inquiry_email_deliveries",
+      "breakpoints": true
     }
   ]
 }

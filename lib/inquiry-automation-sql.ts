@@ -46,22 +46,72 @@ export const ALTERNATIVES_SQL = `SELECT a.title, a.slug, a.avg_rating::float AS 
   ORDER BY vakaygo_listing_claim_verified(a.id) DESC, a.avg_rating DESC NULLS LAST, a.review_count DESC NULLS LAST, a.title
   LIMIT 3`;
 
-/** $1 inquiry id. Claims the one email of a recorded answer to the traveler. */
-export const CLAIM_ANSWER_DELIVERY_SQL = `UPDATE listing_inquiries q SET traveler_answer_notified_at=now()
-  FROM listings l JOIN islands i ON i.id=l.island_id
-  WHERE q.id=$1::uuid AND l.id=q.listing_id AND q.business_answered_at IS NOT NULL AND q.traveler_answer_notified_at IS NULL
-  RETURNING q.traveler_email AS "travelerEmail", q.start_date::text AS "startDate", q.end_date::text AS "endDate",
-    q.party_size AS "partySize", q.business_answer AS "answer", q.business_answer_details AS "details",
-    q.business_answer_contact AS "contact",
-    l.id AS "listingId", l.title, l.slug, l.type::text AS type, l.island_id AS "islandId", i.slug AS "islandSlug", i.name AS "islandName"`;
+const ANSWER_DUE = "q.business_answered_at>now()-interval '7 days'";
+const FOLLOWUP_DUE = `q.business_answered_at IS NULL AND ${OPEN_Q}
+  AND (q.created_at<now()-interval '48 hours'
+    OR (q.start_date IS NOT NULL AND q.start_date<=current_date+2 AND q.created_at<now()-interval '12 hours'))`;
 
-/** $1 inquiry id. Only the worker holding the claim calls this, and nobody else can claim while it is held. */
-export const RELEASE_ANSWER_DELIVERY_SQL = `UPDATE listing_inquiries SET traveler_answer_notified_at=NULL
-  WHERE id=$1::uuid AND business_answered_at IS NOT NULL`;
+// Resend keeps keys for 24 hours. The two-hour margin exceeds a hosted invocation.
+const RETRYABLE_DELIVERY = `d.accepted_at IS NULL AND d.review_reason IS NULL
+  AND d.lease_until<=now() AND d.first_attempt_at>now()-interval '22 hours'`;
+const emailEligible = (legacyMarker: string) => `q.traveler_email_delivery_v2
+  AND ((d.inquiry_id IS NULL AND q.${legacyMarker} IS NULL) OR (${RETRYABLE_DELIVERY}))`;
 
-export const PENDING_ANSWER_DELIVERIES_SQL = `SELECT id FROM listing_inquiries
-  WHERE business_answered_at IS NOT NULL AND traveler_answer_notified_at IS NULL AND business_answered_at>now()-interval '7 days'
-  ORDER BY business_answered_at LIMIT 20`;
+const emailCandidates = (kind: "answer" | "followup", due: string, legacyMarker: string) =>
+  `FROM listing_inquiries q LEFT JOIN inquiry_email_deliveries d ON d.inquiry_id=q.id AND d.kind='${kind}'
+   WHERE ${due} AND ${emailEligible(legacyMarker)}`;
+
+/** $1 inquiry id, $2 attempt UUID. Keep the old claim marker as a latch for a rolled-back worker. */
+function claimEmail(kind: "answer" | "followup", due: string, legacyMarker: string, extra: string) {
+  return `WITH eligible AS (
+    SELECT q.id ${emailCandidates(kind, due, legacyMarker)} AND q.id=$1::uuid FOR UPDATE OF q
+  ), claimed AS (
+    INSERT INTO inquiry_email_deliveries AS d (inquiry_id, kind, lease_id, lease_until)
+      SELECT id, '${kind}', $2::uuid, now()+interval '45 minutes' FROM eligible
+    ON CONFLICT (inquiry_id, kind) DO UPDATE SET lease_id=excluded.lease_id, lease_until=excluded.lease_until
+      WHERE ${RETRYABLE_DELIVERY}
+    RETURNING inquiry_id
+  ), gated AS (
+    UPDATE listing_inquiries q SET ${legacyMarker}=coalesce(q.${legacyMarker},now())
+    FROM claimed WHERE q.id=claimed.inquiry_id RETURNING q.*
+  ) SELECT q.traveler_email AS "travelerEmail", q.start_date::text AS "startDate", q.end_date::text AS "endDate",
+    q.party_size AS "partySize", ${extra}
+    l.id AS "listingId", l.title, l.slug, l.type::text AS type, l.island_id AS "islandId",
+    i.slug AS "islandSlug", i.name AS "islandName"
+    FROM gated q JOIN listings l ON l.id=q.listing_id JOIN islands i ON i.id=l.island_id`;
+}
+
+export const CLAIM_ANSWER_DELIVERY_SQL = claimEmail("answer", ANSWER_DUE, "traveler_answer_notified_at", `
+    q.business_answer AS "answer", q.business_answer_details AS "details", q.business_answer_contact AS "contact",`);
+
+export const PENDING_ANSWER_DELIVERIES_SQL = `SELECT q.id ${emailCandidates("answer", ANSWER_DUE, "traveler_answer_notified_at")}
+  ORDER BY q.business_answered_at LIMIT 20`;
+
+/**
+ * $1 inquiry id, $2 kind, $3 attempt UUID, $4 hash of the exact provider payload.
+ * Returns a row only when this attempt owns a fresh lease and can still send this payload.
+ */
+export const AUTHORIZE_INQUIRY_EMAIL_SQL = `UPDATE inquiry_email_deliveries d SET payload_sha256=coalesce(d.payload_sha256,$4)
+  WHERE d.inquiry_id=$1::uuid AND d.kind=$2 AND d.lease_id=$3::uuid AND d.lease_until>now()
+    AND d.first_attempt_at>now()-interval '22 hours' AND d.accepted_at IS NULL AND d.review_reason IS NULL
+    AND (d.payload_sha256 IS NULL OR d.payload_sha256=$4)
+    AND EXISTS (SELECT 1 FROM listing_inquiries q WHERE q.id=d.inquiry_id AND q.traveler_email_delivery_v2
+      AND (CASE d.kind WHEN 'answer' THEN (${ANSWER_DUE}) ELSE (${FOLLOWUP_DUE}) END))
+  RETURNING d.inquiry_id`;
+
+/** $1 inquiry id, $2 kind, $3 attempt UUID, $4 payload hash that did not get authorization. */
+export const HOLD_CHANGED_INQUIRY_EMAIL_SQL = `UPDATE inquiry_email_deliveries SET review_reason='payload_changed'
+  WHERE inquiry_id=$1::uuid AND kind=$2 AND lease_id=$3::uuid AND lease_until>now() AND accepted_at IS NULL
+    AND payload_sha256<>$4 AND review_reason IS NULL`;
+
+/** $1 inquiry id, $2 kind, $3 attempt UUID. Provider reported the key already has another payload. */
+export const HOLD_CONFLICTED_INQUIRY_EMAIL_SQL = `UPDATE inquiry_email_deliveries SET review_reason='provider_conflict'
+  WHERE inquiry_id=$1::uuid AND kind=$2 AND lease_id=$3::uuid AND accepted_at IS NULL AND review_reason IS NULL`;
+
+/** $1 inquiry id, $2 kind, $3 attempt UUID, $4 provider email id. A stale owner cannot finalize a new claim. */
+export const FINISH_INQUIRY_EMAIL_SQL = `UPDATE inquiry_email_deliveries SET provider_email_id=$4, accepted_at=now()
+  WHERE inquiry_id=$1::uuid AND kind=$2 AND lease_id=$3::uuid AND payload_sha256 IS NOT NULL
+    AND accepted_at IS NULL AND review_reason IS NULL RETURNING inquiry_id`;
 
 // ─── Business text ────────────────────────────────────────────────
 
@@ -140,24 +190,9 @@ export const FLAG_SQL = `SELECT enabled FROM feature_flags WHERE key=$1`;
 
 // ─── Traveler follow-up ───────────────────────────────────────────
 
-/**
- * $1 batch size. No answer after 48 hours, or after 12 hours when the requested
- * date is within two days; never twice, never once the business has answered.
- */
-export const FOLLOWUP_DUE_SQL = `SELECT q.id FROM listing_inquiries q
-  WHERE q.business_answered_at IS NULL AND q.traveler_followup_at IS NULL AND ${OPEN_Q}
-    AND (q.created_at<now()-interval '48 hours'
-      OR (q.start_date IS NOT NULL AND q.start_date<=current_date+2 AND q.created_at<now()-interval '12 hours'))
+/** $1 batch size. Only newly enrolled inquiries and retryable ledger entries. */
+export const FOLLOWUP_DUE_SQL = `SELECT q.id ${emailCandidates("followup", FOLLOWUP_DUE, "traveler_followup_at")}
   ORDER BY q.start_date NULLS LAST, q.created_at LIMIT $1::int`;
 
-/** $1 inquiry id. Repeats every condition, so an answer that arrives between the read and the send wins. */
-export const FOLLOWUP_CLAIM_SQL = `UPDATE listing_inquiries q SET traveler_followup_at=now()
-  FROM listings l JOIN islands i ON i.id=l.island_id
-  WHERE q.id=$1::uuid AND l.id=q.listing_id AND q.business_answered_at IS NULL AND q.traveler_followup_at IS NULL AND ${OPEN_Q}
-  RETURNING q.traveler_email AS "travelerEmail", q.start_date::text AS "startDate", q.end_date::text AS "endDate",
-    q.party_size AS "partySize", (q.business_notice_status='sent') IS TRUE AS "businessNotified",
-    l.id AS "listingId", l.title, l.slug, l.type::text AS type, l.island_id AS "islandId", i.slug AS "islandSlug", i.name AS "islandName"`;
-
-/** $1 inquiry id. Only the worker holding the claim calls this, and nobody else can claim while it is held. */
-export const FOLLOWUP_RELEASE_SQL = `UPDATE listing_inquiries SET traveler_followup_at=NULL
-  WHERE id=$1::uuid AND business_answered_at IS NULL`;
+export const FOLLOWUP_CLAIM_SQL = claimEmail("followup", FOLLOWUP_DUE, "traveler_followup_at",
+  `(q.business_notice_status='sent') IS TRUE AS "businessNotified",`);
