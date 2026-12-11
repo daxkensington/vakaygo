@@ -26,6 +26,15 @@ it("shows a claimed Google-imported listing as ownership verified, never as publ
   expect(container.textContent).not.toMatch(/Listed from public data|Top rated|Verified operator|Free cancellation/);
 });
 
+it("omits Free cancellation when a bookable listing is non-refundable or strict", async () => {
+  await render(<TrustBadges claimVerified bookingEligible cancellationPolicy="non_refundable" />);
+  expect(container.textContent).not.toContain("Free cancellation");
+  expect(container.textContent).toContain("Verified operator");
+
+  await render(<TrustBadges claimVerified bookingEligible cancellationPolicy="strict" />);
+  expect(container.textContent).not.toContain("Free cancellation");
+});
+
 it("keeps booking promises for a bookable claimed listing", async () => {
   await render(<TrustBadges claimVerified bookingEligible isInstantBook avgRating="4.9" reviewCount={12} />);
   expect(container.textContent).toContain("Free cancellation");

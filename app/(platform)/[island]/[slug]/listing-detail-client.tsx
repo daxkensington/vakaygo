@@ -38,6 +38,7 @@ import { useCurrency } from "@/lib/currency";
 import { useListingViewBeacon } from "@/components/listings/use-listing-view-beacon";
 import { displayedGuestCapacity } from "@/lib/listing-capacity";
 import { displayedHeadline, isNaturalPublicPlace, isPublicAttraction, ratingCountLabel } from "@/lib/listing-display";
+import { cleanLocationLabel } from "@/lib/listing-seo";
 import {
   Star,
   MapPin,
@@ -75,6 +76,7 @@ export type ListingDetail = {
   islandSlug: string;
   islandName: string;
   claimVerified?: boolean;
+  bookingEligible?: boolean;
   operatorName: string | null;
   operatorAvatar: string | null;
   operatorId: string;
@@ -145,6 +147,9 @@ export function ListingDetailClient({
   const [listing, setListing] = useState<ListingDetail | null>(initialListing);
   const bookingState = useCurrentBookingEligibility(listing?.id);
   const bookingEligible = bookingState.eligible === true;
+  // During SSR and initial live-eligibility fetch, avoid flashing "Bookings unavailable"
+  // for a listing the server already confirmed as bookable (payment controls stay gated on live check).
+  const displayBookingEligible = bookingEligible || (bookingState.reason === "checking" && listing?.bookingEligible === true);
   const [similar, setSimilar] = useState<SimilarListing[]>(initialSimilar);
   const [relatedGuides, setRelatedGuides] = useState<RelatedGuide[]>([]);
   const [loading, setLoading] = useState(!initialListing);
@@ -314,10 +319,17 @@ export function ListingDetailClient({
                   <div className="flex flex-wrap items-center gap-4 mt-3 text-sm text-navy-400">
                     <div className="flex items-center gap-1">
                       <MapPin size={14} className="text-gold-700" />
-                      {listing.parish && listing.parish.trim().toLowerCase() !== listing.islandName.trim().toLowerCase()
-                        ? `${listing.parish}, `
-                        : ""}
-                      <Flag>{getIslandFlag(listing.islandSlug)}</Flag> {listing.islandName}
+                      {(() => {
+                        const clean = cleanLocationLabel(listing.parish, listing.islandName);
+                        const suffix = `, ${listing.islandName.trim()}`;
+                        const prefix = clean.endsWith(suffix) ? clean.slice(0, -suffix.length) : null;
+                        return (
+                          <>
+                            {prefix ? `${prefix}, ` : ""}
+                            <Flag>{getIslandFlag(listing.islandSlug)}</Flag> {listing.islandName}
+                          </>
+                        );
+                      })()}
                     </div>
                     {listing.avgRating && parseFloat(listing.avgRating) > 0 && (
                       <div className="flex items-center gap-1">
@@ -408,7 +420,8 @@ export function ListingDetailClient({
               <div className="mt-4">
                 <TrustBadges
                   isInstantBook={listing.isInstantBook}
-                bookingEligible={bookingEligible}
+                  bookingEligible={bookingEligible}
+                  cancellationPolicy={listing.cancellationPolicy}
                   avgRating={listing.avgRating}
                   reviewCount={listing.reviewCount}
                   isFeatured={listing.isFeatured}
@@ -427,9 +440,9 @@ export function ListingDetailClient({
               )}
 
               {/* Traveler contact comes before business-owner actions. */}
-              <ContactInfo typeData={listing.typeData} listingId={listing.id} bookingEligible={bookingEligible} unclaimed={!listing.claimVerified} publicAttraction={publicAttraction} />
-              {!bookingEligible && !listing.claimVerified && !publicAttraction && (
-                <div className="mt-6 lg:hidden"><ListingInquiry listingId={listing.id} listingTitle={listing.title} /></div>
+              <ContactInfo typeData={listing.typeData} listingId={listing.id} bookingEligible={displayBookingEligible} unclaimed={!listing.claimVerified} publicAttraction={publicAttraction} />
+              {!displayBookingEligible && !listing.claimVerified && !publicAttraction && (
+                <div className="mt-6 lg:hidden"><ListingInquiry listingId={listing.id} listingTitle={listing.title} sectionId="listing-inquiry-mobile" /></div>
               )}
 
               {/* Operator / Claim Banner */}
@@ -582,8 +595,8 @@ export function ListingDetailClient({
               <section className="mt-8 rounded-2xl border border-cream-200 bg-white p-6">
                 <h2 className="text-xl font-bold text-navy-700">Useful information</h2>
                 <h3 className="mt-5 font-semibold text-navy-700">Where is {listing.title}?</h3>
-                <p className="mt-2 text-navy-500">{listing.address || [listing.parish, listing.islandName].filter(Boolean).join(", ")}</p>
-                {!bookingEligible && !publicAttraction && <><h3 className="mt-5 font-semibold text-navy-700">Can I book this listing on VakayGo?</h3><p className="mt-2 text-navy-500">Online bookings and payments are currently unavailable. You can save this listing or register interest while planning your trip. Interest and inquiries are not reservations and do not unlock direct operator contact details.</p></>}
+                <p className="mt-2 text-navy-500">{listing.address || cleanLocationLabel(listing.parish, listing.islandName)}</p>
+                {!displayBookingEligible && !publicAttraction && <><h3 className="mt-5 font-semibold text-navy-700">Can I book this listing on VakayGo?</h3><p className="mt-2 text-navy-500">Online bookings and payments are currently unavailable. You can save this listing or register interest while planning your trip. Interest and inquiries are not reservations and do not unlock direct operator contact details.</p></>}
                 {!listing.claimVerified && !publicAttraction && <><h3 className="mt-5 font-semibold text-navy-700">Does this business manage its VakayGo listing?</h3><p className="mt-2 text-navy-500">Ownership has not been verified on VakayGo. Business information may need updating. If you own or represent this business, <Link className="font-semibold text-gold-700 underline" href={claimStartHref(listing.id, Boolean(user))}>start a free listing claim</Link>.</p></>}
               </section>
 
@@ -608,7 +621,7 @@ export function ListingDetailClient({
                   note={
                     listing.meetingPointNote ||
                     listing.address ||
-                    [listing.parish, listing.islandName].filter(Boolean).join(", ") ||
+                    cleanLocationLabel(listing.parish, listing.islandName) ||
                     undefined
                   }
                 />
@@ -722,7 +735,7 @@ export function ListingDetailClient({
 
               {/* Contact Operator */}
               {listing.claimVerified && listing.operatorId && (
-                <div className="mt-8">
+                <div id="contact-operator" className="mt-8 scroll-mt-24">
                   <ContactOperator
                     operatorId={listing.operatorId}
                     operatorName={String(listing.operatorName || listing.title || "Operator")}
@@ -788,7 +801,17 @@ export function ListingDetailClient({
                   {!listing.claimVerified ? (
                     <ListingInquiry listingId={listing.id} listingTitle={listing.title} />
                   ) : (
-                    <ListingInterest listingId={listing.id} listingPath={`/${listing.islandSlug}/${listing.slug}`} operatorId={listing.operatorId} />
+                    <div className="space-y-4">
+                      <ListingInterest listingId={listing.id} listingPath={`/${listing.islandSlug}/${listing.slug}`} operatorId={listing.operatorId} />
+                      {listing.operatorId && (
+                        <a
+                          href="#contact-operator"
+                          className="block w-full rounded-xl border border-gold-500/40 bg-white px-4 py-3 text-center text-sm font-semibold text-navy-700 shadow-sm hover:border-gold-600 hover:bg-cream-50 transition-colors"
+                        >
+                          Message business directly
+                        </a>
+                      )}
+                    </div>
                   )}
                 </div>
               </aside>

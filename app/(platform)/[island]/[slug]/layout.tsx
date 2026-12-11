@@ -31,14 +31,22 @@ const typeLabels: Record<string, string> = {
 export async function generateMetadata({ params }: Pick<Props, "params">): Promise<Metadata> {
   const { island, slug } = await params;
   const listing = await getListingForSeo(island, slug);
-  if (!listing) return { title: "Not Found" };
+  if (!listing) {
+    return {
+      title: "Not Found",
+      robots: { index: false, follow: false },
+      alternates: { canonical: null },
+      openGraph: null,
+    };
+  }
 
+  const cleanListingTitle = listing.title.replace(/\s+/g, " ").trim();
   const typeLabel = typeLabels[listing.type] || "Listing";
   const locationLabel = cleanLocationLabel(listing.parish, listing.islandName);
   const td = listing.typeData || {};
   const seoOptions: ListingSeoOptions = {
     hasMenu: listing.hasMenu === true,
-    name: listing.title,
+    name: cleanListingTitle,
     category: typeof td.category === "string" ? td.category : null,
     cuisineType:
       listing.cuisineType || (typeof td.cuisineType === "string" ? td.cuisineType : null),
@@ -51,10 +59,10 @@ export async function generateMetadata({ params }: Pick<Props, "params">): Promi
   // title.absolute bypasses the parent template chain so the title is
   // identical regardless of nesting depth.
   const title =
-    (listing.metaTitle && !isAutoMetaTitle ? listing.metaTitle : null) ||
-    buildListingTitle(listing.title, locationLabel, hook);
+    (listing.metaTitle && !isAutoMetaTitle ? listing.metaTitle.replace(/\s+/g, " ").trim() : null) ||
+    buildListingTitle(cleanListingTitle, locationLabel, hook);
   const description = buildListingDescription({
-    name: listing.title,
+    name: cleanListingTitle,
     type: listing.type,
     typeLabel,
     location: locationLabel,
@@ -65,14 +73,14 @@ export async function generateMetadata({ params }: Pick<Props, "params">): Promi
     options: seoOptions,
   });
   const url = `https://vakaygo.com/${island}/${slug}`;
-  const ogCardUrl = `https://vakaygo.com/api/og?title=${encodeURIComponent(listing.title)}&subtitle=${encodeURIComponent(`${typeLabel} in ${locationLabel}`)}`;
+  const ogCardUrl = `https://vakaygo.com/api/og?title=${encodeURIComponent(cleanListingTitle)}&subtitle=${encodeURIComponent(`${typeLabel} in ${locationLabel}`)}`;
   const ogImages =
     listing.primaryImage && listing.primaryImage.startsWith("https://")
       ? [
-          { url: listing.primaryImage, alt: listing.title },
-          { url: ogCardUrl, width: 1200, height: 630, alt: listing.title },
+          { url: listing.primaryImage, alt: cleanListingTitle },
+          { url: ogCardUrl, width: 1200, height: 630, alt: cleanListingTitle },
         ]
-      : [{ url: ogCardUrl, width: 1200, height: 630, alt: listing.title }];
+      : [{ url: ogCardUrl, width: 1200, height: 630, alt: cleanListingTitle }];
 
   return {
     title: { absolute: title },

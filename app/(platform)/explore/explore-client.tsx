@@ -245,7 +245,10 @@ export function ExploreClient({ initial }: { initial: ExploreInitial }) {
     (minPrice ? 1 : 0) +
     (maxPrice ? 1 : 0) +
     (minRating ? 1 : 0) +
-    (guestCount ? 1 : 0);
+    (guestCount ? 1 : 0) +
+    selectedAmenities.length +
+    (selectedDuration ? 1 : 0) +
+    (cuisineType ? 1 : 0);
 
   function cancelSmartSearch() {
     smartRequest.current += 1;
@@ -391,26 +394,16 @@ export function ExploreClient({ initial }: { initial: ExploreInitial }) {
   }, [aiSearchActive, loading, listings, totalCount, searchQuery]);
 
 
-  // SEO: Update document title based on active filters
+  // Keep document title aligned with SSR metadata when filters change client-side.
+  const initialTitleSkipped = useRef(false);
   useEffect(() => {
-    const parts: string[] = [];
-    if (activeCategory !== "all") {
-      const label = categoryTabs.find((c) => c.id === activeCategory)?.label;
-      if (label) parts.push(label);
+    if (!initialTitleSkipped.current) {
+      initialTitleSkipped.current = true;
+      return;
     }
-    if (activeIsland) {
-      parts.push(
-        activeIsland
-          .replace(/-/g, " ")
-          .replace(/\b\w/g, (l) => l.toUpperCase())
-      );
-    }
-    if (searchQuery) {
-      parts.push(`"${searchQuery}"`);
-    }
-    const suffix = parts.length > 0 ? parts.join(" in ") + " — " : "";
-    document.title = `${suffix}Explore Caribbean Experiences | VakayGo`;
-  }, [activeCategory, activeIsland, searchQuery]);
+    const base = searchQuery ? `"${searchQuery}" — ${heading}` : heading;
+    document.title = `${base} | VakayGo`;
+  }, [heading, searchQuery]);
 
   useEffect(() => {
     if (requestedFilterKey.current !== listKey) {
@@ -1039,7 +1032,7 @@ export function ExploreClient({ initial }: { initial: ExploreInitial }) {
                 <span className="font-semibold text-navy-700">
                   {totalCount === null ? countError ? "an unavailable total" : "..." : totalCount.toLocaleString()}
                 </span>{" "}
-                experiences{activeIsland ? ` in ${activeIsland.replace(/-/g, " ").replace(/\b\w/g, l => l.toUpperCase())}` : " across 34 destinations"}
+                experiences{islandName ? ` in ${islandName}` : " across 34 destinations"}
               </p>
               <select
                 aria-label="Sort by"
@@ -1122,7 +1115,7 @@ export function ExploreClient({ initial }: { initial: ExploreInitial }) {
                 <span className="font-semibold text-navy-700">
                   {totalCount === null ? countError ? "an unavailable total" : "..." : totalCount.toLocaleString()}
                 </span>{" "}
-                experiences{activeIsland ? ` in ${activeIsland.replace(/-/g, " ").replace(/\b\w/g, l => l.toUpperCase())}` : " across 34 destinations"}
+                experiences{islandName ? ` in ${islandName}` : " across 34 destinations"}
               </p>
               <select
                 aria-label="Sort by"
