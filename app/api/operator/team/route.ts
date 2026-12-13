@@ -6,6 +6,17 @@ import { eq, and } from "drizzle-orm";
 
 import { logger } from "@/lib/logger";
 import { requireOperator } from "@/server/admin-auth";
+import { isListingId } from "@/lib/listing-interest";
+
+const ALLOWED_TEAM_ROLES = new Set(["cohost", "staff"]);
+const ALLOWED_TEAM_PERMISSIONS = new Set([
+  "manage_listings",
+  "view_bookings",
+  "manage_bookings",
+  "reply_messages",
+  "view_analytics",
+]);
+const DEFAULT_PERMISSIONS = ["manage_listings", "view_bookings", "reply_messages"];
 
 function getDb() {
   return drizzle(neon(process.env.DATABASE_URL!));
@@ -57,25 +68,42 @@ export async function POST(request: Request) {
     if (!__auth.ok) return __auth.error;
     const operatorId = __auth.userId;
 
-    const { email, role, permissions } = await request.json();
-
-    if (!email) {
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
       return NextResponse.json({ error: "email required" }, { status: 400 });
+    }
+    const { email, role, permissions } = body as Record<string, unknown>;
+
+    if (typeof email !== "string" || !email.trim() || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return NextResponse.json({ error: "Valid email required" }, { status: 400 });
+    }
+
+    const cleanRole = role === undefined ? "cohost" : typeof role === "string" && ALLOWED_TEAM_ROLES.has(role) ? role : null;
+    if (!cleanRole) {
+      return NextResponse.json({ error: "Invalid team role" }, { status: 400 });
+    }
+
+    let cleanPermissions = DEFAULT_PERMISSIONS;
+    if (permissions !== undefined) {
+      if (!Array.isArray(permissions) || permissions.length > 10 || permissions.some(p => typeof p !== "string" || !ALLOWED_TEAM_PERMISSIONS.has(p))) {
+        return NextResponse.json({ error: "Invalid team permissions" }, { status: 400 });
+      }
+      cleanPermissions = [...new Set(permissions as string[])];
     }
 
     const db = getDb();
 
-    // Find the user by email
+    // Find the user by email — never allow attaching platform admins
     const [member] = await db
-      .select({ id: users.id })
+      .select({ id: users.id, role: users.role })
       .from(users)
       .where(eq(users.email, email.toLowerCase().trim()))
       .limit(1);
 
-    if (!member) {
+    if (!member || member.role === "admin") {
       return NextResponse.json(
-        { error: "No user found with that email. They must sign up first." },
-        { status: 404 }
+        { error: "Unable to add that account as a team member. Ask them to sign up first." },
+        { status: 400 }
       );
     }
 
@@ -110,12 +138,8 @@ export async function POST(request: Request) {
       .values({
         operatorId,
         memberId: member.id,
-        role: role || "cohost",
-        permissions: permissions || [
-          "manage_listings",
-          "view_bookings",
-          "reply_messages",
-        ],
+        role: cleanRole,
+        permissions: cleanPermissions,
       })
       .returning();
 
@@ -142,8 +166,8 @@ export async function DELETE(request: Request) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
 
-    if (!id) {
-      return NextResponse.json({ error: "id required" }, { status: 400 });
+    if (!isListingId(id)) {
+      return NextResponse.json({ error: "Valid id required" }, { status: 400 });
     }
 
     const db = getDb();

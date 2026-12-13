@@ -15,7 +15,16 @@
  * Sized against real traffic (about 30 people a day in November 2026) with
  * room for 20 times that; raise them when real demand gets close.
  */
-export type BudgetFeature = "concierge" | "smart_search" | "search_summary" | "tts" | "phone_sms" | "inquiry_sms";
+export type BudgetFeature =
+  | "concierge"
+  | "smart_search"
+  | "search_summary"
+  | "tts"
+  | "phone_sms"
+  | "inquiry_sms"
+  | "trip_generate"
+  | "ai_analysis"
+  | "contact_email";
 
 export interface FeatureBudget {
   /** Calls per UTC day for one anonymous address. */
@@ -42,6 +51,12 @@ export const USAGE_BUDGETS: Readonly<Record<BudgetFeature, FeatureBudget>> = {
   // Texts the site sends a business about a traveler inquiry (server/inquiry-sms.ts). No visitor
   // is the caller: every text is counted against one system bucket, so the three limits are the same number.
   inquiry_sms: { perCallerCalls: 25, perAccountCalls: 25, globalCalls: 25 },
+  // Multi-turn Claude / OpenAI trip itinerary generation.
+  trip_generate: { perCallerCalls: 5, perAccountCalls: 15, globalCalls: 150 },
+  // Review intelligence, review summaries, and message translation.
+  ai_analysis: { perCallerCalls: 20, perAccountCalls: 40, globalCalls: 500 },
+  // Public contact form emails (team notification + optional acknowledgement).
+  contact_email: { perCallerCalls: 5, perAccountCalls: 10, globalCalls: 100 },
 };
 
 export type BudgetScope = "caller" | "global";

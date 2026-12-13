@@ -34,6 +34,7 @@ export function Footer() {
             <ul className="text-base text-cream-300">
               <li><Link prefetch={false} href="/explore" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">Explore</Link></li>
               <li><Link prefetch={false} href="/islands" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">Destinations</Link></li>
+              <li><Link prefetch={false} href="/map" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">Interactive Map</Link></li>
               <li><Link prefetch={false} href="/guides" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">Guides</Link></li>
               <li><Link prefetch={false} href="/services" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">Services</Link></li>
               <li><Link prefetch={false} href="/for-businesses" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">For Businesses</Link></li>
@@ -45,9 +46,10 @@ export function Footer() {
             <h3 className="font-semibold text-white mb-4">Company</h3>
             <ul className="text-base text-cream-300">
               <li><Link prefetch={false} href="/about" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">About</Link></li>
+              <li><Link prefetch={false} href="/faq" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">FAQ</Link></li>
               <li><Link prefetch={false} href="/privacy" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">Privacy Policy</Link></li>
               <li><Link prefetch={false} href="/terms" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">Terms of Service</Link></li>
-              <li><a href="mailto:hello@vakaygo.com" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">Contact</a></li>
+              <li><Link prefetch={false} href="/contact" className="inline-block px-2 py-3 hover:text-gold-400 transition-colors">Contact</Link></li>
             </ul>
           </div>
         </div>

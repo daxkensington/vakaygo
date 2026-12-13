@@ -17,7 +17,7 @@ import { logger } from "./lib/logger";
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
-  "X-XSS-Protection": "1; mode=block",
+  "X-XSS-Protection": "0",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "Permissions-Policy": "camera=(), microphone=(self), geolocation=(self)",
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
@@ -30,7 +30,7 @@ const SECURITY_HEADERS: Record<string, string> = {
     "img-src 'self' data: blob: https:",
     "font-src 'self' data: https://fonts.gstatic.com",
     "media-src 'self' blob:",
-    "connect-src 'self' https://*.vercel-analytics.com https://*.vercel.app https://api.x.ai https://api.openai.com https://generativelanguage.googleapis.com https://api.anthropic.com https://api.resend.com https://*.mapbox.com https://api.mapbox.com https://events.mapbox.com https://*.sentry.io https://*.google-analytics.com https://www.googletagmanager.com https://*.analytics.google.com https://stats.g.doubleclick.net",
+    "connect-src 'self' https://*.vercel-analytics.com https://*.vercel.app https://*.mapbox.com https://api.mapbox.com https://events.mapbox.com https://*.sentry.io https://*.google-analytics.com https://www.googletagmanager.com https://*.analytics.google.com https://stats.g.doubleclick.net",
     "worker-src 'self' blob:",
     "frame-ancestors 'none'",
     "base-uri 'self'",
@@ -39,6 +39,21 @@ const SECURITY_HEADERS: Record<string, string> = {
     "upgrade-insecure-requests",
   ].join("; "),
 };
+
+const PUBLIC_ICAL_PATH = /^\/api\/operator\/listings\/[0-9a-f-]{36}\/ical$/i;
+
+function isSignedWebhookOrCron(pathname: string): boolean {
+  return (
+    pathname === "/api/payments/webhook" ||
+    isRouteWithin(pathname, "/api/webhooks") ||
+    isRouteWithin(pathname, "/api/cron") ||
+    pathname === "/api/health"
+  );
+}
+
+function isPublicIcalFeed(pathname: string, method: string, searchParams: URLSearchParams): boolean {
+  return (method === "GET" || method === "HEAD") && PUBLIC_ICAL_PATH.test(pathname) && Boolean(searchParams.get("token")?.trim());
+}
 
 function applySecurityHeaders(response: NextResponse, pathname: string): NextResponse {
   for (const [key, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(key, value);
@@ -63,7 +78,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   );
   if (canonicalUrl) return applySecurityHeaders(NextResponse.redirect(canonicalUrl, 308), pathname);
 
-  if (pathname.startsWith("/api")) {
+  if (pathname.startsWith("/api") && !isSignedWebhookOrCron(pathname)) {
     const ip = getClientIp(request.headers);
     const endpointType = getEndpointType(pathname, method);
     let result: RateLimitResult;
@@ -108,7 +123,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   }
 
   const needsAdmin = isRouteWithin(pathname, "/api/admin");
-  const needsOperator = isRouteWithin(pathname, "/api/operator");
+  const needsOperator = isRouteWithin(pathname, "/api/operator") && !isPublicIcalFeed(pathname, method, request.nextUrl.searchParams);
   if (needsAdmin || needsOperator) {
     if (!session) return applySecurityHeaders(NextResponse.json({ error: "Unauthorized" }, { status: 401 }), pathname);
     if ((needsAdmin && session.role !== "admin") ||

@@ -17,13 +17,14 @@ export async function POST(request: Request) {
     const budget = await consumeUsageBudget("search_summary", budgetCaller(request));
     if (!budget.allowed) return budgetRefusal("search_summary", budget);
     const userMessage = JSON.stringify({ query: query || "browse all", reportedResultCount: resultCount, untrustedTopResults: topResultsText });
+    const grokApiKey = process.env.GROK_API_KEY || process.env.XAI_API_KEY;
     return await withAiSearchDeadline(request.signal, async signal => {
       const res = await fetch("https://api.x.ai/v1/chat/completions", {
         signal,
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer " + process.env.GROK_API_KEY,
+          Authorization: "Bearer " + grokApiKey,
         },
         body: JSON.stringify({
           model: "grok-3-mini",

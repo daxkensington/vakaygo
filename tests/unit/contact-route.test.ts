@@ -2,13 +2,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const sendEmail = vi.hoisted(() => vi.fn<(params: Record<string, unknown>) => Promise<void>>(async () => {}));
 const logger = vi.hoisted(() => ({ error: vi.fn() }));
+const budget = vi.hoisted(() => vi.fn(async () => ({ allowed: true, durable: true })));
 vi.mock("@/server/mail-client", () => ({ sendEmail }));
 vi.mock("@/lib/logger", () => ({ logger }));
+vi.mock("@/server/usage-budget", async importOriginal => ({
+  ...await importOriginal<typeof import("@/server/usage-budget")>(),
+  consumeUsageBudget: budget,
+}));
 import { POST } from "@/app/api/contact/route";
 
 const valid = () => ({ name: "Synthetic Visitor", email: "visitor@example.invalid", category: "Operator Support", subject: "Listing claim review", message: "Please review the synthetic business listing." });
 const request = (body: unknown) => new Request("https://vakaygo.com/api/contact", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
-beforeEach(() => { vi.clearAllMocks(); sendEmail.mockResolvedValue(); });
+beforeEach(() => { vi.clearAllMocks(); sendEmail.mockResolvedValue(); budget.mockResolvedValue({ allowed: true, durable: true }); });
 afterEach(() => vi.restoreAllMocks());
 
 it.each([null, [], "text", 42])("rejects non-object contact payloads before email work: %j", async body => {
@@ -46,7 +51,7 @@ it("waits for provider acceptance, trims and escapes fields, and sends only to t
     .then(response => { completed = true; return response; });
   await vi.waitFor(() => expect(sendEmail).toHaveBeenCalledOnce());
   expect(completed).toBe(false);
-  expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "bookings@vakaygo.com", replyTo: "visitor@example.invalid", subject: "[Operator Support] Review &lt;listing&gt;" }));
+  expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "bookings@vakaygo.com", replyTo: "visitor@example.invalid", subject: "[Operator Support] Review <listing>" }));
   const sent = sendEmail.mock.calls[0][0] as { html: string };
   expect(sent.html).toContain("&lt;Visitor&gt;"); expect(sent.html).toContain("&lt;script&gt;"); expect(sent.html).not.toContain("<script>");
   accept(); const response = await pending;

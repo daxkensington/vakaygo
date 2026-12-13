@@ -7,6 +7,10 @@ const state = vi.hoisted(() => ({ auth: vi.fn(), selects: [] as unknown[][], wri
 vi.mock("@/server/admin-auth", () => ({ requireUser: state.auth }));
 vi.mock("@/server/business-onboarding", () => ({ bookingLaunchEnabled: state.launch }));
 vi.mock("@/lib/logger", () => ({ logger: { error: vi.fn() } }));
+vi.mock("@/server/usage-budget", async importOriginal => ({
+  ...await importOriginal<typeof import("@/server/usage-budget")>(),
+  consumeUsageBudget: vi.fn(async () => ({ allowed: true, durable: true })),
+}));
 vi.mock("@neondatabase/serverless", () => ({ neon: () => ({}) }));
 vi.mock("drizzle-orm/neon-http", () => ({ drizzle: () => ({
   select: (selection: unknown) => {

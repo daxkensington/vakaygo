@@ -7,6 +7,7 @@ import { getImageUrl } from "@/lib/image-utils";
 import { requireUser } from "@/server/admin-auth";
 
 import { logger } from "@/lib/logger";
+import { budgetCaller, consumeUsageBudget } from "@/server/usage-budget";
 import { z } from "zod";
 import { publicDirectoryListings } from "@/server/public-listing-eligibility";
 import { personalItinerary, planningDate, projectLegacyTrip } from "@/server/trip-planner-response";
@@ -150,12 +151,15 @@ export async function POST(request: Request) {
     let choices: unknown = null;
     const openaiKey = process.env.OPENAI_API_KEY;
     if (openaiKey && activeListings.length) {
-      try {
-        choices = await whileActive(signal, () => generateWithOpenAI(openaiKey, days, island.name, guestCount,
-          budget || "Mid-Range", interests || [], activeListings, signal));
-      } catch (error) {
-        signal.throwIfAborted();
-        logger.error("OpenAI generation failed, falling back to heuristic", null, { reason: error instanceof Error ? error.name : "UnknownError" });
+      const budgetCheck = await consumeUsageBudget("trip_generate", budgetCaller(request, auth.userId));
+      if (budgetCheck.allowed) {
+        try {
+          choices = await whileActive(signal, () => generateWithOpenAI(openaiKey, days, island.name, guestCount,
+            budget || "Mid-Range", interests || [], activeListings, signal));
+        } catch (error) {
+          signal.throwIfAborted();
+          logger.error("OpenAI generation failed, falling back to heuristic", null, { reason: error instanceof Error ? error.name : "UnknownError" });
+        }
       }
     }
     if (choices === null) choices = generateHeuristic(days, activeListings);

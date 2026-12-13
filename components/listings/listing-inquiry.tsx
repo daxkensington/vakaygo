@@ -1,11 +1,28 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, Loader2, Send } from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
+import { analytics } from "@/lib/analytics";
 
-export function ListingInquiry({ listingId, listingTitle }: { listingId: string; listingTitle: string }) {
+function localDateInputValue(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+export function ListingInquiry({
+  listingId,
+  listingTitle,
+  sectionId = "listing-inquiry",
+}: {
+  listingId: string;
+  listingTitle: string;
+  sectionId?: string;
+}) {
+  const { user } = useAuth();
   const [email, setEmail] = useState("");
+  const emailTouched = useRef(false);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [partySize, setPartySize] = useState(2);
@@ -16,8 +33,18 @@ export function ListingInquiry({ listingId, listingTitle }: { listingId: string;
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [today, setToday] = useState("");
   const id = useId();
-  const today = useRef(new Date().toISOString().slice(0, 10));
+
+  useEffect(() => {
+    setToday(localDateInputValue());
+  }, []);
+
+  useEffect(() => {
+    if (user?.email && !emailTouched.current && !email) {
+      setEmail(user.email);
+    }
+  }, [user?.email, email]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -30,7 +57,15 @@ export function ListingInquiry({ listingId, listingTitle }: { listingId: string;
       const response = await fetch("/api/listings/inquiries", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ listingId, email, startDate: startDate || null, endDate: endDate || null, partySize, message, website }),
+        body: JSON.stringify({
+          listingId,
+          email,
+          startDate: startDate || null,
+          endDate: startDate ? (endDate || null) : null,
+          partySize,
+          message,
+          website,
+        }),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -42,6 +77,7 @@ export function ListingInquiry({ listingId, listingTitle }: { listingId: string;
         setError("Could not confirm your inquiry. Please try again.");
         return;
       }
+      analytics.listingInquirySent(listingId);
       setSubmitted(true);
     } catch {
       setError("Could not send your inquiry. Check your connection and try again.");
@@ -52,7 +88,7 @@ export function ListingInquiry({ listingId, listingTitle }: { listingId: string;
   }
 
   return (
-    <section id="listing-inquiry" aria-label={`Ask about ${listingTitle}`} className="rounded-2xl border border-cream-200 bg-white p-6 shadow-[var(--shadow-card)]">
+    <section id={sectionId} aria-label={`Ask about ${listingTitle}`} className="rounded-2xl border border-cream-200 bg-white p-6 shadow-[var(--shadow-card)]">
       <p className="text-xs font-bold uppercase tracking-wider text-gold-700">No account needed</p>
       <h2 className="mt-2 text-xl font-bold text-navy-800">Ask about availability</h2>
       {submitted ? (
@@ -66,16 +102,16 @@ export function ListingInquiry({ listingId, listingTitle }: { listingId: string;
           <form onSubmit={submit} className="mt-5 space-y-4">
             <div>
               <label htmlFor={`${id}-email`} className="text-sm font-semibold text-navy-700">Your email</label>
-              <input id={`${id}-email`} type="email" required maxLength={254} autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} disabled={busy} placeholder="you@example.com" className="mt-1.5 w-full rounded-xl border border-cream-300 px-3 py-2.5 text-sm text-navy-700 outline-none focus:border-gold-500" />
+              <input id={`${id}-email`} type="email" required maxLength={254} autoComplete="email" value={email} onChange={event => { emailTouched.current = true; setEmail(event.target.value); }} disabled={busy} placeholder="you@example.com" className="mt-1.5 w-full rounded-xl border border-cream-300 px-3 py-2.5 text-sm text-navy-700 outline-none focus:border-gold-500" />
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
               <div>
                 <label htmlFor={`${id}-start`} className="text-sm font-semibold text-navy-700">Start date <span className="font-normal text-navy-400">(optional)</span></label>
-                <input id={`${id}-start`} type="date" min={today.current} value={startDate} onChange={event => { setStartDate(event.target.value); if (endDate && event.target.value > endDate) setEndDate(""); }} disabled={busy} className="mt-1.5 w-full rounded-xl border border-cream-300 px-3 py-2.5 text-sm text-navy-700 outline-none focus:border-gold-500" />
+                <input id={`${id}-start`} type="date" min={today || undefined} value={startDate} onChange={event => { const next = event.target.value; setStartDate(next); if (!next || (endDate && next > endDate)) setEndDate(""); }} disabled={busy} className="mt-1.5 w-full rounded-xl border border-cream-300 px-3 py-2.5 text-sm text-navy-700 outline-none focus:border-gold-500" />
               </div>
               <div>
                 <label htmlFor={`${id}-end`} className="text-sm font-semibold text-navy-700">End date <span className="font-normal text-navy-400">(optional)</span></label>
-                <input id={`${id}-end`} type="date" min={startDate || today.current} value={endDate} onChange={event => setEndDate(event.target.value)} disabled={busy} className="mt-1.5 w-full rounded-xl border border-cream-300 px-3 py-2.5 text-sm text-navy-700 outline-none focus:border-gold-500" />
+                <input id={`${id}-end`} type="date" min={startDate || today || undefined} value={endDate} onChange={event => setEndDate(event.target.value)} disabled={busy || !startDate} className="mt-1.5 w-full rounded-xl border border-cream-300 px-3 py-2.5 text-sm text-navy-700 outline-none focus:border-gold-500 disabled:bg-cream-50 disabled:text-navy-300" />
               </div>
             </div>
             <div>
@@ -88,7 +124,7 @@ export function ListingInquiry({ listingId, listingTitle }: { listingId: string;
               <label htmlFor={`${id}-message`} className="text-sm font-semibold text-navy-700">Anything we should ask? <span className="font-normal text-navy-400">(optional)</span></label>
               <textarea id={`${id}-message`} rows={3} maxLength={2000} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} placeholder="Timing, pickup, accessibility, or other questions" className="mt-1.5 w-full resize-none rounded-xl border border-cream-300 px-3 py-2.5 text-sm text-navy-700 outline-none focus:border-gold-500" />
             </div>
-            <div className="hidden" aria-hidden="true">
+            <div className="sr-only" aria-hidden="true">
               <label htmlFor={`${id}-website`}>Leave this field empty</label>
               <input id={`${id}-website`} type="text" tabIndex={-1} autoComplete="off" value={website} onChange={event => setWebsite(event.target.value)} />
             </div>

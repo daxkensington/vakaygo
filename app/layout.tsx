@@ -185,7 +185,7 @@ export default function RootLayout({
           <AuthProvider><SavedProvider><CurrencyProvider><ScrollToTop /><div id="site-announcements"><PromoBanner /><EmailVerificationBanner /></div><div id="main-content" tabIndex={-1}>{children}</div></CurrencyProvider></SavedProvider></AuthProvider>
           <AIConcierge />
           <ServiceWorkerRegister />
-          <AnalyticsGate />
+          <AnalyticsGate isVercel={process.env.VERCEL === "1"} />
         </AnalyticsConsentProvider>
       </body>
     </html>

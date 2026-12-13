@@ -66,7 +66,11 @@ function EligibleTransferBooking({ listingId, priceAmount, priceCurrency, unclai
 
   async function handleBook(e: React.FormEvent) {
     e.preventDefault();
-    if (!user) { router.push("/auth/signin"); return; }
+    if (!user) {
+      const next = typeof window !== "undefined" ? encodeURIComponent(window.location.pathname) : "";
+      router.push(next ? `/auth/signin?next=${next}` : "/auth/signin");
+      return;
+    }
     if (!date || !dropoff) { setError("Please fill all fields"); return; }
 
     setError("");
@@ -217,7 +221,7 @@ function EligibleTransferBooking({ listingId, priceAmount, priceCurrency, unclai
             <label className="text-[11px] font-semibold text-navy-400 uppercase tracking-wider">Date</label>
             <div className="flex items-center gap-2 mt-1">
               <Calendar size={16} className="text-navy-300" />
-              <input type="date" required value={date} onChange={e => setDate(e.target.value)} className="w-full bg-transparent text-navy-700 outline-none text-sm" />
+              <input type="date" required min={new Date().toISOString().slice(0, 10)} value={date} onChange={e => setDate(e.target.value)} className="w-full bg-transparent text-navy-700 outline-none text-sm" />
             </div>
           </div>
           <div className="border border-cream-300 rounded-xl p-3">

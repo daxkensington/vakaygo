@@ -10,6 +10,8 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { buildGuideArticleJsonLd, guideBylineName } from "@/lib/guide-byline";
 import { clipMetaDescription } from "@/lib/page-metadata";
+import { buildGuideTitle } from "@/lib/listing-seo";
+import { hubTitleYear } from "@/lib/destination-faqs";
 
 // ISR: rebuilt in the background at most hourly, so new posts/listings
 // show up without a deploy.
@@ -48,18 +50,23 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     .where(and(eq(blogPosts.slug, slug), eq(blogPosts.status, "published")));
 
   if (!post) {
-    return { title: "Guide Not Found" };
+    return {
+      title: "Guide Not Found",
+      robots: { index: false, follow: false },
+      alternates: { canonical: null },
+      openGraph: null,
+    };
   }
 
-  const title = post.metaTitle || post.title;
+  const seoTitle = buildGuideTitle(post.metaTitle, post.title, hubTitleYear());
   const description = clipMetaDescription(post.metaDescription || post.excerpt || `Read ${post.title} on VakayGo`);
 
   return {
-    title,
+    title: { absolute: seoTitle },
     description,
     alternates: { canonical: `https://vakaygo.com/guides/${slug}` },
     openGraph: {
-      title: `${title} | VakayGo`,
+      title: seoTitle,
       description,
       url: `https://vakaygo.com/guides/${slug}`,
       type: "article",
@@ -71,7 +78,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     },
     twitter: {
       card: "summary_large_image",
-      title: `${title} | VakayGo`,
+      title: seoTitle,
       description,
       images: post.coverImage ? [post.coverImage] : [],
     },

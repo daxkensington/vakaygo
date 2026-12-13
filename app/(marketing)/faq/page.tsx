@@ -28,7 +28,7 @@ const FAQ_DATA: Record<string, FaqItem[]> = {
     },
     {
       q: "How do I contact an operator?",
-      a: "In-app messaging is available only for listings with current verified ownership and requires a signed-in, email-verified account. Unclaimed listings support recording interest rather than messaging. Direct operator contact details may be restricted. Interest and messages do not reserve a service; contact VakayGo support if you need help with a listing.",
+      a: "In-app messaging is available for listings with verified ownership and requires a signed-in, email-verified account. For unclaimed directory listings, you can submit a free no-account availability inquiry and VakayGo will attempt to reach the business on your behalf. Inquiries and messages do not reserve a service; contact VakayGo support if you need help with a listing.",
     },
   ],
   "For Operators": [

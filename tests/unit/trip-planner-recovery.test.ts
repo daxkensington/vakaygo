@@ -4,11 +4,16 @@ import { PgDialect } from "drizzle-orm/pg-core";
 const state = vi.hoisted(() => ({
   auth: vi.fn(), execute: vi.fn(), dbStarts: 0,
   search: vi.fn(), details: vi.fn(), availability: vi.fn(), error: vi.fn(),
+  budget: vi.fn(async () => ({ allowed: true, durable: true })),
   env: { DATABASE_URL: "postgresql://synthetic:synthetic@localhost/test", ANTHROPIC_API_KEY: "synthetic-key" as string | undefined, ANTHROPIC_CONCIERGE_MODEL: "configured-supported-model" },
 }));
 vi.mock("@/server/admin-auth", () => ({ requireUser: state.auth }));
 vi.mock("@/lib/env", () => ({ env: state.env }));
 vi.mock("@/lib/logger", () => ({ logger: { error: state.error } }));
+vi.mock("@/server/usage-budget", async importOriginal => ({
+  ...await importOriginal<typeof import("@/server/usage-budget")>(),
+  consumeUsageBudget: state.budget,
+}));
 vi.mock("@neondatabase/serverless", () => ({ neon: () => ({}) }));
 vi.mock("drizzle-orm/neon-http", () => ({ drizzle: () => {
   state.dbStarts++;
@@ -30,6 +35,7 @@ const provider = (plan: unknown = itinerary()) => vi.fn()
 beforeEach(() => {
   vi.clearAllMocks(); state.dbStarts = 0;
   state.env.ANTHROPIC_API_KEY = "synthetic-key";
+  state.budget.mockResolvedValue({ allowed: true, durable: true });
   state.auth.mockResolvedValue({ ok: true, userId, role: "traveler", sessionVersion: 4, emailVerified: true });
   state.execute.mockResolvedValue({ rows: [{ id: "30000000-0000-4000-8000-000000000001", title: "A day in Grenada" }] });
   state.search.mockResolvedValue([listing]); state.details.mockResolvedValue(listing);

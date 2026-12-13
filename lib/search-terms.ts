@@ -21,13 +21,19 @@ const STOP = new Set([
   "near", "by", "from", "best", "top", "good", "great", "cheap", "my", "me", "us",
 ]);
 
+/** Strip combining diacritics so "curacao" matches "Curaçao" and "medellin" matches "Medellín". */
+export function foldAccents(raw: string): string {
+  return raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 export function stemTerm(raw: string): string {
-  let t = raw.toLowerCase();
+  let t = foldAccents(raw).toLowerCase();
   // -lling/-ling → -l (snorkelling, travelling), -ing → "", -ies → -y, -es/-s → ""
   if (t.length >= 8 && t.endsWith("lling")) t = t.slice(0, -4);
   else if (t.length >= 7 && t.endsWith("ling")) t = t.slice(0, -3);
   else if (t.length >= 6 && t.endsWith("ing")) t = t.slice(0, -3);
   else if (t.length >= 5 && t.endsWith("ies")) t = t.slice(0, -3) + "y";
+  else if (t.length >= 5 && (t.endsWith("shes") || t.endsWith("ches") || t.endsWith("xes") || t.endsWith("sses") || t.endsWith("uses"))) t = t.slice(0, -2);
   else if (t.length >= 5 && t.endsWith("es") && !t.endsWith("ses")) t = t.slice(0, -1); // cruises→cruise
   else if (t.length >= 4 && t.endsWith("s") && !t.endsWith("ss")) t = t.slice(0, -1);
   // a trailing "e" after stemming ("cruise" → "cruis") lets "cruising" match too
@@ -45,7 +51,7 @@ export type SearchTerms = {
 };
 
 export function parseSearchQuery(q: string): SearchTerms {
-  const phrase = q.toLowerCase().replace(/\s+/g, " ").trim();
+  const phrase = foldAccents(q).toLowerCase().replace(/\s+/g, " ").trim();
   const words = phrase.split(/[^\p{L}\p{N}'&-]+/u).filter(Boolean);
   const kept = words.filter((w) => w.length >= 3 && !STOP.has(w));
   const terms = Array.from(new Set(kept.map(stemTerm))).filter((t) => t.length >= 3).slice(0, 8);

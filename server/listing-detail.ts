@@ -122,10 +122,12 @@ export async function getListingDetail(slug: string, islandSlug?: string) {
     .where(eq(media.listingId, listing.id))
     .orderBy(media.sortOrder);
 
-  const images = rawImages.map((img) => ({
-    ...img,
-    url: img.type === "video" ? img.url : (getImageUrl(img.url) || img.url),
-  }));
+  const images = rawImages
+    .map((img) => ({
+      ...img,
+      url: img.type === "video" ? img.url : (getImageUrl(img.url) ?? ""),
+    }))
+    .filter((img) => Boolean(img.url));
 
   const similar = await similarListingsQuery(db, listing);
 

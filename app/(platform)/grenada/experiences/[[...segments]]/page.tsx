@@ -9,6 +9,7 @@ import { ImageWithFallback } from "@/components/shared/image-fallback";
 import { safeJsonLd } from "@/lib/json-ld";
 import { GRENADA_EXPERIENCE_TOPICS, type GrenadaExperienceTopic } from "@/lib/grenada-experiences";
 import { grenadaExperiencePath, parseGrenadaExperienceRoute } from "@/lib/grenada-experience-routes";
+import { cleanLocationLabel } from "@/lib/listing-seo";
 import { getGrenadaExperiences } from "@/server/grenada-experiences";
 
 export const revalidate = 3600;
@@ -109,7 +110,7 @@ export default async function GrenadaExperiencesPage({ params }: Props) {
               <div className="p-5">
                 <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">{listing.type === "guide" ? "Guide" : listing.type === "excursion" ? "Excursion" : "Tour"}</p>
                 <h3 className="mt-2 text-xl font-bold leading-snug text-navy-700 group-hover:text-gold-700">{listing.title}</h3>
-                <p className="mt-3 flex items-center gap-1.5 text-sm text-navy-500"><MapPin size={14} aria-hidden="true" />{listing.parish ? `${listing.parish}, Grenada` : "Grenada"}</p>
+                <p className="mt-3 flex items-center gap-1.5 text-sm text-navy-500"><MapPin size={14} aria-hidden="true" />{cleanLocationLabel(listing.parish, "Grenada")}</p>
                 <span className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-gold-700">View listing <ArrowRight size={15} aria-hidden="true" /></span>
               </div>
             </Link>)}

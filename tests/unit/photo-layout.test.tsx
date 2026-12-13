@@ -110,6 +110,19 @@ it("exposes one mobile photo at a time and loads the next only on request", asyn
   expect(container.textContent).toContain("Photo 2 of 3");
 });
 
+it("wraps mobile navigation within the 5 displayed slides and ignores empty placeholders", async () => {
+  await render(<PhotoGallery photos={photos(7)} title="Owned tour" />);
+  const nextBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Next photo in gallery"]')!;
+  for (let i = 0; i < 6; i++) {
+    await act(async () => nextBtn.click());
+    // Every tap must leave exactly one slide visible on mobile (never blank past photo 5).
+    expect(openers().filter(el => el.classList.contains("block"))).toHaveLength(1);
+  }
+  await render(<PhotoGallery photos={[{ id: "placeholder", url: "", alt: "No photo" }]} title="Empty tour" />);
+  await act(async () => openers()[0].click());
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
+});
+
 it("preserves keyboard opening, photo navigation and Escape focus/scroll restoration after tile repair", async () => {
   const priorOverflow = document.body.style.overflow;
   await render(<PhotoGallery photos={photos(3)} title="Owned tour" />);

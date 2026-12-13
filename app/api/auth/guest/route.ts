@@ -11,19 +11,34 @@ import { setSessionCookie } from "@/server/admin-auth";
 
 export async function POST(request: Request) {
   try {
-    const { name, email, phone } = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Name and email are required" }, { status: 400 });
+    }
+    const rawName = (body as Record<string, unknown>).name;
+    const rawEmail = (body as Record<string, unknown>).email;
+    const rawPhone = (body as Record<string, unknown>).phone;
 
-    if (!name || !email) {
+    if (typeof rawName !== "string" || typeof rawEmail !== "string") {
       return NextResponse.json(
         { error: "Name and email are required" },
         { status: 400 }
       );
     }
 
+    const name = rawName.trim();
+    const normalizedEmail = rawEmail.trim().toLowerCase();
+    const phone = typeof rawPhone === "string" ? rawPhone.trim().slice(0, 32) || null : null;
+
+    if (!name || name.length > 120 || !normalizedEmail || normalizedEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return NextResponse.json(
+        { error: "Please enter a valid name and email address" },
+        { status: 400 }
+      );
+    }
+
     const sql = neon(process.env.DATABASE_URL!);
     const db = drizzle(sql);
-
-    const normalizedEmail = email.toLowerCase();
 
     // Check if user already exists
     const [existingUser] = await db
@@ -64,7 +79,7 @@ export async function POST(request: Request) {
       .values({
         email: normalizedEmail,
         name,
-        phone: phone || null,
+        phone,
         role: "traveler",
         passwordHash,
         emailVerified: false,
@@ -90,7 +105,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ user });
   } catch (error: unknown) {
     const message =
-      error instanceof Error ? error.message : "Something went wrong";
+      error instanceof Error ? error.message : "";
     if (message.includes("unique") || message.includes("duplicate")) {
       return NextResponse.json(
         { error: "An account with this email already exists. Please sign in." },
@@ -98,6 +113,6 @@ export async function POST(request: Request) {
       );
     }
     logger.error("Guest checkout error", error);
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: "Could not continue as guest. Please try again." }, { status: 500 });
   }
 }

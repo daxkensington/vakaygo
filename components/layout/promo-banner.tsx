@@ -62,7 +62,7 @@ export function PromoBanner() {
   if (!visible || !allowed) return null;
 
   return (
-    <div role="region" aria-label="Travel planning announcement" className="fixed bottom-4 left-1/2 z-[60] w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 rounded-xl bg-gradient-to-r from-gold-700 to-gold-800 shadow-xl animate-in fade-in duration-300">
+    <div role="region" aria-label="Travel planning announcement" className="fixed bottom-4 left-4 right-20 sm:left-1/2 sm:right-auto z-[60] sm:w-[calc(100%-2rem)] max-w-3xl sm:-translate-x-1/2 rounded-xl bg-gradient-to-r from-gold-700 to-gold-800 shadow-xl animate-in fade-in duration-300">
       <div className="px-10 py-2.5 flex items-center justify-center gap-3">
         <p className="text-sm text-white text-center font-medium">
           Plan a day-by-day itinerary with the AI Trip Planner. It is free with a VakayGo account.{" "}

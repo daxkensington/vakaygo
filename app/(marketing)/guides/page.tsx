@@ -13,6 +13,7 @@ export const metadata: Metadata = {
   title: "Caribbean, LatAm & Mediterranean Travel Guides",
   description:
     "Destination guides, local culture insights, dining tips, and trip planning advice across 34 Caribbean, Latin American, and Mediterranean hubs.",
+  alternates: { canonical: "https://vakaygo.com/guides" },
   openGraph: {
     title: "Caribbean, LatAm & Mediterranean Travel Guides | VakayGo",
     description:

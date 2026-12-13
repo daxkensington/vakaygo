@@ -48,7 +48,9 @@ export function ContactInfo({ typeData, listingId, bookingEligible = false, uncl
               ? "Direct operator contact details and check-in instructions are shared after your booking is confirmed and paid. Have a question first? Message the operator in-app or ask our AI Concierge."
               : publicAttraction
                 ? "Visitor information comes from public sources and may be outdated. Check official sources for current access, hours, and safety information before visiting."
-                : "This listing is information only. Online bookings and payments are currently unavailable. Ask VakayGo to check availability or consult the business's official public channels. An inquiry is not a reservation, and direct operator contact details are not unlocked by an inquiry."}
+                : !isUnclaimed
+                  ? "This business has verified ownership on VakayGo, and online checkout is not yet active for this listing. Message the operator below or save this listing while planning your trip."
+                  : "This listing is information only. Online bookings and payments are currently unavailable. Ask VakayGo to check availability or consult the business's official public channels. An inquiry is not a reservation, and direct operator contact details are not unlocked by an inquiry."}
           </p>
         </div>
       </div>

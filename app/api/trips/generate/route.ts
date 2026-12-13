@@ -15,6 +15,7 @@ import {
 
 import { logger } from "@/lib/logger";
 import { planningDate as date, projectTripPlan } from "@/server/trip-planner-response";
+import { budgetCaller, budgetRefusal, consumeUsageBudget } from "@/server/usage-budget";
 export const maxDuration = 60;
 
 const UNAVAILABLE = {
@@ -166,6 +167,8 @@ export async function POST(request: Request) {
     } = parsed.data;
     const anthropicKey = env.ANTHROPIC_API_KEY;
     if (!anthropicKey) return NextResponse.json(UNAVAILABLE, { status: 503 });
+    const budgetCheck = await consumeUsageBudget("trip_generate", budgetCaller(request, auth.userId));
+    if (!budgetCheck.allowed) return budgetRefusal("trip_generate", budgetCheck);
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(45000)]);
 
     const db = getDb();

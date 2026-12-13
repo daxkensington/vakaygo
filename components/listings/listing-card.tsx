@@ -5,6 +5,7 @@ import { Star, MapPin, Loader2 } from "lucide-react";
 import { useSaved } from "@/lib/use-saved";
 import { useCurrency } from "@/lib/currency";
 import { getImageUrl } from "@/lib/image-utils";
+import { cleanLocationLabel } from "@/lib/listing-seo";
 import { ImageWithFallback } from "@/components/shared/image-fallback";
 import { getIslandFlag } from "@/lib/island-flags";
 import { SuperhostBadge } from "@/components/shared/superhost-badge";
@@ -120,7 +121,16 @@ export function ListingCard(props: ListingCardProps) {
         <div className="flex items-center justify-between mb-1">
           <p className="text-xs text-navy-400 flex items-center gap-1 truncate">
             <MapPin size={10} className="shrink-0" />
-            {props.parish ? `${props.parish}, ` : ""}<span aria-hidden="true" className="flag-emoji">{getIslandFlag(props.islandSlug)} </span>{props.islandName}
+            {(() => {
+              const clean = cleanLocationLabel(props.parish, props.islandName);
+              const suffix = `, ${props.islandName.trim()}`;
+              const prefix = clean.endsWith(suffix) ? clean.slice(0, -suffix.length) : null;
+              return (
+                <>
+                  {prefix ? `${prefix}, ` : ""}<span aria-hidden="true" className="flag-emoji">{getIslandFlag(props.islandSlug)} </span>{props.islandName}
+                </>
+              );
+            })()}
           </p>
           {rating > 0 && (
             <div

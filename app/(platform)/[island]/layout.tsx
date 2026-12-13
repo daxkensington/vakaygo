@@ -11,7 +11,14 @@ type Props = {
 export async function generateMetadata({ params }: Pick<Props, "params">): Promise<Metadata> {
   const { island: slug } = await params;
   const island = await getIslandBySlug(slug);
-  if (!island) return { title: "Not Found" };
+  if (!island) {
+    return {
+      title: "Not Found",
+      robots: { index: false, follow: false },
+      alternates: { canonical: null },
+      openGraph: null,
+    };
+  }
 
   // Use title.absolute so the chain "root template → [island] → [slug]"
   // resolves the same regardless of nesting depth (it doesn't otherwise

@@ -168,8 +168,6 @@ export default async function IslandPage({ params }: Props) {
             src={heroImg}
             alt=""
             fill
-            priority
-            fetchPriority="high"
             sizes="100vw"
             quality={80}
             className="hidden md:block object-cover"

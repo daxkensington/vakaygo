@@ -30,9 +30,16 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function render() {
-  await act(async () => root.render(<AnalyticsConsentProvider><AnalyticsGate /><CookieSettingsButton /></AnalyticsConsentProvider>));
+async function render(isVercel = false) {
+  await act(async () => root.render(<AnalyticsConsentProvider><AnalyticsGate isVercel={isVercel} /><CookieSettingsButton /></AnalyticsConsentProvider>));
 }
+
+it("mounts Vercel Analytics when server passes isVercel=true after consent", async () => {
+  document.cookie = `${cookieName}=accepted; Path=/`;
+  await render(true);
+  expect(container.querySelector('[data-testid="vercel-analytics"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="ga4"]')).not.toBeNull();
+});
 
 it("blocks analytics until acceptance and supports later withdrawal", async () => {
   await render();

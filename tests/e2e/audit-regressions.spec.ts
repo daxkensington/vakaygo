@@ -11,7 +11,7 @@ test("mobile navigation includes the public routes",async({page})=>{
   await page.setViewportSize({width:390,height:844});
   await page.goto("/");
   await page.getByRole("button",{name:/menu/i}).click();
-  for(const name of ["Islands","Map","Services"])await expect(page.getByRole("link",{name,exact:true}).last()).toBeVisible();
+  for(const name of ["Destinations","Map","Services"])await expect(page.getByRole("link",{name,exact:true}).last()).toBeVisible();
 });
 test("booking pause rejects new reservations while historical cancellation remains available",async({request})=>{
   const token=await new SignJWT({id:"10000000-0000-4000-8000-000000000002",role:"traveler",email:"audit-traveler@example.invalid",sessionVersion:0}).setProtectedHeader({alg:"HS256"}).setExpirationTime("1h").sign(new TextEncoder().encode(process.env.AUTH_SECRET));

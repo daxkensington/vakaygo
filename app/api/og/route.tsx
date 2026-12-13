@@ -5,12 +5,15 @@ export const runtime = "edge";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl;
-  const title = searchParams.get("title") || "VakayGo";
-  const subtitle =
-    searchParams.get("subtitle") || "Caribbean Travel Platform";
+  const title = (searchParams.get("title") || "VakayGo").slice(0, 110);
+  const subtitle = (
+    searchParams.get("subtitle") || "Caribbean, Latin America & Mediterranean Travel"
+  ).slice(0, 120);
   const type = searchParams.get("type") || "";
   const rating = searchParams.get("rating") || "";
-  const price = searchParams.get("price") || "";
+  const rawPrice = searchParams.get("price") || "";
+  const parsedPrice = rawPrice ? parseFloat(rawPrice) : Number.NaN;
+  const price = Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice.toFixed(0) : "";
 
   const typeBadgeColors: Record<string, { bg: string; text: string }> = {
     stay: { bg: "#D4A843", text: "#fff" },
@@ -245,7 +248,7 @@ export async function GET(req: NextRequest) {
                       fontWeight: 700,
                     }}
                   >
-                    ${parseFloat(price).toFixed(0)}
+                    ${price}
                   </span>
                 </div>
               )}
@@ -278,7 +281,7 @@ export async function GET(req: NextRequest) {
               fontSize: "16px",
             }}
           >
-            Caribbean Travel & Experiences
+            Caribbean, LatAm &amp; Mediterranean Travel
           </span>
         </div>
       </div>

@@ -49,7 +49,8 @@ function EligibleDiningReservation({ listingId, listingTitle, unclaimed = false 
       return;
     }
     if (!user) {
-      router.push("/auth/signin");
+      const next = typeof window !== "undefined" ? encodeURIComponent(window.location.pathname) : "";
+      router.push(next ? `/auth/signin?next=${next}` : "/auth/signin");
       return;
     }
 

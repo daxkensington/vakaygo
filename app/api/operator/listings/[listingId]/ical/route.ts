@@ -4,7 +4,8 @@ import { drizzle } from "drizzle-orm/neon-http";
 import { listings, bookings, availability } from "@/drizzle/schema";
 import { eq, and, gte, inArray } from "drizzle-orm";
 import { generateICal } from "@/lib/ical-parser";
-import { randomUUID } from "crypto";
+import { randomUUID, timingSafeEqual } from "crypto";
+import { isListingId } from "@/lib/listing-interest";
 
 import { logger } from "@/lib/logger";
 import { requireOperator } from "@/server/admin-auth";
@@ -24,7 +25,11 @@ export async function GET(
   try {
     const { listingId } = await params;
     const { searchParams } = new URL(request.url);
-    const token = searchParams.get("token");
+    const token = searchParams.get("token")?.trim();
+
+    if (!isListingId(listingId)) {
+      return NextResponse.json({ error: "Invalid listing ID" }, { status: 400 });
+    }
 
     if (!token) {
       return NextResponse.json(
@@ -46,7 +51,14 @@ export async function GET(
       .where(eq(listings.id, listingId))
       .limit(1);
 
-    if (!listing || listing.icalToken !== token) {
+    const expected = listing?.icalToken;
+    const tokenValid =
+      typeof expected === "string" &&
+      expected.length > 0 &&
+      Buffer.byteLength(expected) === Buffer.byteLength(token) &&
+      timingSafeEqual(Buffer.from(expected), Buffer.from(token));
+
+    if (!listing || !tokenValid) {
       return NextResponse.json(
         { error: "Invalid token" },
         { status: 403 }

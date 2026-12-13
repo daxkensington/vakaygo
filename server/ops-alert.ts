@@ -105,11 +105,11 @@ async function sendTelegram(token: string, chatId: string, text: string, url: st
     } catch { /* a non-JSON answer is a refusal */ }
     if (response.ok && accepted) return true;
     // Status and Telegram's numeric code only: its description can echo the request.
-    logger.error("Ops alert: Telegram refused the message", { status: response.status, errorCode: typeof errorCode === "number" ? errorCode : undefined });
+    logger.error("Ops alert: Telegram refused the message", null, { status: response.status, errorCode: typeof errorCode === "number" ? errorCode : undefined });
     return false;
   } catch (error) {
     // The error name only: a fetch failure can carry the request URL, and the URL carries the token.
-    logger.error("Ops alert: Telegram request failed", { error: error instanceof Error ? error.name : "unknown" });
+    logger.error("Ops alert: Telegram request failed", null, { error: error instanceof Error ? error.name : "unknown" });
     return false;
   }
 }
@@ -131,7 +131,10 @@ ${url ? `<p style="margin:16px 0 0"><a href="${escapeHtml(url)}">${escapeHtml(ur
     });
     return true;
   } catch (error) {
-    logger.error("Ops alert: team email failed", { error: error instanceof Error ? error.name : "unknown" });
+    logger.error("Ops alert: team email failed", null, {
+      error: error instanceof Error ? error.name : "unknown",
+      reason: error instanceof Error ? scrubAlertText(error.message).slice(0, 120) : "unknown",
+    });
     return false;
   }
 }
@@ -157,7 +160,7 @@ export async function sendOpsAlert(input: OpsAlertInput): Promise<OpsAlertResult
         if (!rows.length) return { sent: false, reason: "duplicate" };
         claimedDay = String(rows[0].day);
       } catch (error) {
-        logger.error("Ops alert: de-duplication unavailable, nothing sent", { key, error: error instanceof Error ? error.name : "unknown" });
+        logger.error("Ops alert: de-duplication unavailable, nothing sent", null, { key, error: error instanceof Error ? error.name : "unknown" });
         return { sent: false, reason: "unavailable" };
       }
     }
@@ -173,7 +176,7 @@ export async function sendOpsAlert(input: OpsAlertInput): Promise<OpsAlertResult
     }
     return { sent: false, reason: "undeliverable" };
   } catch (error) {
-    logger.error("Ops alert failed", { error: error instanceof Error ? error.name : "unknown" });
+    logger.error("Ops alert failed", null, { error: error instanceof Error ? error.name : "unknown" });
     return { sent: false, reason: "undeliverable" };
   }
 }

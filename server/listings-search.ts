@@ -27,6 +27,21 @@ import {
 
 type Db = ReturnType<typeof createDb>;
 
+const ACCENT_FROM = "áàâäãåéèêëíìîïóòôöõøúùûüñç";
+const ACCENT_TO = "aaaaaaeeeeiiiioooooouuuunc";
+
+function foldText(expr: SQL): SQL {
+  return sql`translate(lower(${expr}), ${ACCENT_FROM}, ${ACCENT_TO})`;
+}
+
+const AMENITY_SYNONYMS: Record<string, string[]> = {
+  pool: ["pool"],
+  wifi: ["wi-fi", "wifi", "wireless internet"],
+  ac: ["air condition", "air-condition", "a/c"],
+  "beach-access": ["beachfront", "beach access", "on the beach", "private beach", "steps from the beach"],
+  "ocean-view": ["ocean view", "ocean-view", "sea view", "sea-view", "oceanfront", "waterfront"],
+};
+
 function buildWhere(f: ListingFilters, bookingsEnabled: boolean, usdPrice: SQL): { where: SQL; relevance: SQL | null } {
   const conditions: SQL[] = [publicDirectoryListings()];
 
@@ -44,16 +59,18 @@ function buildWhere(f: ListingFilters, bookingsEnabled: boolean, usdPrice: SQL):
     conditions.push(bookingsEnabled ? sql`CASE WHEN ${currentListingBookable()} THEN vakaygo_booking_dates_available(${listings.id}, ${f.date}::timestamp, CASE WHEN ${listings.type}='stay' THEN ${f.date}::timestamp + interval '1 day' ELSE NULL END, ${f.guests || 1}, NULL) ELSE false END` : sql`false`);
   }
 
-  // Free text + cuisine share one haystack: title, headline, description,
-  // cuisine, typeData (Google types, "serves", tags). See lib/search-terms.ts.
-  const haystack = sql`(coalesce(${listings.title}, '') || ' ' || coalesce(${listings.headline}, '') || ' ' || coalesce(${listings.description}, '') || ' ' || coalesce(${listings.cuisineType}, '') || ' ' || coalesce(${listings.typeData}::text, ''))`;
+  // Free text + cuisine share one accent-folded haystack covering real listing
+  // and destination text (without raw JSON keys like "google" or "unclaimed").
+  const rawHaystack = sql`(coalesce(${listings.title}, '') || ' ' || coalesce(${listings.headline}, '') || ' ' || coalesce(${listings.description}, '') || ' ' || coalesce(${listings.cuisineType}, '') || ' ' || coalesce(${listings.parish}, '') || ' ' || coalesce(${listings.address}, '') || ' ' || coalesce(${islands.name}, '') || ' ' || coalesce(${listings.typeData}->>'category', '') || ' ' || coalesce(${listings.typeData}->>'cuisineType', '') || ' ' || coalesce(${listings.typeData}->>'amenities', '') || ' ' || coalesce(${listings.typeData}->>'facilities', '') || ' ' || coalesce(${listings.typeData}->>'serves', '') || ' ' || coalesce(${listings.typeData}->>'googleTypes', ''))`;
+  const haystack = foldText(rawHaystack);
+  const foldedTitle = foldText(sql`coalesce(${listings.title}, '')`);
 
   let relevance: SQL | null = null;
   if (f.q) {
     const parsed = parseSearchQuery(f.q);
     const termClauses = parsed.terms.map((t) => sql`${haystack} ILIKE ${"%" + likeEscape(t) + "%"}`);
     const compactClause = parsed.compact
-      ? sql`replace(lower(${listings.title}), ' ', '') LIKE ${"%" + likeEscape(parsed.compact) + "%"}`
+      ? sql`replace(${foldedTitle}, ' ', '') LIKE ${"%" + likeEscape(parsed.compact) + "%"}`
       : null;
     if (termClauses.length > 0) {
       const allTerms = sql.join(termClauses, sql` AND `);
@@ -62,9 +79,9 @@ function buildWhere(f: ListingFilters, bookingsEnabled: boolean, usdPrice: SQL):
     // Rank: exact phrase in title, then all terms in title, then the rest.
     const phrasePat = "%" + likeEscape(parsed.phrase) + "%";
     const titleTerms = parsed.terms.length
-      ? sql.join(parsed.terms.map((t) => sql`${listings.title} ILIKE ${"%" + likeEscape(t) + "%"}`), sql` AND `)
+      ? sql.join(parsed.terms.map((t) => sql`${foldedTitle} ILIKE ${"%" + likeEscape(t) + "%"}`), sql` AND `)
       : sql`false`;
-    relevance = sql`(CASE WHEN ${listings.title} ILIKE ${phrasePat} THEN 0 WHEN ${titleTerms} THEN 1 ELSE 2 END)`;
+    relevance = sql`(CASE WHEN ${foldedTitle} ILIKE ${phrasePat} THEN 0 WHEN ${titleTerms} THEN 1 ELSE 2 END)`;
   }
 
   if (f.cuisine) {
@@ -99,8 +116,26 @@ function buildWhere(f: ListingFilters, bookingsEnabled: boolean, usdPrice: SQL):
   }
 
   for (const amenity of f.amenities) {
-    // type_data is a json column; json has no containment operator.
-    conditions.push(sql`(${listings.typeData})::jsonb->'amenities' @> ${JSON.stringify([amenity])}::jsonb`);
+    // Match exact slug in type_data->amenities, case/space-folded entries (e.g. "Pool", "Beach Access"),
+    // or factual amenity synonyms in description/facilities for imported stays.
+    const exactJson = sql`(${listings.typeData})::jsonb->'amenities' @> ${JSON.stringify([amenity])}::jsonb`;
+    const caseFoldedJson = sql`EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof((${listings.typeData})::jsonb->'amenities') = 'array'
+          THEN (${listings.typeData})::jsonb->'amenities'
+          ELSE '[]'::jsonb
+        END
+      ) AS elem
+      WHERE replace(lower(trim(elem)), ' ', '-') = ${amenity}
+    )`;
+    const synonyms = AMENITY_SYNONYMS[amenity];
+    if (synonyms?.length) {
+      const textField = foldText(sql`(coalesce(${listings.title}, '') || ' ' || coalesce(${listings.description}, '') || ' ' || coalesce(${listings.typeData}->>'facilities', ''))`);
+      const synonymChecks = sql.join(synonyms.map((word) => sql`${textField} ILIKE ${"%" + likeEscape(word) + "%"}`), sql` OR `);
+      conditions.push(sql`(${exactJson} OR ${caseFoldedJson} OR ${synonymChecks})`);
+    } else {
+      conditions.push(sql`(${exactJson} OR ${caseFoldedJson})`);
+    }
   }
 
   const durationMinutes = importedListingInteger("durationMinutes");

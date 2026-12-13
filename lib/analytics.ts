@@ -80,6 +80,8 @@ export const analytics = {
     }),
   listingInterestSaved: (listingId: string) =>
     sendEvent("listing_interest_saved", { listing_id: listingId }),
+  listingInquirySent: (listingId: string) =>
+    sendEvent("listing_inquiry_sent", { listing_id: listingId }),
   bookingRequestSaved: ({ listingId, listingType }: ListingEvent) =>
     sendEvent("booking_request_saved", { listing_id: listingId, listing_type: listingType }),
   startCheckout: (listing: ListingEvent) =>
