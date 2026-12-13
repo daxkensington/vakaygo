@@ -1,4 +1,4 @@
-import { sendEmail } from "@/server/mail-client";
+import { sendEmail, type EmailDeliveryOptions } from "@/server/mail-client";
 import { TEAM_INBOX } from "@/lib/booking-request";
 import { NUDGE_MAX_PER_STAGE, type NextStepContent } from "@/lib/onboarding-nudges";
 import { EMAIL_FOOTER_LINE } from "@/lib/brand";
@@ -527,10 +527,10 @@ function quotedBusinessText(text: string): string {
 export async function sendInquiryAnswerToTraveler(params: {
   to: string; listingTitle: string; listingUrl: string; islandName: string; whenText: string; partySize: number;
   available: boolean; details: string; contact: string; alternatives: InquiryAlternativeLink[];
-}) {
+}, delivery?: EmailDeliveryOptions) {
   const p = params;
   const contactHref = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(p.contact) ? `mailto:${p.contact}` : null;
-  await sendEmail({
+  const result = await sendEmail({
     from: FROM,
     to: p.to,
     replyTo: TEAM_INBOX,
@@ -554,7 +554,8 @@ export async function sendInquiryAnswerToTraveler(params: {
     <p style="color:#9A9DB0;font-size:12px;margin:16px 0 0;line-height:1.5">The answer above was written by the business and passed on by VakayGo as received. We have not verified it, and prices and availability can change until you confirm them with the business.</p>`,
       { eyebrow: p.available ? "Reply to your inquiry — not a booking" : "Reply to your inquiry", title: p.listingTitle, tone: p.available ? "teal" : "gold" }
     ),
-  });
+  }, delivery);
+  return result?.data?.id;
 }
 
 /** Team inbox: a business answered on its own and the traveler has been told. Nothing to do. */
@@ -597,9 +598,9 @@ export async function sendInquiryNoAnswerYet(params: {
   alternatives: InquiryAlternativeLink[];
   /** True only when a text or email about this inquiry actually reached the business's number or address. */
   businessNotified?: boolean;
-}) {
+}, delivery?: EmailDeliveryOptions) {
   const p = params;
-  await sendEmail({
+  const result = await sendEmail({
     from: FROM,
     to: p.to,
     replyTo: TEAM_INBOX,
@@ -617,7 +618,8 @@ export async function sendInquiryNoAnswerYet(params: {
     <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">You can return to ${link(p.listingUrl, "the listing")} or reply to this email if your plans change. This is the only reminder we send for this inquiry.</p>`,
       { eyebrow: "Your inquiry — no answer yet", title: p.listingTitle, tone: "gold" }
     ),
-  });
+  }, delivery);
+  return result?.data?.id;
 }
 
 /** Team inbox: an operator submitted a new listing, which stays hidden until we review it. */

@@ -121,8 +121,15 @@ describe("POST /answer/[token]", () => {
     answers.deliverBusinessAnswer.mockRejectedValueOnce(new Error("provider down"));
     const response = await post("answer=available");
     expect(response.status).toBe(200);
-    expect(await response.text()).toContain("Thank you. Your answer is on its way.");
+    expect(await response.text()).toContain("Thank you. Your answer is saved.");
     expect(logger.error).toHaveBeenCalledWith("Inquiry answer delivery failed", expect.any(Error));
+  });
+
+  it("confirms the record without promising delivery when the claim is paused", async () => {
+    answers.deliverBusinessAnswer.mockResolvedValueOnce("already");
+    const response = await post("answer=available");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("Thank you. Your answer is saved.");
   });
 
   it("shows what is on record, and sends nothing, when the inquiry was answered a moment ago", async () => {

@@ -309,7 +309,9 @@ on) or "Not available".
    `business_notice_status` (`queued`, `sending`, `sent`, `skipped:<gate>`,
    `failed:<reason>`) and `business_notice_at`. A text that fails or is skipped
    never fails the traveler's request. A timeout is recorded as `failed:uncertain`
-   and never retried, because the text may have been delivered. Only inquiries made
+   and never retried, because the text may have been delivered. The cron also
+   marks a send claim older than 45 minutes as `failed:uncertain`, retaining its
+   phone reservation. A dry run reports the number of these claims. Only inquiries made
    after this release are ever queued; older ones are never texted.
 3. **WhatsApp, one tap, for the team.** The team alert still carries a `wa.me` link
    with the request written in the destination's language, now including the answer
@@ -328,11 +330,26 @@ inquiry has had no answer after 48 hours, or after 12 hours when the requested d
 is within two days (`server/inquiry-followup.ts`, kill switch
 `inquiry_followup_enabled`). The email says we have not heard back and lists up to
 three other active listings of the same type at the same destination: claimed
-businesses first, then the best rated. Each part runs on its own; until migration
-0026 is applied the cron answers 200 with `migrationPending: true` and does nothing.
-The first run after the migration follows up every open inquiry older than 48
-hours, including ones made before the release; check the count with `?dryRun=1`, or
-turn `inquiry_followup_enabled` off first.
+businesses first, then the best rated. Apply migration 0027 before deploying the
+email delivery code. The new inquiry creation function enrolls new inquiries in
+the delivery ledger. Existing inquiries retain their previous markers and are
+excluded from automatic answer and follow-up delivery. Review their provider
+records before contacting a traveler about an older inquiry.
+
+The ledger retains the first attempt, provider acceptance, and the outbound
+payload's SHA-256. It does not store a copy of the email. A claim can be retried
+after 45 minutes with the original Resend idempotency key, within 22 hours of the
+first attempt and only with an unchanged payload. An expired claim or a payload
+conflict requires manual review. A stored provider acceptance records that the
+provider accepted the message. Check provider events for delivery or bounce.
+
+The admin flag `inquiry_traveler_email_enabled` pauses both direct answer email
+and scheduled answer and follow-up email. Business answers are still recorded.
+The pause blocks new claims and provider authorization, preserves existing
+claims, and allows an already authorized result to be recorded. It leaves the
+separate follow-up and SMS controls in place. Dry runs still count due rows.
+Before changing releases with delivery paused, allow requests already
+authorized to finish. Keep migration 0027 and the delivery ledger on rollback.
 
 When the provider refuses the health check, `outreach_campaign_control.health_reason`
 now records `sendcorex_rejected_<status>[_<provider error code>]` (for example

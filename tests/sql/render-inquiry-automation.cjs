@@ -17,12 +17,15 @@ const S = loaded.exports;
 
 const NAMES = {
   ISSUE_ANSWER_LINK_SQL: "issue_link", ANSWER_CONTEXT_SQL: "answer_context", RECORD_ANSWER_SQL: "record_answer",
-  ALTERNATIVES_SQL: "alternatives", CLAIM_ANSWER_DELIVERY_SQL: "claim_delivery", RELEASE_ANSWER_DELIVERY_SQL: "release_delivery",
+  ALTERNATIVES_SQL: "alternatives", CLAIM_ANSWER_DELIVERY_SQL: "claim_delivery",
+  AUTHORIZE_INQUIRY_EMAIL_SQL: "authorize_email", FINISH_INQUIRY_EMAIL_SQL: "finish_email",
+  HOLD_CHANGED_INQUIRY_EMAIL_SQL: "hold_changed_email", HOLD_CONFLICTED_INQUIRY_EMAIL_SQL: "hold_conflicted_email",
   PENDING_ANSWER_DELIVERIES_SQL: "pending_deliveries", SMS_LOAD_SQL: "sms_load", SMS_FINISH_SQL: "sms_finish", SMS_CLAIM_SQL: "sms_claim",
   SMS_REQUEUE_SQL: "sms_requeue", SMS_RESERVE_PHONE_SQL: "reserve_phone", SMS_PHONE_SUPPRESSED_SQL: "phone_suppressed",
   SMS_RELEASE_PHONE_SQL: "release_phone", SMS_SUPPRESS_PHONE_SQL: "suppress_phone", SMS_SENT_PHONE_SQL: "sent_phone",
   NOTICE_EMAILED_SQL: "notice_emailed", SMS_QUEUE_SQL: "sms_queue", SMS_QUEUED_SQL: "sms_queued", SMS_EXPIRE_QUEUED_SQL: "expire_queued",
-  FLAG_SQL: "flag", FOLLOWUP_DUE_SQL: "followup_due", FOLLOWUP_CLAIM_SQL: "followup_claim", FOLLOWUP_RELEASE_SQL: "followup_release",
+  SMS_COUNT_STALE_CLAIMS_SQL: "count_stale_sms_claims", SMS_MARK_STALE_UNCERTAIN_SQL: "mark_stale_sms_uncertain",
+  FLAG_SQL: "flag", FOLLOWUP_DUE_SQL: "followup_due", FOLLOWUP_CLAIM_SQL: "followup_claim",
 };
 const statements = Object.keys(S).filter(key => key.endsWith("_SQL"));
 const unknown = statements.filter(key => !NAMES[key]);
@@ -94,6 +97,7 @@ for (const key of Object.keys(NAMES)) emit(`PREPARE ${NAMES[key]} AS ${S[key]};`
 
 // ─── The migration itself ─────────────────────────────────────────
 must("both kill switches are seeded on", `(SELECT count(*) FROM feature_flags WHERE key IN ('inquiry_sms_enabled','inquiry_followup_enabled') AND enabled AND rollout_percent=100)=2`);
+must("traveler email control is unavailable or changes enabled behavior", `(SELECT enabled AND rollout_percent=100 FROM feature_flags WHERE key='inquiry_traveler_email_enabled')`);
 let t = rows("FLAG_SQL", "inquiry_sms_enabled");
 must("flag statement reads the kill switch", `(SELECT enabled FROM ${t})`);
 t = rows("FLAG_SQL", "no_such_flag");
@@ -144,20 +148,57 @@ t = rows("ANSWER_CONTEXT_SQL", hashA);
 must("the recorded answer is not shown afterwards", `(SELECT "answer"='available' AND NOT "answerable" AND "contact"='+1 784 555 0100' FROM ${t})`);
 
 // ─── Emailing the answer, once ────────────────────────────────────
+const leaseA = "d0000000-0000-4000-8000-000000000001";
+const leaseB = "d0000000-0000-4000-8000-000000000002";
+const payload = "1".repeat(64);
+const changedPayload = "2".repeat(64);
+const email = (id, kind, field) => `(SELECT ${field} FROM inquiry_email_deliveries WHERE inquiry_id='${id}' AND kind='${kind}')`;
+
 t = rows("PENDING_ANSWER_DELIVERIES_SQL");
-must("the recorded answer is not waiting to be emailed", `(SELECT array_agg(id::text) FROM ${t})=ARRAY['${q(1)}']`);
-run("CLAIM_ANSWER_DELIVERY_SQL", q(2));
+must("a historical inquiry was eligible for automatic replay", `(SELECT count(*) FROM ${t})=0`);
+run("CLAIM_ANSWER_DELIVERY_SQL", q(1), leaseA);
+must("the direct answer route claimed a historical inquiry", `${email(q(1), "answer", "lease_id")} IS NULL`);
+emit(`UPDATE listing_inquiries SET traveler_email_delivery_v2=true WHERE id IN ('${q(1)}','${q(2)}','${q(3)}');`);
+t = rows("PENDING_ANSWER_DELIVERIES_SQL");
+must("the recorded enrolled answer is not waiting to be emailed", `(SELECT array_agg(id::text) FROM ${t})=ARRAY['${q(1)}']`);
+emit("UPDATE feature_flags SET enabled=false WHERE key='inquiry_traveler_email_enabled';");
+run("CLAIM_ANSWER_DELIVERY_SQL", q(1), leaseA);
+run("FOLLOWUP_CLAIM_SQL", q(2), leaseA);
+must("a paused email path acquired a lease or touched a legacy claim marker", `${email(q(1), "answer", "lease_id")} IS NULL AND ${email(q(2), "followup", "lease_id")} IS NULL AND ${col(q(1), "traveler_answer_notified_at")} IS NULL AND ${col(q(2), "traveler_followup_at")} IS NULL`);
+t = rows("PENDING_ANSWER_DELIVERIES_SQL");
+must("a dry run stopped counting a due answer while paused", `(SELECT array_agg(id::text) FROM ${t})=ARRAY['${q(1)}']`);
+emit("UPDATE feature_flags SET enabled=true WHERE key='inquiry_traveler_email_enabled';");
+run("CLAIM_ANSWER_DELIVERY_SQL", q(2), leaseA);
 must("an inquiry without an answer was claimed for delivery", `${col(q(2), "traveler_answer_notified_at")} IS NULL`);
-run("CLAIM_ANSWER_DELIVERY_SQL", q(1));
-must("the delivery was not claimed", `${col(q(1), "traveler_answer_notified_at")} IS NOT NULL`);
-emit(`UPDATE listing_inquiries SET traveler_answer_notified_at='2000-01-01T00:00:00Z' WHERE id='${q(1)}';`);
-run("CLAIM_ANSWER_DELIVERY_SQL", q(1));
-must("a delivery was claimed twice", `${col(q(1), "traveler_answer_notified_at")}='2000-01-01T00:00:00Z'`);
+run("CLAIM_ANSWER_DELIVERY_SQL", q(1), leaseA);
+must("the delivery was not claimed or its old marker was cleared", `${email(q(1), "answer", "lease_id")}='${leaseA}' AND ${col(q(1), "traveler_answer_notified_at")} IS NOT NULL`);
+run("CLAIM_ANSWER_DELIVERY_SQL", q(1), leaseB);
+must("an active lease was superseded", `${email(q(1), "answer", "lease_id")}='${leaseA}'`);
 t = rows("PENDING_ANSWER_DELIVERIES_SQL");
-must("a delivered answer is still pending", `(SELECT count(*) FROM ${t})=0`);
-run("RELEASE_ANSWER_DELIVERY_SQL", q(1));
+must("an active claim is still pending", `(SELECT count(*) FROM ${t})=0`);
+emit("UPDATE feature_flags SET enabled=false WHERE key='inquiry_traveler_email_enabled';");
+run("AUTHORIZE_INQUIRY_EMAIL_SQL", q(1), "answer", leaseA, payload);
+must("an existing lease prepared a provider request while paused", `${email(q(1), "answer", "payload_sha256")} IS NULL AND ${email(q(1), "answer", "lease_id")}='${leaseA}'`);
+emit("UPDATE feature_flags SET enabled=true WHERE key='inquiry_traveler_email_enabled';");
+run("AUTHORIZE_INQUIRY_EMAIL_SQL", q(1), "answer", leaseA, payload);
+must("provider payload was not bound", `${email(q(1), "answer", "payload_sha256")}='${payload}'`);
+emit("UPDATE feature_flags SET enabled=false WHERE key='inquiry_traveler_email_enabled';");
+run("HOLD_CHANGED_INQUIRY_EMAIL_SQL", q(1), "answer", leaseA, changedPayload);
+must("a refused authorization mutated the claim during the pause", `${email(q(1), "answer", "review_reason")} IS NULL AND ${email(q(1), "answer", "payload_sha256")}='${payload}'`);
+emit("UPDATE feature_flags SET enabled=true WHERE key='inquiry_traveler_email_enabled';");
+emit(`UPDATE inquiry_email_deliveries SET lease_until=now()-interval '1 minute' WHERE inquiry_id='${q(1)}' AND kind='answer';`);
 t = rows("PENDING_ANSWER_DELIVERIES_SQL");
-must("a failed delivery is not retried", `(SELECT count(*) FROM ${t} WHERE id='${q(1)}')=1`);
+must("a recently abandoned lease is not eligible", `(SELECT count(*) FROM ${t} WHERE id='${q(1)}')=1`);
+run("CLAIM_ANSWER_DELIVERY_SQL", q(1), leaseB);
+run("FINISH_INQUIRY_EMAIL_SQL", q(1), "answer", leaseA, "stale-provider");
+must("an expired lease finalized a fresh claim", `${email(q(1), "answer", "accepted_at")} IS NULL AND ${email(q(1), "answer", "lease_id")}='${leaseB}'`);
+run("AUTHORIZE_INQUIRY_EMAIL_SQL", q(1), "answer", leaseB, payload);
+emit("UPDATE feature_flags SET enabled=false WHERE key='inquiry_traveler_email_enabled';");
+run("FINISH_INQUIRY_EMAIL_SQL", q(1), "answer", leaseB, "accepted-provider");
+must("an already authorized provider result was discarded by the pause", `${email(q(1), "answer", "provider_email_id")}='accepted-provider'`);
+emit("UPDATE feature_flags SET enabled=true WHERE key='inquiry_traveler_email_enabled';");
+t = rows("PENDING_ANSWER_DELIVERIES_SQL");
+must("an accepted answer is still eligible", `(SELECT count(*) FROM ${t})=0`);
 
 // ─── Other listings to ask ────────────────────────────────────────
 t = rows("ALTERNATIVES_SQL", String(island), "transfer", listing, demo);
@@ -248,6 +289,21 @@ must("a finished text was finished again", `${col(q(2), "business_notice_status"
 run("SMS_QUEUE_SQL", q(4));
 run("SMS_FINISH_SQL", q(4), "skipped:listing_claimed", null, "queued");
 must("a skipped text was not recorded, or was given a channel", `${col(q(4), "business_notice_status")}='skipped:listing_claimed' AND ${col(q(4), "business_notice_channel")} IS NULL`);
+
+emit(`UPDATE listing_inquiries SET business_notice_status='sending', business_notice_at=now()-interval '46 minutes' WHERE id='${q(5)}';`);
+emit(`UPDATE listing_inquiries SET business_notice_status='sending', business_notice_at=now()-interval '44 minutes' WHERE id='${q(6)}';`);
+emit(`INSERT INTO inquiry_sms_recipients(phone,last_inquiry_id,reserved_at) VALUES('17845550197','${q(5)}',now()-interval '46 minutes');`);
+t = rows("SMS_COUNT_STALE_CLAIMS_SQL");
+must("dry run did not count exactly one stale claim", `(SELECT count FROM ${t})=1 AND ${col(q(5), "business_notice_status")}='sending'`);
+run("SMS_MARK_STALE_UNCERTAIN_SQL");
+must("stale claim was not marked uncertain", `${col(q(5), "business_notice_status")}='failed:uncertain' AND ${col(q(5), "business_notice_at")}=now()-interval '46 minutes'`);
+must("a live claim or sent notice was changed", `${col(q(6), "business_notice_status")}='sending' AND ${col(q(2), "business_notice_status")}='sent'`);
+must("stale claim released or counted the phone reservation", `(SELECT reserved_at IS NOT NULL AND sent_count=0 FROM inquiry_sms_recipients WHERE phone='17845550197')`);
+run("SMS_QUEUE_SQL", q(5));
+must("an uncertain notice was queued again", `${col(q(5), "business_notice_status")}='failed:uncertain'`);
+t = rows("SMS_COUNT_STALE_CLAIMS_SQL");
+must("a marked claim was still counted as stale", `(SELECT count FROM ${t})=0`);
+
 emit(`DELETE FROM listing_inquiries WHERE id='${q(7)}';`);
 must("removing an inquiry removed a number or its opt-out", `${recipient("suppressed_at")} IS NOT NULL`);
 
@@ -257,27 +313,46 @@ must("the follow-ups due are not the two-day-old inquiry and the one for tomorro
   `(SELECT array_agg(id::text ORDER BY ctid) FROM ${t})=ARRAY['${q(3)}','${q(2)}']`);
 t = rows("FOLLOWUP_DUE_SQL", "1");
 must("the follow-up batch size is ignored", `(SELECT count(*) FROM ${t})=1`);
-run("FOLLOWUP_CLAIM_SQL", q(2));
-must("the follow-up was not claimed", `${col(q(2), "traveler_followup_at")} IS NOT NULL`);
-emit(`UPDATE listing_inquiries SET traveler_followup_at='2000-01-01T00:00:00Z' WHERE id='${q(2)}';`);
-run("FOLLOWUP_CLAIM_SQL", q(2));
-must("a follow-up was claimed twice", `${col(q(2), "traveler_followup_at")}='2000-01-01T00:00:00Z'`);
+run("FOLLOWUP_CLAIM_SQL", q(2), leaseA);
+must("the follow-up was not claimed", `${email(q(2), "followup", "lease_id")}='${leaseA}' AND ${col(q(2), "traveler_followup_at")} IS NOT NULL`);
+run("FOLLOWUP_CLAIM_SQL", q(2), leaseB);
+must("an active follow-up was claimed twice", `${email(q(2), "followup", "lease_id")}='${leaseA}'`);
+run("AUTHORIZE_INQUIRY_EMAIL_SQL", q(2), "followup", leaseA, payload);
+emit(`UPDATE inquiry_email_deliveries SET first_attempt_at=now()-interval '22 hours 1 minute',lease_until=now()-interval '1 minute' WHERE inquiry_id='${q(2)}' AND kind='followup';`);
+run("FOLLOWUP_CLAIM_SQL", q(2), leaseB);
+must("a claim older than the dedupe window was reclaimed", `${email(q(2), "followup", "lease_id")}='${leaseA}'`);
 t = rows("FOLLOWUP_DUE_SQL", "25");
-must("a followed-up inquiry is due again", `(SELECT array_agg(id::text) FROM ${t})=ARRAY['${q(3)}']`);
-run("FOLLOWUP_RELEASE_SQL", q(2));
-must("a failed follow-up is not retried", `${col(q(2), "traveler_followup_at")} IS NULL`);
+must("an out-of-window follow-up is due again", `(SELECT array_agg(id::text) FROM ${t})=ARRAY['${q(3)}']`);
 for (const n of [1, 5, 6]) {
-  run("FOLLOWUP_CLAIM_SQL", q(n));
+  run("FOLLOWUP_CLAIM_SQL", q(n), leaseA);
   must(`a follow-up was claimed for inquiry ${n}, which is answered, closed or expired`, `${col(q(n), "traveler_followup_at")} IS NULL`);
 }
-// An answer that arrives after the list was read wins over the follow-up.
+run("FOLLOWUP_CLAIM_SQL", q(3), leaseA);
+run("AUTHORIZE_INQUIRY_EMAIL_SQL", q(3), "followup", leaseA, payload);
+emit(`UPDATE inquiry_email_deliveries SET lease_until=now()-interval '1 minute' WHERE inquiry_id='${q(3)}' AND kind='followup';`);
+run("FOLLOWUP_CLAIM_SQL", q(3), leaseB);
+run("AUTHORIZE_INQUIRY_EMAIL_SQL", q(3), "followup", leaseB, changedPayload);
+must("a retry changed the frozen provider payload", `${email(q(3), "followup", "payload_sha256")}='${payload}'`);
+run("HOLD_CHANGED_INQUIRY_EMAIL_SQL", q(3), "followup", leaseB, changedPayload);
+must("a changed retry was not held for review", `${email(q(3), "followup", "review_reason")}='payload_changed'`);
 emit(`UPDATE listing_inquiries SET answer_token_hash='${hashB}' WHERE id='${q(3)}';`);
 run("RECORD_ANSWER_SQL", hashB, "unavailable", "", "");
-run("FOLLOWUP_CLAIM_SQL", q(3));
-must("a follow-up was claimed after the business answered", `${col(q(3), "traveler_followup_at")} IS NULL AND ${col(q(3), "business_answer")}='unavailable'`);
+run("FOLLOWUP_CLAIM_SQL", q(3), leaseA);
+must("an answered inquiry had its follow-up lease renewed", `${email(q(3), "followup", "lease_id")}='${leaseB}' AND ${col(q(3), "business_answer")}='unavailable'`);
 t = rows("FOLLOWUP_DUE_SQL", "25");
-must("an answered inquiry is due a follow-up", `(SELECT array_agg(id::text) FROM ${t})=ARRAY['${q(2)}']`);
+must("an answered or out-of-window inquiry is due a follow-up", `(SELECT count(*) FROM ${t})=0`);
 must("the fixture inquiries are not all still there", `${inquiry(q(1))} IS NOT NULL AND (SELECT count(*) FROM listing_inquiries WHERE listing_id='${listing}')=6`);
+
+run("CLAIM_ANSWER_DELIVERY_SQL", q(3), leaseA);
+run("AUTHORIZE_INQUIRY_EMAIL_SQL", q(3), "answer", leaseA, payload);
+run("HOLD_CONFLICTED_INQUIRY_EMAIL_SQL", q(3), "answer", leaseA);
+must("a conflicting provider key was not held for review", `${email(q(3), "answer", "review_reason")}='provider_conflict'`);
+
+emit(`CREATE TEMP TABLE ia_v2_inquiry AS SELECT * FROM vakaygo_create_listing_inquiry_with_delivery('${listing}','ia-v2@audit.invalid',NULL,NULL,2,'');`);
+must("a newly created inquiry did not enroll atomically", `(SELECT f.created AND q.traveler_email_delivery_v2 FROM ia_v2_inquiry f JOIN listing_inquiries q ON q.id=f.inquiry_id)`);
+emit(`CREATE TEMP TABLE ia_legacy_inquiry AS SELECT * FROM vakaygo_create_listing_inquiry('${listing}','ia-legacy@audit.invalid',NULL,NULL,2,'');`);
+emit(`CREATE TEMP TABLE ia_duplicate_inquiry AS SELECT * FROM vakaygo_create_listing_inquiry_with_delivery('${listing}','ia-legacy@audit.invalid',NULL,NULL,2,'');`);
+must("a legacy duplicate was newly enrolled", `(SELECT NOT f.created AND NOT q.traveler_email_delivery_v2 FROM ia_duplicate_inquiry f JOIN ia_legacy_inquiry l USING(inquiry_id) JOIN listing_inquiries q ON q.id=f.inquiry_id)`);
 
 emit("ROLLBACK;");
 emit(`SELECT 'PASS: inquiry automation, ${Object.keys(NAMES).length} statements and ${checks} checks: answer link, single answer, single delivery, alternatives, notice queue, one text per number per 30 days, permanent opt-out, single follow-up';`);

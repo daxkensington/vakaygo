@@ -66,6 +66,7 @@ type PageCopy = {
   notReservation: string;
   errors: Record<"answer" | "details" | "contact", string>;
   thanksHeading: string;
+  savedHeading: string;
   thanksAvailable: string; thanksUnavailable: string;
   recorded: string; recordedYes: string; recordedNo: string;
   claim: string; claimLink: string;
@@ -93,6 +94,7 @@ const PAGE_COPY: Record<InvitationLanguage, PageCopy> = {
       contact: "Enter one phone number or one email address, or leave it empty.",
     },
     thanksHeading: "Thank you. Your answer is on its way.",
+    savedHeading: "Thank you. Your answer is saved.",
     thanksAvailable: "We are emailing the traveler that you can take them, with the details you gave.",
     thanksUnavailable: "We are letting the traveler know you are not available for this request.",
     recorded: "Your answer", recordedYes: "Yes, we can take them", recordedNo: "Not available",
@@ -122,6 +124,7 @@ const PAGE_COPY: Record<InvitationLanguage, PageCopy> = {
       contact: "Escriba un número de teléfono o un correo, o deje el campo vacío.",
     },
     thanksHeading: "Gracias. Su respuesta está en camino.",
+    savedHeading: "Gracias. Su respuesta quedó guardada.",
     thanksAvailable: "Le estamos avisando al viajero que puede atenderlo, con los detalles que indicó.",
     thanksUnavailable: "Le estamos avisando al viajero que no hay disponibilidad para esta solicitud.",
     recorded: "Su respuesta", recordedYes: "Sí, podemos atenderlo", recordedNo: "No hay disponibilidad",
@@ -151,6 +154,7 @@ const PAGE_COPY: Record<InvitationLanguage, PageCopy> = {
       contact: "Saisissez un numéro de téléphone ou une adresse e-mail, ou laissez le champ vide.",
     },
     thanksHeading: "Merci. Votre réponse est en route.",
+    savedHeading: "Merci. Votre réponse a été enregistrée.",
     thanksAvailable: "Nous prévenons le voyageur que vous pouvez le recevoir, avec les détails indiqués.",
     thanksUnavailable: "Nous prévenons le voyageur que vous n’avez pas de disponibilité pour cette demande.",
     recorded: "Votre réponse", recordedYes: "Oui, nous pouvons le recevoir", recordedNo: "Pas de disponibilité",
@@ -227,13 +231,14 @@ export function renderAnswerForm(input: { token: string; inquiry: AnswerPageInqu
 }
 
 /** Shown after the first submit and on every later visit: the recorded answer and the free claim link. */
-export function renderAnswerRecorded(input: { inquiry: AnswerPageInquiry; answer: BusinessAnswer }): string {
+export function renderAnswerRecorded(input: { inquiry: AnswerPageInquiry; answer: BusinessAnswer; deliveryPending?: boolean }): string {
   const language = invitationLanguage(input.inquiry.islandSlug);
   const copy = PAGE_COPY[language];
   const available = input.answer.answer === "available";
   const claimUrl = /^[0-9a-f-]{36}$/i.test(input.inquiry.listingId) ? `https://vakaygo.com/operator/claim/${input.inquiry.listingId}` : null;
-  return shell(language, copy.thanksHeading, `<h1 style="font-size:21px;line-height:1.3;margin:0 0 12px">${esc(copy.thanksHeading)}</h1>
-    <p style="${P}">${esc(available ? copy.thanksAvailable : copy.thanksUnavailable)}</p>
+  const heading = input.deliveryPending ? copy.savedHeading : copy.thanksHeading;
+  return shell(language, heading, `<h1 style="font-size:21px;line-height:1.3;margin:0 0 12px">${esc(heading)}</h1>
+    ${input.deliveryPending ? "" : `<p style="${P}">${esc(available ? copy.thanksAvailable : copy.thanksUnavailable)}</p>`}
     ${facts(copy, input.inquiry)}
     <div style="border:1px solid #EDE5D5;border-radius:12px;padding:12px 14px;margin:0 0 16px">
       <p style="font-size:13px;font-weight:600;color:#1C2333;margin:0 0 4px">${esc(copy.recorded)}</p>

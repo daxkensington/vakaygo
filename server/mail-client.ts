@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { createHash } from "node:crypto";
 
 let client: Resend | undefined;
 
@@ -28,15 +29,26 @@ function htmlToPlainText(html: string): string {
     .trim();
 }
 
-export async function sendEmail(params: Parameters<Resend["emails"]["send"]>[0]) {
+export type EmailDeliveryOptions = {
+  idempotencyKey: string;
+  beforeSend: (payloadSha256: string) => Promise<void>;
+};
+
+export async function sendEmail(params: Parameters<Resend["emails"]["send"]>[0], delivery?: EmailDeliveryOptions) {
   const payload = { ...params } as Record<string, unknown>;
   if (typeof payload.html === "string" && !payload.text) {
     payload.text = htmlToPlainText(payload.html);
   }
-  const result = await getMailClient().emails.send(
-    payload as unknown as Parameters<Resend["emails"]["send"]>[0]
-  );
-  if (result.error) throw new Error(result.error.message);
+  const request = payload as unknown as Parameters<Resend["emails"]["send"]>[0];
+  const client = getMailClient();
+  if (delivery) {
+    await delivery.beforeSend(createHash("sha256").update(JSON.stringify(payload)).digest("hex"));
+  }
+  const result = delivery ? await client.emails.send(request, { idempotencyKey: delivery.idempotencyKey }) : await client.emails.send(request);
+  if (result.error) {
+    if (delivery) throw Object.assign(new Error("Inquiry email provider did not confirm acceptance"), { code: result.error.name });
+    throw new Error(result.error.message);
+  }
   return result;
 }
 

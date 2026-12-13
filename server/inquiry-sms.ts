@@ -4,7 +4,8 @@ import { logger } from "@/lib/logger";
 import { internationalPhoneDigits } from "@/lib/inquiry-relay";
 import { INQUIRY_SMS_BATCH, INQUIRY_SMS_FLAG, buildInquirySms, checkInquirySmsWindow, inquirySmsCountry } from "@/lib/inquiry-sms";
 import {
-  FLAG_SQL, NOTICE_EMAILED_SQL, SMS_CLAIM_SQL, SMS_EXPIRE_QUEUED_SQL, SMS_FINISH_SQL, SMS_LOAD_SQL, SMS_PHONE_SUPPRESSED_SQL,
+  FLAG_SQL, NOTICE_EMAILED_SQL, SMS_CLAIM_SQL, SMS_COUNT_STALE_CLAIMS_SQL, SMS_EXPIRE_QUEUED_SQL, SMS_FINISH_SQL, SMS_LOAD_SQL,
+  SMS_MARK_STALE_UNCERTAIN_SQL, SMS_PHONE_SUPPRESSED_SQL,
   SMS_QUEUED_SQL, SMS_QUEUE_SQL, SMS_RELEASE_PHONE_SQL, SMS_REQUEUE_SQL, SMS_RESERVE_PHONE_SQL, SMS_SENT_PHONE_SQL, SMS_SUPPRESS_PHONE_SQL,
 } from "@/lib/inquiry-automation-sql";
 import { issueInquiryAnswerUrl } from "@/server/inquiry-answer";
@@ -17,7 +18,7 @@ import { consumeUsageBudget } from "@/server/usage-budget";
  *
  *   NULL        never considered (older inquiries, or the kill switch was off)
  *   queued      wants a text; waiting for local daytime, the daily limit or Twilio
- *   sending     claimed by one worker; a crash leaves it here and nothing is resent
+ *   sending     claimed by one worker; the cron records an uncertain outcome after 45 minutes
  *   sent        a notice went out (`business_notice_channel` says sms or email)
  *   skipped:*   a gate refused it for good (reason after the colon)
  *   failed:*    Twilio refused it, or the outcome is unknown; never retried
@@ -215,12 +216,20 @@ export async function notifyBusinessOfInquiry(inquiryId: string, options: { emai
 }
 
 /** Cron: texts that were waiting for local daytime, the daily limit or Twilio. */
-export async function runInquirySmsQueue(options: { dryRun?: boolean } & InquirySmsDeps = {}): Promise<{ enabled: boolean; due: number; sent: number; skipped: number; failed: number; waiting: number }> {
+export async function runInquirySmsQueue(options: { dryRun?: boolean } & InquirySmsDeps = {}): Promise<{ enabled: boolean; due: number; staleClaims: number; markedUncertain: number; sent: number; skipped: number; failed: number; waiting: number }> {
   const query = options.query ?? defaultQuery;
-  const result = { enabled: await flagEnabled(query), due: 0, sent: 0, skipped: 0, failed: 0, waiting: 0 };
+  const result = { enabled: await flagEnabled(query), due: 0, staleClaims: 0, markedUncertain: 0, sent: 0, skipped: 0, failed: 0, waiting: 0 };
   const rows = rowsOf(await query(SMS_QUEUED_SQL, [INQUIRY_SMS_BATCH]));
   result.due = rows.length;
-  if (options.dryRun || !result.enabled) return result;
+  if (options.dryRun || !result.enabled) {
+    const [stale] = rowsOf(await query(SMS_COUNT_STALE_CLAIMS_SQL, []));
+    result.staleClaims = Number(stale?.count) || 0;
+    return result;
+  }
+  const [marked] = rowsOf(await query(SMS_MARK_STALE_UNCERTAIN_SQL, []));
+  result.markedUncertain = Number(marked?.count) || 0;
+  result.staleClaims = result.markedUncertain;
+  if (result.markedUncertain) logger.warn("Inquiry text claims marked uncertain", { count: result.markedUncertain });
   // A queued inquiry that closed or passed its date will never be texted; say so.
   await query(SMS_EXPIRE_QUEUED_SQL, []).catch(() => {});
   for (const row of rows) {

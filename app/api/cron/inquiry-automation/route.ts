@@ -33,8 +33,7 @@ export async function GET(request: Request) {
   const part = async <T>(name: string, run: () => Promise<T>): Promise<T | null> => {
     try { return await run(); }
     catch (error) {
-      // A git deploy applies no migration. Until 0026 is applied there is nothing
-      // to do, and the schema-drift cron is what reports the gap.
+      // A git deploy applies no migration. The schema-drift cron reports the gap.
       if (isMissingSchema(error)) { migrationPending = true; return null; }
       failed.push(name); logger.error(`Inquiry automation: ${name} failed`, error); return null;
     }
@@ -45,14 +44,14 @@ export async function GET(request: Request) {
   if (!dryRun && ((texts?.sent ?? 0) || (answers?.sent ?? 0) || (followups?.sent ?? 0))) {
     logger.info("Inquiry automation", { texts: texts?.sent ?? 0, answers: answers?.sent ?? 0, followups: followups?.sent ?? 0 });
   }
-  if (migrationPending) logger.warn("Inquiry automation is waiting for migration 0026_inquiry_automation");
+  if (migrationPending) logger.warn("Inquiry automation is waiting for its schema migrations");
   return NextResponse.json(
     { ok: failed.length === 0, dryRun, migrationPending, texts, answers, followups, failed, timestamp: new Date().toISOString() },
     { status: failed.length ? 500 : 200 }
   );
 }
 
-/** Postgres undefined_column / undefined_table: the columns and table of migration 0026 are not there yet. */
+/** Postgres undefined_column / undefined_table while an inquiry migration is pending. */
 function isMissingSchema(error: unknown): boolean {
   const failure = error as { code?: string; cause?: { code?: string } } | null;
   const code = failure?.code ?? failure?.cause?.code;

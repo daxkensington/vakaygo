@@ -54,6 +54,7 @@ export const listingInquiries = pgTable("listing_inquiries", {
   businessNoticeStatus: varchar("business_notice_status", { length: 48 }),
   businessNoticeAt: timestamp("business_notice_at", { withTimezone: true }),
   travelerFollowupAt: timestamp("traveler_followup_at", { withTimezone: true }),
+  travelerEmailDeliveryV2: boolean("traveler_email_delivery_v2").notNull().default(false),
 }, t => [
   index("listing_inquiries_listing_created_idx").on(t.listingId, t.createdAt),
   index("listing_inquiries_email_created_idx").on(t.travelerEmail, t.createdAt),
@@ -69,6 +70,24 @@ export const listingInquiries = pgTable("listing_inquiries", {
   check("listing_inquiries_answer_time_check", sql`(${t.businessAnswer} IS NULL) = (${t.businessAnsweredAt} IS NULL)`),
   check("listing_inquiries_answer_details_check", sql`length(${t.businessAnswerDetails}) <= 600`),
   check("listing_inquiries_notice_channel_check", sql`${t.businessNoticeChannel} IS NULL OR ${t.businessNoticeChannel} IN ('sms','email')`),
+]);
+
+export const inquiryEmailDeliveries = pgTable("inquiry_email_deliveries", {
+  inquiryId: uuid("inquiry_id").notNull().references(() => listingInquiries.id, { onDelete: "cascade" }),
+  kind: varchar("kind", { length: 8 }).notNull(),
+  firstAttemptAt: timestamp("first_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+  leaseId: uuid("lease_id").notNull(),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(),
+  payloadSha256: varchar("payload_sha256", { length: 64 }),
+  providerEmailId: varchar("provider_email_id", { length: 100 }),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  reviewReason: varchar("review_reason", { length: 24 }),
+}, t => [
+  primaryKey({ columns: [t.inquiryId, t.kind] }),
+  check("inquiry_email_delivery_kind", sql`${t.kind} IN ('answer','followup')`),
+  check("inquiry_email_payload_hash", sql`${t.payloadSha256} IS NULL OR ${t.payloadSha256} ~ '^[0-9a-f]{64}$'`),
+  check("inquiry_email_acceptance", sql`(${t.providerEmailId} IS NULL) = (${t.acceptedAt} IS NULL)`),
+  check("inquiry_email_review_reason", sql`${t.reviewReason} IS NULL OR ${t.reviewReason} IN ('payload_changed','provider_conflict')`),
 ]);
 
 /** Business phone numbers considered for an inquiry text: 30-day spacing and opt-outs (migration 0026). */
