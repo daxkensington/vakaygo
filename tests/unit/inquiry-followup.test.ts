@@ -194,10 +194,10 @@ describe("migration 0026", () => {
 
   it("keeps both inquiry migrations in order after 0025", () => {
     const { entries } = JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8")) as { entries: { idx: number; tag: string; when: number }[] };
-    const last = entries.at(-1)!;
-    expect(entries.at(-2)).toMatchObject({ idx: 26, tag: "0026_inquiry_automation" });
-    expect(last).toMatchObject({ idx: 27, tag: "0027_inquiry_email_deliveries" });
-    expect(last.when).toBeGreaterThan(entries.at(-2)!.when);
+    expect(entries[26]).toMatchObject({ idx: 26, tag: "0026_inquiry_automation" });
+    expect(entries[27]).toMatchObject({ idx: 27, tag: "0027_inquiry_email_deliveries" });
+    // Drizzle skips any entry stamped earlier than the newest one already applied.
+    for (const [index, entry] of entries.entries()) if (index > 26) expect(entry.when).toBeGreaterThan(entries[index - 1].when);
     expect(entries.map(entry => entry.idx)).toEqual(entries.map((_, index) => index));
   });
 
