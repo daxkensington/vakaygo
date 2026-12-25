@@ -110,7 +110,9 @@ export function withoutPrivateData(event: ErrorEvent): ErrorEvent {
     extra: event.extra && safeContext(event.extra),
     request: safeRequest(event.request),
     message: event.message && scrubText(event.message),
-    exception: safeException(event.exception),
+    // A logged message brings a made-up exception, and Sentry then titles the report
+    // after a minified function ("h") instead of the message.
+    exception: event.message ? undefined : safeException(event.exception),
   };
 }
 

@@ -51,6 +51,19 @@ describe("error reports carry no personal details", () => {
     expect(cleaned).toContain('"code":5');
   });
 
+  it("lets a logged message be the title instead of a minified function name", () => {
+    const cleaned = withoutPrivateData(event({
+      message: "OAuth state mismatch",
+      exception: { values: [{ value: "OAuth state mismatch", mechanism: { type: "generic", synthetic: true }, stacktrace: { frames: [{ function: "h" }] } }] },
+    }));
+    expect(cleaned.message).toBe("OAuth state mismatch");
+    expect(cleaned.exception).toBeUndefined();
+  });
+
+  it("asks Sentry not to work out who the visitor is, on both sides", () => {
+    for (const file of ["instrumentation.ts", "lib/browser-error-reporter.ts"]) expect(readFileSync(file, "utf8")).toContain("dataCollection: { userInfo: false }");
+  });
+
   it("sends a repeated problem once an hour and different problems separately", () => {
     let now = 0;
     const filter = errorReportFilter(() => now);

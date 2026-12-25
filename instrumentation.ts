@@ -12,6 +12,8 @@ export function register() {
     dsn,
     environment: process.env.VERCEL_ENV || process.env.NODE_ENV,
     maxBreadcrumbs: 0,
+    // No account details and no IP address.
+    dataCollection: { userInfo: false },
     ignoreErrors: ["Failed to find Server Action"],
     beforeSend: errorReportFilter(),
   });
