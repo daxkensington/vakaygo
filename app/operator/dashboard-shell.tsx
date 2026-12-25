@@ -204,7 +204,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-4">
             <Link
               href="/operator/listings/new"
-              className="bg-gold-700 hover:bg-gold-800 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors"
+              className="inline-flex items-center bg-gold-700 hover:bg-gold-800 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors"
             >
               + New Listing
             </Link>
