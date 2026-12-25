@@ -222,7 +222,7 @@ export async function sendClaimDecision(params: {
   openedDays?: number;
 }) {
   const p = params;
-  const onboardingUrl = p.listingId ? `https://vakaygo.com/operator/onboarding/${encodeURIComponent(p.listingId)}` : "https://vakaygo.com/operator/listings";
+  const onboardingUrl = p.listingId ? `https://vakaygo.com/operator/setup/${encodeURIComponent(p.listingId)}` : "https://vakaygo.com/operator/listings";
   const stepStyle = "color:#4A4F73;margin:0 0 10px;line-height:1.6";
   const body = p.approved
     ? `

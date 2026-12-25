@@ -111,7 +111,7 @@ async function ensureApprovedOperatorOnboarding(listingId: string) {
   }
 
   if (row.operator_email && String(row.operator_email).toLowerCase() !== "unclaimed@vakaygo.com") {
-    const onboardingUrl = `https://vakaygo.com/operator/onboarding/${listingId}`;
+    const onboardingUrl = `https://vakaygo.com/operator/setup/${listingId}`;
     const payoutsUrl = `https://vakaygo.com/operator/payouts?listingId=${listingId}`;
     await sendEmail({
       from: "VakayGo <hello@vakaygo.com>",

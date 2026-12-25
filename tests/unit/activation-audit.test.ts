@@ -59,7 +59,7 @@ describe("listing gaps", () => {
     const content = describeNextStep({ kind: "stage", stage: "listing_setup" }, { listingId: "l1", stripeConnected: false, listingGaps: gaps })!;
     expect(content.detail).toContain("Still missing: what the price is per (person, night, trip…).");
     expect(content.detail).not.toContain("listing details");
-    expect(content.href).toBe("/operator/listings/l1");
+    expect(content.href).toBe("/operator/setup/l1");
     // A caller that never loaded the unit reports no unit gap.
     expect(listingGapsFromFlags(flags)).toEqual({ price: false, capacity: false, policy: false, openDates: false });
     expect(onlyDatesMissing({ price: false, capacity: false, policy: false, openDates: true })).toBe(true);
@@ -81,7 +81,7 @@ describe("agreement update stage", () => {
     const content = describeNextStep({ kind: "stage", stage: "agreement_update" }, { listingId: "l1", stripeConnected: false, agreement: { onlyAgreementMissing: true, acceptedEarlierVersion: true, currentVersion: TERMS } })!;
     expect(content.title).toBe("Accept the updated operator agreement");
     expect(content.detail).toContain("on October 27, 2026");
-    expect(content.href).toBe("/operator/onboarding/l1");
+    expect(content.href).toBe("/operator/setup/l1");
     const now = new Date("2026-11-11T16:15:02Z");
     const history = ["2026-11-04T16:15:02Z", "2026-10-27T20:15:02Z", "2026-10-20T20:15:02Z"].map(sentAt => ({ stage: "business_details", sentAt }));
     const input = { progressAt: "2026-10-22T00:18:54Z", optedOut: false, email: "owner@example.invalid", emailVerified: true, history, operatorLastNudgedAt: "2026-11-04T16:15:02Z" };

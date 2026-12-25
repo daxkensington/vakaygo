@@ -30,6 +30,10 @@ The canonical `listing_onboarding` row must bind the verified claim, current ope
 
 Provider approval requires the exact connected account and operator/listing metadata, matching country and platform/mode, submitted details, enabled charges and payouts, active card-payment and transfer capabilities, and no provider restriction. Readiness expires after fifteen minutes. Booking creation, acceptance, and checkout refresh provider state; returning from Stripe alone never enables a listing. A revoked or negatively reviewed account loses activation and cannot regain it from an old in-flight refresh.
 
+### One page for what is missing
+
+`/operator/setup/[listingId]` shows a claimed business only what still stops travelers from booking: price and group size, company details and terms, payout and tax details. Every part saves on its own through the existing routes (`/api/listings/[id]/update`, `/api/operator/onboarding/[id]`, `/api/operator/payout-profile`), so ownership checks, the current terms version and the manual payout review are unchanged. Reminder emails, the dashboard's "Finish setting up" card, the claim page and the claim and listing approval emails link here. Businesses that need Stripe (Canada), a rejected payout profile or only open dates are sent to the page that handles it. When everything else is complete, approving the payout profile opens the listing; if something was finished after that approval, the page offers one button that activates it.
+
 ## Terms are still a draft
 
 `/operator/onboarding/terms` presents version `2026-09-06` as a draft awaiting business and legal review. Recorded draft acceptance does not authorize launch. Review the operating entity, permitted countries, fees, cancellation/refund responsibilities, and provider arrangements before offering bookings.

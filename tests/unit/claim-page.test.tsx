@@ -81,7 +81,7 @@ it("does not treat a historical approved claim as current ownership proof", asyn
   fetchMock.mockResolvedValue(response(data));
   await render();
   expect(container.textContent).not.toContain("Business claim verified");
-  expect(container.querySelector('a[href*="/operator/onboarding/"]')).toBeNull();
+  expect(container.querySelector('a[href*="/operator/setup/"]')).toBeNull();
 });
 
 it("makes a competing phone challenge explicit without sending another code", async () => {
@@ -99,7 +99,7 @@ it("retains an incorrect code for retry and redirects only after verified approv
   const submit = async () => { await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); };
   await submit();
   expect(code.value).toBe("123456"); expect(container.querySelector('[role="alert"]')?.textContent).toContain("incorrect"); expect(router.push).not.toHaveBeenCalled();
-  await submit(); expect(router.push).toHaveBeenCalledExactlyOnceWith(`/operator/onboarding/${listingId}`);
+  await submit(); expect(router.push).toHaveBeenCalledExactlyOnceWith(`/operator/setup/${listingId}`);
 });
 
 it("offers contextual support after a configured provider fails without fabricating sent or verified status", async () => {

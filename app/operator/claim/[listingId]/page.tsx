@@ -127,7 +127,7 @@ function ClaimListing({ listingId, userId }: { listingId: string; userId: string
       if (response.status === 403 && ["email_unverified", "role_required"].includes(data.code)) { setSummary(null); setBlocked(data.code === "email_unverified" ? "email" : "role"); return; }
       if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Verification could not be completed.");
       if (action === "become_operator") { window.location.reload(); return; }
-      if ((action === "verify" || action === "instant_claim") && data.claim?.status === "approved") { router.push(`/operator/onboarding/${listingId}`); return; }
+      if ((action === "verify" || action === "instant_claim") && data.claim?.status === "approved") { router.push(`/operator/setup/${listingId}`); return; }
       if (action === "start") { setCodeSent(true); setCode(""); }
       if (action === "request_review") {
         setReviewSubmitted(true);
@@ -180,7 +180,7 @@ function ClaimListing({ listingId, userId }: { listingId: string; userId: string
       <Link href={listing.url} className="mt-2 inline-block text-sm text-gold-700">View directory listing</Link>
       {verified ? <div className="mt-6">
         <p className="font-semibold text-navy-700">Business claim verified</p>
-        <Link href={`/operator/onboarding/${listingId}`} className="mt-4 inline-flex rounded-xl bg-gold-700 px-5 py-3 font-semibold text-white">Continue business onboarding</Link>
+        <Link href={`/operator/setup/${listingId}`} className="mt-4 inline-flex rounded-xl bg-gold-700 px-5 py-3 font-semibold text-white">Continue business onboarding</Link>
       </div> : !listing.unclaimed ? <p className="mt-6 text-navy-500">This listing has already been claimed. Your account cannot start another claim.</p> : <>
       {summary?.verification?.instantEligible && (
         <div className="mt-6 rounded-xl border border-teal-200 bg-teal-50/70 p-4">

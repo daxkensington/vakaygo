@@ -212,13 +212,16 @@ export function agreementVersionDate(version: string | null | undefined): string
   return `${MONTHS[month - 1]} ${day}, ${match[1]}`;
 }
 
+/** The one page that asks a claimed business only for what is still missing (app/operator/setup). Takes an encoded id. */
+const finishSetupPath = (encodedListingId: string) => `/operator/setup/${encodedListingId}`;
+
 function agreementUpdateContent(encodedListingId: string, currentVersion: string | null | undefined): NextStepContent {
   const dated = agreementVersionDate(currentVersion);
   return {
     title: "Accept the updated operator agreement",
     detail: `We updated the operator agreement${dated ? ` on ${dated}` : ""}, and an earlier acceptance does not carry over to the new version. Your company details are saved; nothing needs retyping. Read the new version, tick the acceptance box and save. It takes about a minute, and your listing cannot open for bookings until it is done.`,
     actionLabel: "Review and accept",
-    href: `/operator/onboarding/${encodedListingId}`,
+    href: finishSetupPath(encodedListingId),
   };
 }
 
@@ -238,14 +241,14 @@ export function describeNextStep(step: OnboardingNextStep, ctx: NextStepContext)
           title: "Accept the operator agreement",
           detail: "Your company details are saved. The one thing left on this step is to read the operator agreement, tick the acceptance box and save. It takes about a minute.",
           actionLabel: "Review and accept",
-          href: `/operator/onboarding/${id}`,
+          href: finishSetupPath(id),
         };
       }
       return {
         title: "Finish your company details",
         detail: "Add your company's legal name, registered address and an authorized representative, then accept the operator terms. It takes about three minutes.",
         actionLabel: "Complete company details",
-        href: `/operator/onboarding/${id}`,
+        href: finishSetupPath(id),
       };
     case "listing_setup": {
       if (onlyDatesMissing(ctx.listingGaps)) {
@@ -263,9 +266,9 @@ export function describeNextStep(step: OnboardingNextStep, ctx: NextStepContext)
       const list = missing.length <= 1 ? missing.join("") : `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;
       return {
         title: "Set your price and open dates",
-        detail: `Travelers can see your page but cannot book it yet. Still missing: ${list || "listing details"}. Price, what it is per, capacity and policy live on the listing page; open dates live in its calendar.`,
-        actionLabel: "Set price and availability",
-        href: `/operator/listings/${id}`,
+        detail: `Travelers can see your page but cannot book it yet. Still missing: ${list || "listing details"}. It takes about a minute to add.`,
+        actionLabel: "Finish your listing",
+        href: finishSetupPath(id),
       };
     }
     case "payout_setup":
@@ -280,7 +283,7 @@ export function describeNextStep(step: OnboardingNextStep, ctx: NextStepContext)
             title: "Tell us how you want to be paid",
             detail: "Choose PayPal, Wise or a bank transfer and add your tax number. We verify payout details within two business days.",
             actionLabel: "Set up payouts",
-            href: `/operator/payouts?listingId=${id}`,
+            href: finishSetupPath(id),
           };
     case "payout_rejected":
       return {
@@ -294,7 +297,7 @@ export function describeNextStep(step: OnboardingNextStep, ctx: NextStepContext)
         title: "You are one click from going live",
         detail: "Every check has passed. Finalize setup and travelers can start booking.",
         actionLabel: "Finalize setup",
-        href: `/operator/onboarding/${id}`,
+        href: finishSetupPath(id),
       };
   }
 }

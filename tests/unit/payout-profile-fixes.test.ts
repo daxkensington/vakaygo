@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ALLOWED_PAYOUT_CURRENCIES, validatePayoutProfileInput } from "@/server/payout-profiles";
+import { PAYOUT_CURRENCY_OPTIONS } from "@/lib/payout-options";
 import { onboardingErrorResponse } from "@/server/business-onboarding";
 
 const base = {
@@ -53,8 +54,7 @@ describe("payout profile fixes", () => {
     const check = /payout_currency_check CHECK \(payout_currency IN \(([^)]*)\)\)/.exec(migration)![1];
     const allowed = check.split(",").map(value => value.trim().replace(/'/g, ""));
     expect([...allowed].sort()).toEqual([...ALLOWED_PAYOUT_CURRENCIES].sort());
-    const form = readFileSync("app/operator/payouts/page.tsx", "utf8");
-    const offered = [...form.matchAll(/<option value="([A-Z]{3})">/g)].map(match => match[1]);
+    const offered = PAYOUT_CURRENCY_OPTIONS.map(option => option.code);
     for (const currency of offered) expect(ALLOWED_PAYOUT_CURRENCIES as readonly string[]).toContain(currency);
     expect(offered).toEqual(expect.arrayContaining(["AWG", "XCG", "ANG"]));
   });
