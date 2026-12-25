@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
+import { isDryRun } from "@/lib/dry-run";
 import { logger } from "@/lib/logger";
 import { awardBookingPoints } from "@/server/loyalty";
 import { OPEN_DISPUTE_STATUSES, TRIP_AUTO_COMPLETE_FLAG, TRIP_COMPLETION_GRACE_MS } from "@/lib/trip-completion";
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
   try {
     const db = neon(process.env.DATABASE_URL!);
     const [flag] = await db.query("SELECT enabled FROM feature_flags WHERE key=$1", [TRIP_AUTO_COMPLETE_FLAG]) as { enabled: boolean }[];
-    const dryRun = new URL(request.url).searchParams.get("dryRun") === "1" || flag?.enabled !== true;
+    const dryRun = isDryRun(request) || flag?.enabled !== true;
     const graceHours = TRIP_COMPLETION_GRACE_MS / 3_600_000;
 
     const due = await db.query(

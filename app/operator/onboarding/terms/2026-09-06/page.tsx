@@ -9,7 +9,7 @@ const fees = [
 
 /** This version is a fixed review draft; fee changes require a new accepted version. */
 export default function OperatorTermsPage() {
-  return <main className="mx-auto max-w-3xl space-y-6 p-6 md:p-8 text-navy-700">
+  return <div className="mx-auto max-w-3xl space-y-6 p-6 md:p-8 text-navy-700">
     <Link href="/operator/listings" className="font-semibold text-gold-700">Back to your listings</Link>
     <p role="status">Archived review draft. This preserves version 2026-09-06 for acceptance history. <Link href="/operator/onboarding/terms" className="underline">Read the current revision</Link>.</p>
     <h1 className="text-3xl font-bold">Operator terms — review draft</h1>
@@ -41,5 +41,5 @@ export default function OperatorTermsPage() {
       <p>The operating entity, supported countries, final commercial terms, provider configuration and applicable legal requirements must be reviewed before launch. Material revisions require a new terms version and renewed acceptance. This draft does not change existing travelers&apos; cancellation, refund or support access.</p>
       <p>Contact <a href="mailto:bookings@vakaygo.com" className="font-semibold text-gold-700 underline">bookings@vakaygo.com</a> for questions about this draft or an existing booking.</p>
     </section>
-  </main>;
+  </div>;
 }

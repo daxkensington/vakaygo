@@ -3,13 +3,15 @@ import { neon } from "@neondatabase/serverless";
 import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import { TEAM_INBOX } from "@/lib/booking-request";
-import { checkRecipientSendingWindow } from "@/lib/outreach-timezone";
+import { signInHref } from "@/lib/claim-return";
+import { checkRecipientSendingWindow, isRestDay } from "@/lib/outreach-timezone";
 import {
-  adminReviewDue, agreementContext, completedSteps, decideNudge, describeNextStep, listingGapsFromFlags, nextOnboardingStep, snapshotFromOnboardingRow,
-  ONBOARDING_CHECKLIST, type NudgeSkipReason, type OnboardingStage,
+  adminReviewDue, agreementContext, beforeSetupPage, completedSteps, decideNudge, describeNextStep, listingGapsFromFlags, nextOnboardingStep, priceOnFile, setupPageItems, setupPageNewsDue, snapshotFromOnboardingRow,
+  NUDGE_MAX_PER_STAGE, ONBOARDING_CHECKLIST, SETUP_ITEM, type NudgeSkipReason, type OnboardingStage, type SetupPageMail,
 } from "@/lib/onboarding-nudges";
+import { CATEGORY_RATES } from "@/lib/pricing";
 import { OPERATOR_TERMS_VERSION } from "@/server/business-onboarding";
-import { sendOnboardingNudge, sendOnboardingReviewReminderToTeam } from "@/server/email-requests";
+import { sendOnboardingNudge, sendOnboardingReviewReminderToTeam, sendSetupPageEmail } from "@/server/email-requests";
 import { createNotification } from "@/server/notifications";
 import { createSetupLinkToken, setupLinkUrl } from "@/server/operator-setup-link";
 
@@ -28,6 +30,10 @@ import { createSetupLinkToken, setupLinkUrl } from "@/server/operator-setup-link
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const NUDGE_FEATURE_FLAG = "operator_onboarding_nudges_enabled";
+/** On: a business that can finish on the setup page gets the email that lists everything left; one that had used up its reminders gets it once (SETUP_PAGE_NEWS). */
+export const SETUP_PAGE_MAIL_FLAG = "operator_setup_page_mail_enabled";
+/** Companies registered here are not paid through the setup page: Canada uses Stripe, the United States is not supported yet. */
+const PAID_ANOTHER_WAY = new Set(["CA", "US"]);
 
 /**
  * Resend allows 10 requests a second. The first production run fired 13 sends
@@ -104,17 +110,19 @@ export async function recordNudgeOptOut(operatorId: string, source = "email_link
 
 // ─── Feature flag ──────────────────────────────────────────────────
 
-export async function nudgesEnabled(): Promise<boolean> {
-  const [row] = await query<{ enabled: boolean }>("SELECT enabled FROM feature_flags WHERE key=$1", [NUDGE_FEATURE_FLAG]);
+async function flagEnabled(key: string): Promise<boolean> {
+  const [row] = await query<{ enabled: boolean }>("SELECT enabled FROM feature_flags WHERE key=$1", [key]);
   return row?.enabled === true;
 }
+export const nudgesEnabled = () => flagEnabled(NUDGE_FEATURE_FLAG);
 
 // ─── Candidates ────────────────────────────────────────────────────
 
 type CandidateRow = {
   listing_id: string; operator_id: string; title: string; listing_status: string;
+  listing_type: string; price_amount: string | null; price_unit: string | null; max_guests: number | null; other_listing_open: boolean;
   island_slug: string; island_name: string; island_timezone: string | null;
-  operator_email: string; operator_name: string | null; business_name: string | null; email_verified: boolean;
+  operator_email: string; operator_name: string | null; business_name: string | null; email_verified: boolean; can_use_link: boolean;
   business_legal_name: string | null; business_country: string | null; business_address: string | null; representative_name: string | null;
   authority_accepted_at: string | null; terms_version: string | null; terms_accepted_at: string | null;
   stripe_account_id: string | null; provider_revoked_at: string | null;
@@ -131,8 +139,11 @@ type CandidateRow = {
 async function candidates(): Promise<CandidateRow[]> {
   return query<CandidateRow>(`
     SELECT l.id listing_id,l.operator_id,l.title,l.status listing_status,
+      l.type::text listing_type,l.price_amount::text price_amount,l.price_unit,l.max_guests,
+      EXISTS(SELECT 1 FROM listing_onboarding o WHERE o.operator_id=l.operator_id AND o.listing_id<>l.id AND vakaygo_listing_bookable(o.listing_id)) other_listing_open,
       i.slug island_slug,i.name island_name,i.timezone island_timezone,
       u.email operator_email,u.name operator_name,u.business_name,coalesce(u.email_verified,false) email_verified,u.session_version,
+      (u.role='operator' AND NOT coalesce(u.totp_enabled,false)) can_use_link,
       n.business_legal_name,n.business_country,n.business_address,n.representative_name,
       n.authority_accepted_at,n.terms_version,n.terms_accepted_at,
       n.stripe_account_id,n.provider_revoked_at,
@@ -186,19 +197,21 @@ export interface NudgeRunResult {
   candidates: number;
   sent: { listingId: string; title: string; stage: OnboardingStage; to: string; nudgeNumber: number }[];
   /** Dry run only: who would have been emailed right now. */
-  wouldSend: { listingId: string; title: string; stage: OnboardingStage; to: string; nudgeNumber: number; localTime: string }[];
+  wouldSend: { listingId: string; title: string; stage: OnboardingStage; to: string; nudgeNumber: number; localTime: string; setupPage?: SetupPageMail }[];
   skipped: Partial<Record<NudgeSkipReason | "claimed_elsewhere", number>>;
   outsideHours: { listingId: string; stage: OnboardingStage; localTime: string; timeZone: string }[];
   failed: { listingId: string; error: string }[];
   team: { items: number; sent: boolean; dueListings: string[] };
 }
 
-/** Run one pass. Safe to call concurrently: the database row is the send claim. */
-export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolean } = {}): Promise<NudgeRunResult> {
+/** Run one pass. Safe to call concurrently: the database row is the send claim. `setupPageMail` previews that email in a dry run while its flag is off. */
+export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolean; setupPageMail?: boolean } = {}): Promise<NudgeRunResult> {
   const now = options.now ?? new Date();
   const dryRun = options.dryRun === true;
   const origin = appOrigin();
-  const [rows, capabilities] = await Promise.all([candidates(), nudgeCapabilities()]);
+  const [rows, capabilities, setupPageMail] = await Promise.all([
+    candidates(), nudgeCapabilities(), dryRun && options.setupPageMail ? true : flagEnabled(SETUP_PAGE_MAIL_FLAG),
+  ]);
   const result: NudgeRunResult = { dryRun, candidates: rows.length, sent: [], wouldSend: [], skipped: {}, outsideHours: [], failed: [], team: { items: 0, sent: false, dueListings: [] } };
   const skip = (reason: keyof NudgeRunResult["skipped"]) => { result.skipped[reason] = (result.skipped[reason] || 0) + 1; };
   const nudgedOperators = new Map<string, number>();
@@ -220,27 +233,45 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
     const step = policyStep.kind === "stage" && policyStep.stage === "agreement_update" && !capabilities.agreementStage
       ? { kind: "stage" as const, stage: "business_details" as const } : policyStep;
     const operatorLast = nudgedOperators.get(row.operator_id) ?? (row.operator_last_nudged_at ? Date.parse(row.operator_last_nudged_at) : null);
-    const decision = decideNudge({
+    const history = Array.isArray(row.history) ? row.history : [];
+    const input = {
       step, progressAt: row.progress_at, optedOut: row.opted_out, email: row.operator_email, emailVerified: row.email_verified,
-      history: Array.isArray(row.history) ? row.history : [], operatorLastNudgedAt: operatorLast === null ? null : new Date(operatorLast),
-    }, now);
+      history, operatorLastNudgedAt: operatorLast === null ? null : new Date(operatorLast),
+    };
+    const listingGaps = listingGapsFromFlags({ hasPrice: row.has_price, hasCapacity: row.has_capacity, hasPolicy: row.has_policy, hasOpenDates: row.has_open_dates, hasPriceUnit: row.has_price_unit });
+    const items = setupPageMail && !PAID_ANOTHER_WAY.has(row.business_country || "") ? setupPageItems(snapshot, listingGaps) : null;
+    let decision = decideNudge(input, now);
+    let news = false;
+    if (!decision.send && items && step.kind === "stage" && setupPageNewsDue(input, now)) {
+      const nudgeNumber = history.filter(entry => entry.stage === step.stage).length + 1;
+      decision = { send: true, stage: step.stage, nudgeNumber, final: nudgeNumber >= NUDGE_MAX_PER_STAGE };
+      news = true;
+    }
     if (!decision.send) { skip(decision.reason); continue; }
     const content = describeNextStep(step, {
-      listingId: row.listing_id, stripeConnected: snapshot.stripeConnected,
-      listingGaps: listingGapsFromFlags({ hasPrice: row.has_price, hasCapacity: row.has_capacity, hasPolicy: row.has_policy, hasOpenDates: row.has_open_dates, hasPriceUnit: row.has_price_unit }),
+      listingId: row.listing_id, stripeConnected: snapshot.stripeConnected, listingGaps,
       agreement: agreementContext(snapshot.requirements, row.terms_accepted_at ? row.terms_version : null, OPERATOR_TERMS_VERSION),
     });
     if (!content) { skip("not_actionable"); continue; }
+    const setupPage: SetupPageMail | undefined = items ? {
+      items,
+      onFile: priceOnFile({ priceAmount: row.price_amount, priceUnit: row.price_unit, maxGuests: row.max_guests }, listingGaps),
+      feePercent: row.listing_type === "dining" ? 0 : Math.round((CATEGORY_RATES[row.listing_type] || CATEGORY_RATES.tour).operatorFee * 100),
+      payoutReview: !snapshot.requirements.payments,
+      hadReminders: history.some(entry => beforeSetupPage(entry.sentAt)),
+      saidLast: news,
+      otherListingOpen: row.other_listing_open === true && [SETUP_ITEM.company, SETUP_ITEM.payout].some(item => items.includes(item)),
+    } : undefined;
 
-    // Daytime where the business is: the destination's zone first, then its registered country.
+    // Daytime on a working day where the business is: the destination's zone first, then its registered country.
     const window = checkRecipientSendingWindow({ timeZoneOverride: row.island_timezone, islandSlug: row.island_slug, country: row.business_country, email: row.operator_email }, now);
-    if (!window.allowed) {
+    if (!window.allowed || isRestDay(now, window.timeZone)) {
       result.outsideHours.push({ listingId: row.listing_id, stage: decision.stage, localTime: window.localTimeFormatted, timeZone: window.timeZone });
       continue;
     }
     const to = row.operator_email.trim().toLowerCase();
     if (dryRun) {
-      result.wouldSend.push({ listingId: row.listing_id, title: row.title, stage: decision.stage, to, nudgeNumber: decision.nudgeNumber, localTime: window.localTimeFormatted });
+      result.wouldSend.push({ listingId: row.listing_id, title: row.title, stage: decision.stage, to, nudgeNumber: decision.nudgeNumber, localTime: window.localTimeFormatted, ...(setupPage ? { setupPage } : {}) });
       nudgedOperators.set(row.operator_id, now.getTime());
       continue;
     }
@@ -251,31 +282,36 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
        VALUES($1::uuid,$2::uuid,$3,$4,($5::timestamptz)::date,$5::timestamptz)
        ON CONFLICT (listing_id,stage,sent_on) DO NOTHING RETURNING id`,
       [row.listing_id, row.operator_id, decision.stage, to, now.toISOString()]);
-    if (!claimed.length) { skip("claimed_elsewhere"); continue; }
+    // Whoever claimed it, this owner has now been written to: an overlapping run must not mail the next listing.
     nudgedOperators.set(row.operator_id, now.getTime());
-    // The button signs the business in (one use, seven days) when the database can record that use.
-    const setupToken = capabilities.setupLinks
+    if (!claimed.length) { skip("claimed_elsewhere"); continue; }
+    // The button signs the business in (one use, seven days) when the database can record that use and the account may use such a link.
+    const setupToken = capabilities.setupLinks && row.can_use_link
       ? createSetupLinkToken({ nudgeId: claimed[0].id, operatorId: row.operator_id, sessionVersion: Number(row.session_version), sentAt: now, next: content.href })
       : null;
-    const actionUrl = setupToken ? setupLinkUrl(origin, setupToken, content.href) : origin + content.href;
+    const { nudgeNumber, final } = decision;
     try {
-      const delivery = await paced(() => sendOnboardingNudge({
-        to,
-        operatorName: row.operator_name || row.business_name,
-        listingTitle: row.title,
+      const common = {
+        to, operatorName: row.operator_name || row.business_name, listingTitle: row.title, nudgeNumber, final,
+        actionUrl: setupToken ? setupLinkUrl(origin, setupToken, content.href) : origin + content.href,
+        signsIn: setupToken !== null,
+        stopUrl: nudgeStopUrl(row.operator_id, origin),
+      };
+      const delivery = await paced(() => setupPage ? sendSetupPageEmail({
+        ...common, ...setupPage,
+        signInUrl: origin + signInHref(null, { method: "email", next: content.href }),
+      }) : sendOnboardingNudge({
+        ...common,
         islandName: row.island_name,
         next: content,
         checklist: ONBOARDING_CHECKLIST.map(item => ({ label: item.label, done: snapshot.requirements[item.key] === true })),
         completed: completedSteps(snapshot.requirements),
         total: ONBOARDING_CHECKLIST.length,
-        nudgeNumber: decision.nudgeNumber,
-        final: decision.final,
-        actionUrl,
-        signsIn: setupToken !== null,
-        stopUrl: nudgeStopUrl(row.operator_id, origin),
       }));
       const messageId = delivery?.data?.id;
-      if (messageId) await query("UPDATE operator_onboarding_nudges SET provider_message_id=$2 WHERE id=$1::uuid", [claimed[0].id, String(messageId).slice(0, 128)]);
+      // The mail is out: losing its id must not delete the row, or the next run would send it again.
+      if (messageId) await query("UPDATE operator_onboarding_nudges SET provider_message_id=$2 WHERE id=$1::uuid", [claimed[0].id, String(messageId).slice(0, 128)])
+        .catch(error => logger.warn("Onboarding nudge message id not saved", { listingId: row.listing_id, error }));
       result.sent.push({ listingId: row.listing_id, title: row.title, stage: decision.stage, to, nudgeNumber: decision.nudgeNumber });
     } catch (error) {
       await query("DELETE FROM operator_onboarding_nudges WHERE id=$1::uuid", [claimed[0].id]).catch(() => undefined);

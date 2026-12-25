@@ -184,7 +184,7 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
   const buttonClass = "rounded-xl bg-gold-700 px-5 py-3 font-semibold text-white disabled:opacity-50";
   const secondaryClass = "rounded-xl border border-cream-300 px-5 py-3 font-semibold text-navy-700 disabled:opacity-50";
   const payoutsHref = `/operator/payouts?listingId=${encodeURIComponent(listingId)}`;
-  return <main className="mx-auto max-w-4xl p-6 md:p-8">
+  return <div className="mx-auto max-w-4xl p-6 md:p-8">
     <Link href="/operator/listings" className="text-sm font-semibold text-gold-700">Back to your listings</Link>
     <h1 className="mt-5 text-3xl font-bold text-navy-700">Business onboarding</h1>
     <p className="mt-2 text-navy-500">Verify your company, prepare the listing and tell us how you want to be paid. Travelers can book once every step is complete.</p>
@@ -290,5 +290,5 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
         <button disabled={busy || !allReady} onClick={() => void perform("activate")} className={`mt-4 ${buttonClass}`}>{busy ? "Checking…" : "Check and finalize setup"}</button>
       </section>
     </>}
-  </main>;
+  </div>;
 }

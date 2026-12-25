@@ -65,7 +65,7 @@ To pause, turn off both launch controls and keep checkout-safety, refunds, mail,
 Runs on its own:
 
 - A business with a connected Stripe account activates itself once the provider reports it ready (`activateOnboarding`). No administrator is involved.
-- Claimed businesses that stall get next-step reminders (`/api/cron/onboarding-nudges`).
+- Claimed businesses that stall get next-step reminders (`/api/cron/onboarding-nudges`), in their own daytime on working days. While the flag `operator_setup_page_mail_enabled` is on, a business that can finish on the setup page gets one email listing everything it still has to do and the price on file instead. One that had used up its three reminders before December 25, 2026 gets it once more from December 29; the third had said we would not write about that step again, and the email says so. Preview without sending: `?dryRun=1&setupPage=1&at=2026-12-29T14:15:00Z`.
 - A traveler inquiry on an unclaimed listing sends the gated invitation and puts a one-tap message in the team alert (`docs/outreach-campaign.md`).
 
 Waits for an administrator, by design:

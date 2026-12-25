@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isDryRun } from "@/lib/dry-run";
 import { logger } from "@/lib/logger";
 import { deliverPendingBusinessAnswers } from "@/server/inquiry-answer";
 import { runInquiryFollowups } from "@/server/inquiry-followup";
@@ -27,7 +28,7 @@ export async function GET(request: Request) {
   if (!process.env.CRON_SECRET || request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const dryRun = new URL(request.url).searchParams.get("dryRun") === "1";
+  const dryRun = isDryRun(request);
   const failed: string[] = [];
   let migrationPending = false;
   const part = async <T>(name: string, run: () => Promise<T>): Promise<T | null> => {

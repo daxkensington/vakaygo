@@ -5,15 +5,24 @@ const state = vi.hoisted(() => ({
   candidates: [] as Record<string, unknown>[],
   capabilities: { agreement_stage: true, setup_links: true } as { agreement_stage: boolean; setup_links: boolean } | "error",
   inserted: [] as unknown[][],
+  deleted: 0,
+  /** Listings another run has already claimed. */
+  taken: [] as string[],
+  updateFails: false,
+  setupPageMail: false,
+  sendSetupPage: vi.fn<(params: SetupPageMail & { listingTitle: string; actionUrl: string; signInUrl: string; signsIn: boolean; nudgeNumber: number; final: boolean }) => Promise<{ data: { id: string } }>>(async () => ({ data: { id: "synthetic-mail" } })),
   send: vi.fn<(params: { actionUrl: string; signsIn?: boolean; next: { title: string }; nudgeNumber: number; final: boolean }) => Promise<{ data: { id: string } }>>(async () => ({ data: { id: "synthetic-mail" } })),
 }));
 vi.mock("@neondatabase/serverless", () => ({
   neon: () => ({
     query: async (text: string, values: unknown[] = []) => {
       if (text.includes("pg_get_constraintdef")) { if (state.capabilities === "error") throw new Error("offline"); return [state.capabilities]; }
+      if (text.includes("FROM feature_flags")) return values[0] === "operator_setup_page_mail_enabled" && state.setupPageMail ? [{ enabled: true }] : [];
       if (text.includes("FROM listing_onboarding n")) return state.candidates;
       if (text.includes("FROM operator_payout_profiles p")) return [];
-      if (text.includes("INSERT INTO operator_onboarding_nudges")) { state.inserted.push(values); return [{ id: "99999999-9999-4999-8999-999999999999" }]; }
+      if (text.includes("INSERT INTO operator_onboarding_nudges")) { if (state.taken.includes(String(values[0]))) return []; state.inserted.push(values); return [{ id: "99999999-9999-4999-8999-999999999999" }]; }
+      if (text.startsWith("UPDATE operator_onboarding_nudges") && state.updateFails) throw new Error("synthetic dropped request");
+      if (text.startsWith("DELETE FROM operator_onboarding_nudges")) state.deleted++;
       return [];
     },
   }),
@@ -21,10 +30,11 @@ vi.mock("@neondatabase/serverless", () => ({
 vi.mock("@/lib/env", () => ({ env: { AUTH_SECRET: "synthetic-signing-secret-of-at-least-32-chars" } }));
 vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("@/server/business-onboarding", () => ({ OPERATOR_TERMS_VERSION: "2026-10-27" }));
-vi.mock("@/server/email-requests", () => ({ sendOnboardingNudge: state.send, sendOnboardingReviewReminderToTeam: vi.fn() }));
+vi.mock("@/server/email-requests", () => ({ sendOnboardingNudge: state.send, sendSetupPageEmail: state.sendSetupPage, sendOnboardingReviewReminderToTeam: vi.fn() }));
 vi.mock("@/server/notifications", () => ({ createNotification: vi.fn() }));
 vi.mock("@/server/email-identity", () => ({ establishEmailIdentity: vi.fn() }));
 
+import type { SetupPageMail } from "@/lib/onboarding-nudges";
 import { SEND_SPACING_MS, runOnboardingNudges } from "@/server/onboarding-nudges";
 
 const listingId = "25e24d36-50be-49e0-8847-28d9e1f0f131";
@@ -36,7 +46,7 @@ const now = new Date("2026-11-11T15:15:00Z");
 const reaccept = (over: Record<string, unknown> = {}) => ({
   listing_id: listingId, operator_id: operatorId, title: "Faro a Colón", listing_status: "active",
   island_slug: "dominican-republic", island_name: "Dominican Republic", island_timezone: "America/Santo_Domingo",
-  operator_email: "Owner@Example.invalid", operator_name: "Ronnie", business_name: null, email_verified: true, session_version: 4,
+  operator_email: "Owner@Example.invalid", operator_name: "Ronnie", business_name: null, email_verified: true, session_version: 4, can_use_link: true,
   business_legal_name: "Island Tours SRL", business_country: "DO", business_address: "Calle El Conde 504, Santo Domingo", representative_name: "Ronnie Mancebo",
   authority_accepted_at: "2026-10-21T23:49:09Z", terms_version: "2026-09-06", terms_accepted_at: "2026-10-21T23:49:09Z",
   stripe_account_id: null, provider_revoked_at: null, charges_enabled: false, payouts_enabled: false, details_submitted: false, card_payments_active: false, transfers_active: false,
@@ -55,7 +65,7 @@ const reaccept = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.stubEnv("DATABASE_URL", "postgres://synthetic.invalid/db");
   vi.stubEnv("APP_URL", "https://vakaygo.com");
-  state.candidates = [reaccept()]; state.capabilities = { agreement_stage: true, setup_links: true }; state.inserted = []; state.send.mockClear();
+  state.candidates = [reaccept()]; state.capabilities = { agreement_stage: true, setup_links: true }; state.inserted = []; state.deleted = 0; state.taken = []; state.updateFails = false; state.setupPageMail = false; state.send.mockClear(); state.sendSetupPage.mockClear();
 });
 
 it("reminds a business about a revised agreement under its own stage, with a fresh count", async () => {
@@ -112,4 +122,106 @@ it("sends the plain page link when the one-use marker is not in the database yet
     expect(mail.actionUrl).toBe(`https://vakaygo.com/operator/setup/${listingId}`);
     expect(mail.signsIn).toBe(false);
   } finally { vi.useRealTimers(); }
+});
+
+/** A spa that ignored three payout reminders in November and went quiet. */
+const quietSpa = (over: Record<string, unknown> = {}) => reaccept({
+  title: "Priya's Spa", island_name: "Cayman Islands", island_timezone: "America/Cayman", business_country: "KY", terms_version: "2026-10-27",
+  listing_type: "spa", price_amount: "110.00", price_unit: "person", max_guests: 2, other_listing_open: false,
+  payout_status: null, w8ben_certified: null, w8ben_signed_at: null, operator_last_nudged_at: "2026-11-09T16:15:02Z",
+  history: ["2026-11-09T16:15:02Z", "2026-11-02T16:15:02Z", "2026-10-26T16:15:02Z"].map(sentAt => ({ stage: "payout_setup", sentAt })), ...over,
+});
+// Tuesday 09:15 in the Cayman Islands.
+const newsDay = new Date("2026-12-29T14:15:00Z");
+const send = async (at: Date) => {
+  vi.useFakeTimers();
+  try { const run = runOnboardingNudges({ now: at }); await vi.advanceTimersByTimeAsync(SEND_SPACING_MS * 4); return await run; } finally { vi.useRealTimers(); }
+};
+
+it("leaves a business that used up its reminders alone while the setup-page email is off", async () => {
+  state.candidates = [quietSpa()];
+  expect((await send(newsDay)).skipped).toEqual({ max_reached: 1 });
+  expect(state.sendSetupPage).not.toHaveBeenCalled(); expect(state.inserted).toEqual([]);
+});
+
+it("tells a quiet business once that everything left is on one page", async () => {
+  state.setupPageMail = true; state.candidates = [quietSpa()];
+  expect((await send(new Date("2026-12-28T14:15:00Z"))).skipped).toEqual({ max_reached: 1 });
+  const result = await send(newsDay);
+  expect(result.sent).toEqual([expect.objectContaining({ listingId, stage: "payout_setup", nudgeNumber: 4, to: "owner@example.invalid" })]);
+  expect(state.inserted).toEqual([[listingId, operatorId, "payout_setup", "owner@example.invalid", newsDay.toISOString()]]);
+  const mail = state.sendSetupPage.mock.calls[0][0];
+  expect(mail).toMatchObject({ items: ["how you'd like to be paid"], onFile: "$110 per person, up to 2 guests", feePercent: 15, payoutReview: true, hadReminders: true, saidLast: true, otherListingOpen: false, final: true, signsIn: true });
+  expect(mail.actionUrl).toContain("https://vakaygo.com/auth/setup-link?token=99999999-");
+  expect(mail.signInUrl).toBe(`https://vakaygo.com/auth/signin?method=email&next=${encodeURIComponent(`/operator/setup/${listingId}`)}`);
+  expect(state.send).not.toHaveBeenCalled();
+  // The row that send left behind is what stops a second one.
+  state.candidates = [quietSpa({ operator_last_nudged_at: newsDay.toISOString() })];
+  expect((await send(new Date("2027-01-12T14:15:00Z"))).skipped).toEqual({ max_reached: 1 });
+});
+
+it("uses the same email for ordinary reminders once it is on", async () => {
+  state.setupPageMail = true; state.candidates = [quietSpa({ history: [], operator_last_nudged_at: null, other_listing_open: true })];
+  await send(new Date("2026-12-28T14:15:00Z"));
+  expect(state.sendSetupPage.mock.calls[0][0]).toMatchObject({ nudgeNumber: 1, final: false, hadReminders: false, saidLast: false, otherListingOpen: true });
+});
+
+it("gives a business that has only just claimed its 48 hours, and never tells it that setup got shorter", async () => {
+  state.setupPageMail = true;
+  const fresh = { history: [], operator_last_nudged_at: null, progress_at: "2027-01-12T16:05:00Z" };
+  state.candidates = [quietSpa(fresh)];
+  expect((await send(new Date("2027-01-12T16:15:00Z"))).skipped).toEqual({ too_soon: 1 });
+  state.candidates = [quietSpa({ ...fresh, history: [{ stage: "payout_setup", sentAt: "2027-01-14T20:15:00Z" }], operator_last_nudged_at: "2027-01-14T20:15:00Z" })];
+  await send(new Date("2027-01-21T20:15:00Z"));
+  expect(state.sendSetupPage.mock.calls.map(([mail]) => mail)).toEqual([expect.objectContaining({ nudgeNumber: 2, hadReminders: false, saidLast: false })]);
+});
+
+it("mentions the other listing only when its details are asked for again, and a restaurant's free table requests", async () => {
+  state.setupPageMail = true;
+  state.candidates = [quietSpa({ other_listing_open: true, listing_valid: false, has_price: false, payout_status: "pending_review", listing_type: "dining" })];
+  await send(newsDay);
+  // Company details are on file and payout details are with the team.
+  expect(state.sendSetupPage.mock.calls[0][0]).toMatchObject({ items: ["your price"], otherListingOpen: false, feePercent: 0, payoutReview: true });
+});
+
+it("promises no sign-in to an account that cannot use such a link", async () => {
+  state.setupPageMail = true; state.candidates = [quietSpa({ can_use_link: false })];
+  await send(newsDay);
+  expect(state.sendSetupPage.mock.calls[0][0]).toMatchObject({ signsIn: false, actionUrl: `https://vakaygo.com/operator/setup/${listingId}` });
+});
+
+it("does not mail a second listing of an owner whom an overlapping run has just written to", async () => {
+  state.setupPageMail = true; state.taken = [listingId];
+  state.candidates = [quietSpa(), quietSpa({ listing_id: "35e24d36-50be-49e0-8847-28d9e1f0f131", title: "Priya's second spa" })];
+  expect((await send(newsDay)).sent).toEqual([]);
+  expect(state.sendSetupPage).not.toHaveBeenCalled();
+});
+
+it("keeps the row of a mail that went out when only its id could not be saved", async () => {
+  state.setupPageMail = true; state.updateFails = true; state.candidates = [quietSpa()];
+  expect(await send(newsDay)).toMatchObject({ sent: [expect.objectContaining({ listingId })], failed: [] });
+  expect(state.deleted).toBe(0);
+});
+
+it("keeps the other emails for a business the setup page cannot finish", async () => {
+  state.setupPageMail = true;
+  for (const over of [{ business_country: "US" }, { business_country: "CA" }, { has_open_dates: false }, { payout_status: "rejected" }]) {
+    state.candidates = [quietSpa(over)]; await send(newsDay);
+  }
+  expect(state.sendSetupPage).not.toHaveBeenCalled();
+});
+
+it("writes to businesses on working days only", async () => {
+  state.setupPageMail = true; state.candidates = [quietSpa()];
+  for (const day of ["2027-01-01T14:15:00Z", "2027-01-02T14:15:00Z", "2027-01-03T14:15:00Z"]) expect(await send(new Date(day))).toMatchObject({ sent: [], outsideHours: [expect.objectContaining({ listingId })] });
+  expect((await send(new Date("2027-01-04T14:15:00Z"))).sent).toHaveLength(1);
+});
+
+it("previews the setup-page email while it is off, and never sends it that way", async () => {
+  state.candidates = [quietSpa()];
+  const preview = await runOnboardingNudges({ now: newsDay, dryRun: true, setupPageMail: true });
+  expect(preview.wouldSend).toEqual([expect.objectContaining({ localTime: "09:15", setupPage: { items: ["how you'd like to be paid"], onFile: "$110 per person, up to 2 guests", feePercent: 15, payoutReview: true, hadReminders: true, saidLast: true, otherListingOpen: false } })]);
+  vi.useFakeTimers();
+  try { const run = runOnboardingNudges({ now: newsDay, setupPageMail: true }); await vi.advanceTimersByTimeAsync(SEND_SPACING_MS * 4); expect((await run).sent).toEqual([]); } finally { vi.useRealTimers(); }
+  expect(state.inserted).toEqual([]);
 });

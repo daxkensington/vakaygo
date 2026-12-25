@@ -4,7 +4,8 @@ import {
   adminReviewDue, agreementContext, agreementVersionDate, completedSteps, decideNudge, describeNextStep, describeWaiting, listingGapsFromFlags, nextOnboardingStep, onlyDatesMissing, snapshotFromOnboardingRow,
   NUDGE_FIRST_AFTER_MS, NUDGE_MAX_PER_STAGE, NUDGE_MIN_GAP_MS, NUDGE_OPERATOR_GAP_MS, NUDGE_REPEAT_AFTER_MS,
   ADMIN_REVIEW_REMIND_AFTER_MS, ADMIN_REVIEW_REPEAT_MS,
-  type OnboardingRowLike, type OnboardingSnapshot,
+  greetingName, priceOnFile, setupPageItems, setupPageNewsDue,
+  type ListingGaps, type OnboardingRowLike, type OnboardingSnapshot,
 } from "@/lib/onboarding-nudges";
 
 const NOW = new Date("2026-10-25T15:00:00Z");
@@ -54,6 +55,90 @@ describe("nextOnboardingStep", () => {
   it("never nudges an unclaimed or suspended listing", () => {
     expect(nextOnboardingStep(snapshot({ requirements: { claim: false } }))).toEqual({ kind: "blocked", reason: "unclaimed" });
     expect(nextOnboardingStep(snapshot({ suspended: true }))).toEqual({ kind: "blocked", reason: "suspended" });
+  });
+});
+
+describe("everything left on the setup page", () => {
+  const none: ListingGaps = { price: false, capacity: false, policy: false, openDates: false, unit: false };
+  const open = { payments: false };
+
+  it("lists only what is missing, in the page's order", () => {
+    expect(setupPageItems(snapshot({ requirements: { business: false, representative: false, terms: false, listing: false, payments: false } }), { ...none, price: true, capacity: true, policy: true }))
+      .toEqual(["your price", "how many guests you can take", "your cancellation policy", "your company details and our terms", "how you'd like to be paid"]);
+    expect(setupPageItems(snapshot({ requirements: { listing: false, ...open } }), { ...none, unit: true })).toEqual(["your price", "how you'd like to be paid"]);
+    expect(setupPageItems(snapshot({ requirements: open }), none)).toEqual(["how you'd like to be paid"]);
+  });
+
+  it("names the terms the way the business met them", () => {
+    expect(setupPageItems(snapshot({ requirements: { terms: false, ...open }, acceptedEarlierTerms: true }), none)).toEqual(["your OK on our updated terms", "how you'd like to be paid"]);
+    expect(setupPageItems(snapshot({ requirements: { terms: false, ...open } }), none)).toEqual(["our terms", "how you'd like to be paid"]);
+  });
+
+  it("does not ask again for payout details that are with our team", () => {
+    expect(setupPageItems(snapshot({ requirements: { terms: false, ...open }, payoutProfileStatus: "pending_review" }), none)).toEqual(["our terms"]);
+    expect(setupPageItems(snapshot({ requirements: open, payoutProfileStatus: "pending_review" }), none)).toBeNull();
+  });
+
+  it("stays silent when part of the work is on another page or nothing is left", () => {
+    expect(setupPageItems(snapshot({ requirements: open }), null)).toBeNull();
+    expect(setupPageItems(snapshot({ requirements: open }), { ...none, openDates: true })).toBeNull();
+    expect(setupPageItems(snapshot({ requirements: open, listingStatus: "draft" }), none)).toBeNull();
+    // Incomplete for a reason this page cannot name, such as a shortest stay longer than the longest.
+    expect(setupPageItems(snapshot({ requirements: { listing: false, ...open } }), none)).toBeNull();
+    expect(setupPageItems(snapshot({ requirements: open, stripeConnected: true }), none)).toBeNull();
+    expect(setupPageItems(snapshot({ requirements: open, payoutProfileStatus: "rejected" }), none)).toBeNull();
+    expect(setupPageItems(snapshot({ requirements: open, payoutProfileStatus: "verified", payoutProfileRevoked: true }), none)).toBeNull();
+    expect(setupPageItems(snapshot(), none)).toBeNull();
+  });
+
+  it("shows a price only when a traveler could be charged it", () => {
+    expect(priceOnFile({ priceAmount: "1450.00", priceUnit: "night", maxGuests: 20 }, none)).toBe("$1,450 per night, up to 20 guests");
+    expect(priceOnFile({ priceAmount: "85.50", priceUnit: "person", maxGuests: null }, { ...none, capacity: true })).toBe("$85.50 per person");
+    expect(priceOnFile({ priceAmount: "110", priceUnit: "person", maxGuests: 1 }, none)).toBe("$110 per person, up to 1 guest");
+    expect(priceOnFile({ priceAmount: null, priceUnit: "trip", maxGuests: 10000 }, { ...none, price: true })).toBeNull();
+    expect(priceOnFile({ priceAmount: "85", priceUnit: "stuff", maxGuests: 2 }, { ...none, unit: true })).toBeNull();
+  });
+
+  it("greets a person or a business by what they typed, never by a sentence", () => {
+    expect(greetingName(" Hector ")).toBe("Hector");
+    expect(greetingName("Reservations Team, The Aerial BVI")).toBe("Reservations Team");
+    expect(greetingName("Cayman vibes watersports Cayman vibes charters")).toBeNull();
+    expect(greetingName(null)).toBeNull();
+  });
+});
+
+describe("the one-time news about the setup page", () => {
+  const step = { kind: "stage", stage: "payout_setup" } as const;
+  const sent = (at: string) => ({ stage: "payout_setup", sentAt: at });
+  const quiet = { step, progressAt: "2026-11-01T00:00:00Z", optedOut: false, email: "owner@example.invalid", emailVerified: true, history: [sent("2026-11-09T16:15:00Z"), sent("2026-11-02T16:15:00Z"), sent("2026-10-26T16:15:00Z")], operatorLastNudgedAt: "2026-11-09T16:15:00Z" };
+  const day = new Date("2026-12-29T14:15:00Z");
+
+  it("reaches a business that used up its reminders, from December 29", () => {
+    expect(decideNudge(quiet, day)).toEqual({ send: false, reason: "max_reached" });
+    expect(setupPageNewsDue(quiet, day)).toBe(true);
+    // 00:15 UTC is still Monday evening in the western Caribbean.
+    expect(setupPageNewsDue(quiet, new Date("2026-12-29T00:15:00Z"))).toBe(false);
+    expect(setupPageNewsDue(quiet, new Date("2026-12-29T08:15:00Z"))).toBe(true);
+  });
+
+  it("leaves a business that still has reminders to the ordinary schedule", () => {
+    expect(setupPageNewsDue({ ...quiet, history: quiet.history.slice(0, 2) }, day)).toBe(false);
+    // Claimed an hour ago: the first reminder waits its 48 hours.
+    const fresh = { ...quiet, history: [], operatorLastNudgedAt: null, progressAt: "2026-12-29T13:15:00Z" };
+    expect(decideNudge(fresh, day)).toEqual({ send: false, reason: "too_soon" });
+    expect(setupPageNewsDue(fresh, day)).toBe(false);
+  });
+
+  it("is never repeated, and skips a business that heard from us since the page went live", () => {
+    expect(setupPageNewsDue({ ...quiet, history: [sent("2026-12-29T12:15:00Z"), ...quiet.history], operatorLastNudgedAt: "2026-12-29T12:15:00Z" }, new Date("2027-03-01T15:00:00Z"))).toBe(false);
+    expect(setupPageNewsDue({ ...quiet, operatorLastNudgedAt: "2026-12-25T08:15:00Z" }, day)).toBe(false);
+  });
+
+  it("respects a stop request, an unverified address and a step that is not theirs", () => {
+    expect(setupPageNewsDue({ ...quiet, optedOut: true }, day)).toBe(false);
+    expect(setupPageNewsDue({ ...quiet, emailVerified: false }, day)).toBe(false);
+    expect(setupPageNewsDue({ ...quiet, email: null }, day)).toBe(false);
+    expect(setupPageNewsDue({ ...quiet, step: { kind: "waiting", on: "payout_review" } }, day)).toBe(false);
   });
 });
 

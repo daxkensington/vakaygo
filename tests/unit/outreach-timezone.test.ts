@@ -2,10 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   DESTINATION_TIMEZONES,
   checkRecipientSendingWindow,
+  isRestDay,
   resolveRecipientTimeZone,
 } from "@/lib/outreach-timezone";
 
 describe("outreach-timezone quiet-hours guard", () => {
+  it("knows a weekend, Christmas and New Year's Day by the recipient's own calendar", () => {
+    const rest = (at: string, zone: string) => isRestDay(new Date(at), zone);
+    expect(["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28", "2026-12-29", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-04", "2027-01-11"]
+      .filter(day => rest(`${day}T15:00:00Z`, "America/Cayman"))).toEqual(["2026-12-25", "2026-12-26", "2026-12-27", "2027-01-01", "2027-01-02"]);
+    // 03:00 UTC on Monday is still Sunday evening in the Caribbean and already Monday in Greece.
+    expect(rest("2026-12-28T03:00:00Z", "America/Cayman")).toBe(true);
+    expect(rest("2026-12-28T03:00:00Z", "Europe/Athens")).toBe(false);
+    expect(rest("2026-12-29T15:00:00Z", "Not/AZone")).toBe(false);
+  });
+
   it("maps all 34 global Sun & Sea destinations to valid IANA timezones", () => {
     const slugs = Object.keys(DESTINATION_TIMEZONES);
     expect(slugs.length).toBeGreaterThanOrEqual(34);

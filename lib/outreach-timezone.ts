@@ -280,6 +280,14 @@ export function getLocalHourAndMinute(now: Date, timeZone: string): { hour: numb
   return { hour, minute, formatted };
 }
 
+/** A weekend, Christmas (25 and 26 December) or New Year's Day where the recipient is. Setup emails wait for a working day. */
+export function isRestDay(now: Date, timeZone: string): boolean {
+  const day = (zone: string) => new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric" }).format(now);
+  let local: string;
+  try { local = day(timeZone); } catch { local = day("America/New_York"); }
+  return /^(Sat|Sun)|(Dec 25|Dec 26|Jan 1)$/.test(local);
+}
+
 /**
  * Checks whether `now` falls within the allowed daytime business-hours window
  * (08:30 to 19:30 local time) for the recipient's destination/timezone.

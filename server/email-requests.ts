@@ -1,6 +1,6 @@
 import { sendEmail, type EmailDeliveryOptions } from "@/server/mail-client";
 import { TEAM_INBOX } from "@/lib/booking-request";
-import { NUDGE_MAX_PER_STAGE, type NextStepContent } from "@/lib/onboarding-nudges";
+import { NUDGE_MAX_PER_STAGE, greetingName, type NextStepContent, type SetupPageMail } from "@/lib/onboarding-nudges";
 import { EMAIL_FOOTER_LINE } from "@/lib/brand";
 
 /**
@@ -347,6 +347,53 @@ export async function sendDisputeToTeam(params: {
 }
 
 // ─── Operator onboarding reminders ────────────────────────────────
+
+/** Operator: everything left, when all of it is on the setup page (setupPageItems in lib/onboarding-nudges.ts). */
+export async function sendSetupPageEmail(params: SetupPageMail & {
+  to: string;
+  operatorName: string | null;
+  listingTitle: string;
+  nudgeNumber: number;
+  final: boolean;
+  actionUrl: string;
+  /** The button is a one-time sign-in link (server/operator-setup-link.ts). */
+  signsIn: boolean;
+  /** Asks for a new sign-in link by email and comes back to the same page. */
+  signInUrl: string;
+  stopUrl: string;
+}) {
+  const p = params;
+  const title = p.listingTitle.trim();
+  const name = greetingName(p.operatorName);
+  const text = (html: string) => `<p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">${html}</p>`;
+  const news = p.saidLast ? "We told you we wouldn't remind you again, but setup is now much shorter. " : p.hadReminders ? "We've made setup much shorter. " : "";
+  const lead = news + (p.items.length === 1 ? "There is one thing left:" : "Everything that's missing is on one page:");
+  const signIn = p.signsIn
+    ? `<p style="color:#4A4F73;font-size:13px;margin:-8px 0 20px;line-height:1.5;text-align:center">The button signs you in, so you don't need your password. It works once, for 7 days, so please do not forward this email. Coming back later? ${link(p.signInUrl, "Get a new sign-in link")}</p>`
+    : "";
+  return sendEmail({
+    from: FROM,
+    to: p.to,
+    replyTo: TEAM_INBOX,
+    subject: `Finish setting up ${title} on one page`,
+    html: shell(
+      [
+        text(name ? `Hi ${esc(name)},` : "Hello,"),
+        text(`Travelers can see <strong>${esc(title)}</strong> on VakayGo, but they can't book it yet. ${lead}`),
+        `<ul style="color:#1C2333;font-weight:600;margin:0 0 16px;padding-left:20px;line-height:1.8">${p.items.map(item => `<li>${esc(item.charAt(0).toUpperCase() + item.slice(1))}</li>`).join("")}</ul>`,
+        p.otherListingOpen ? text("Your other listing is already open for bookings. Each listing needs its own company and payout details, and you can enter the same ones.") : "",
+        p.onFile ? text(`Your price on file is <strong>${esc(p.onFile)}</strong>. If that's wrong, change it on the same page.`) : "",
+        `<p style="text-align:center;margin:24px 0"><a href="${esc(p.actionUrl)}" style="display:inline-block;background:#85591E;color:#FFFFFF;text-decoration:none;padding:14px 28px;border-radius:12px;font-weight:600">Finish setting up</a></p>`,
+        signIn,
+        text(p.payoutReview ? "After that we check your payout details, usually within two business days, and your listing opens for bookings." : "After that, one last button on the same page opens your listing for bookings."),
+        text(p.feePercent ? `Listing is free. We keep ${p.feePercent}% of each booking.` : "Listing is free, and table requests cost nothing: not for travelers, and not for you."),
+        text("Stuck? Just reply to this email and we'll help."),
+        `<p style="color:#9A9DB0;font-size:12px;margin:16px 0 0;line-height:1.5">${p.final ? "If nothing changes, this is our last reminder." : `Reminder ${p.nudgeNumber} of ${NUDGE_MAX_PER_STAGE}.`} You can ${link(p.stopUrl, "stop setup reminders")} at any time.</p>`,
+      ].filter(Boolean).join("\n"),
+      { eyebrow: "Finish setting up", title, tone: "gold" }
+    ),
+  });
+}
 
 /** Operator: the one next step to finish onboarding. lib/onboarding-nudges.ts decides which. */
 export async function sendOnboardingNudge(params: {

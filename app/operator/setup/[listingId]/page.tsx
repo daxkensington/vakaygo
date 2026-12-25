@@ -315,18 +315,18 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
   const activation = useSave(load);
 
   if (loading) return <div className="p-8" role="status"><Loader2 className="animate-spin" aria-label="Loading your setup" /></div>;
-  if (wrongAccount && !status) return <main className="mx-auto max-w-2xl p-5 sm:p-8">
+  if (wrongAccount && !status) return <div className="mx-auto max-w-2xl p-5 sm:p-8">
     <h1 className="text-2xl font-bold text-navy-700">This listing is on another account</h1>
     <p role="alert" className="mt-3 text-navy-600">You are signed in{user?.email ? <> as <strong>{user.email}</strong></> : null}, and this listing does not belong to that account. Sign in with the email address you claimed it with.</p>
     <button type="button" onClick={() => { void signOut().catch(() => undefined).then(() => { window.location.assign(signInHref(null, { method: "email", next: `/operator/setup/${listingId}` })); }); }} className={`mt-5 ${primary}`}>Use another account</button>
     <p className="mt-6 text-sm text-navy-500">Need help? Write to <a href={`mailto:${SUPPORT}`} className={textLink}>{SUPPORT}</a>.</p>
-  </main>;
-  if (!status || !listing) return <main className="mx-auto max-w-2xl p-5 sm:p-8">
+  </div>;
+  if (!status || !listing) return <div className="mx-auto max-w-2xl p-5 sm:p-8">
     <h1 className="text-2xl font-bold text-navy-700">Finish setting up</h1>
     <p role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-red-700">{error || "Your setup could not be loaded."}</p>
     <button type="button" onClick={() => { setLoading(true); void load(); }} className={`mt-4 ${primary}`}>Try again</button>
     <Link href="/operator/listings" className="ml-4 mt-4 inline-block font-semibold text-gold-700">Go to your listings</Link>
-  </main>;
+  </div>;
 
   const r = status.requirements;
   const gaps = status.listingGaps ?? null;
@@ -346,7 +346,7 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
   const publicPath = `/${status.listing.islandSlug}/${status.listing.slug}`;
   const blocked = suspended || !r.claim;
 
-  return <main className="mx-auto max-w-2xl p-5 sm:p-8">
+  return <div className="mx-auto max-w-2xl p-5 sm:p-8">
     <h1 className="text-2xl font-bold text-navy-700 sm:text-3xl">Finish setting up {status.listing.title}</h1>
     {!blocked && <p role="status" className="mt-2 text-navy-500">{
       r.activation && left === 0
@@ -397,5 +397,5 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
         </Part>}
     </>}
     <p className="mt-6 text-sm text-navy-500">Need help? Write to <a href={`mailto:${SUPPORT}`} className="font-semibold text-gold-700 underline">{SUPPORT}</a>.</p>
-  </main>;
+  </div>;
 }
