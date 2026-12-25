@@ -49,3 +49,39 @@ export class PlaceIdRegistry {
 export function closedBusinessAction(businessStatus: string | null | undefined, unclaimed: boolean): { reason: "closed_permanently" } | null {
   return businessStatus === "CLOSED_PERMANENTLY" && unclaimed ? { reason: "closed_permanently" } : null;
 }
+
+/** Name reduced to letters and digits, so "Captain's Watersports" and "Captains Water Sports" compare equal. */
+export function comparableBusinessName(name: string): string {
+  return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+export type PlaceSearchResult = { place_id?: unknown; name?: unknown; business_status?: unknown };
+
+/**
+ * A business that moves or re-registers often gets a new Google entry while the
+ * old one is marked permanently closed. True when a search finds an open entry
+ * with the same name, so the listing needs a person to look at it instead of
+ * being hidden.
+ */
+export function hasOpenTwin(title: string, placeId: string, results: readonly PlaceSearchResult[]): boolean {
+  const wanted = comparableBusinessName(title);
+  return wanted.length > 0 && results.some((r) =>
+    typeof r.name === "string" && comparableBusinessName(r.name) === wanted &&
+    r.business_status === "OPERATIONAL" && r.place_id !== placeId);
+}
+
+/** Google said closed, but the listing is waiting for a person to decide. */
+export const CLOSURE_NEEDS_REVIEW = "NEEDS_REVIEW";
+
+/**
+ * Place Details lookups the daily closure check may use in one calendar month.
+ * Google gives 5,000 free lookups a month for the whole account and the photo
+ * and enrichment jobs use about 1,100, so this keeps the check free.
+ */
+export const CLOSURE_CHECKS_PER_MONTH = 3_600;
+export const CLOSURE_CHECKS_PER_RUN = 120;
+
+export function closureCheckAllowance(usedThisMonth: number): number {
+  if (!Number.isFinite(usedThisMonth)) return 0;
+  return Math.max(0, Math.min(CLOSURE_CHECKS_PER_RUN, CLOSURE_CHECKS_PER_MONTH - usedThisMonth));
+}
