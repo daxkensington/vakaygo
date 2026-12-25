@@ -1,6 +1,7 @@
 "use client";
 
 import { operatorFetch as fetch } from "@/lib/operator-session";
+import { COUNTRIES } from "@/lib/countries";
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -62,10 +63,10 @@ type PayoutListing = {
     bankAccountNumberMasked: string | null;
     bankSwiftBic: string | null;
     bankRoutingOrBranch: string | null;
-    w8benCertified: boolean;
-    w8benBeneficialOwner: string | null;
-    w8benCountry: string | null;
-    w8benSignedName: string | null;
+    taxCountry: string | null;
+    taxId: string | null;
+    businessRegistrationNumber: string | null;
+    taxDetailsConfirmedAt: string | null;
     status: string;
   } | null;
 };
@@ -132,13 +133,15 @@ export default function OperatorPayoutsPage() {
   const [beneficiaryName, setBeneficiaryName] = useState("");
   const [beneficiaryEmail, setBeneficiaryEmail] = useState("");
   const [bankName, setBankName] = useState("");
-  const [bankCountry, setBankCountry] = useState("GD");
+  const [bankCountry, setBankCountry] = useState("");
   const [swiftBic, setSwiftBic] = useState("");
   const [routingNumber, setRoutingNumber] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
-  const [w8benCountryOfResidence, setW8benCountryOfResidence] = useState("GD");
-  const [w8benSignerName, setW8benSignerName] = useState("");
-  const [w8benCertified, setW8benCertified] = useState(false);
+  const [taxCountry, setTaxCountry] = useState("");
+  const [taxId, setTaxId] = useState("");
+  const [noTaxId, setNoTaxId] = useState(false);
+  const [registrationNumber, setRegistrationNumber] = useState("");
+  const [detailsConfirmed, setDetailsConfirmed] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState("");
   const [profileError, setProfileError] = useState("");
@@ -152,16 +155,19 @@ export default function OperatorPayoutsPage() {
     if (p?.payoutCurrency) {
       setPayoutCurrency(p.payoutCurrency);
     }
-    setBeneficiaryName(p?.bankAccountHolder || p?.w8benBeneficialOwner || item.businessLegalName || "");
+    setBeneficiaryName(p?.bankAccountHolder || item.businessLegalName || "");
     setBeneficiaryEmail(p?.wiseRecipientEmail || p?.paypalEmail || "");
     setBankName(p?.bankName || "");
-    setBankCountry(p?.bankCountry || item.businessCountry || "GD");
+    setBankCountry(p?.bankCountry || item.businessCountry || "");
     setSwiftBic(p?.bankSwiftBic || "");
     // Older saves copied the SWIFT code into this field; do not show it twice.
     setRoutingNumber(p?.bankRoutingOrBranch && p.bankRoutingOrBranch !== p.bankSwiftBic ? p.bankRoutingOrBranch : "");
-    setW8benCountryOfResidence(p?.w8benCountry || item.businessCountry || "GD");
-    setW8benSignerName(p?.w8benSignedName || item.representativeName || "");
-    setW8benCertified(Boolean(p?.w8benCertified));
+    setTaxCountry(p?.taxCountry || item.businessCountry || "");
+    setTaxId(p?.taxId || "");
+    setNoTaxId(Boolean(p?.taxDetailsConfirmedAt && !p.taxId));
+    setRegistrationNumber(p?.businessRegistrationNumber || "");
+    // Confirmed again on every save, because the details may have changed.
+    setDetailsConfirmed(false);
   }
 
   useEffect(() => {
@@ -246,17 +252,18 @@ export default function OperatorPayoutsPage() {
           bankAccountNumber: payoutMethod === "bank_wire" ? accountNumber : null,
           bankSwiftBic: payoutMethod === "bank_wire" ? swiftBic : null,
           bankRoutingOrBranch: payoutMethod === "bank_wire" ? routingNumber || null : null,
-          w8benCertified,
-          w8benBeneficialOwner: beneficiaryName,
-          w8benCountry: w8benCountryOfResidence,
-          w8benSignedName: w8benSignerName,
+          taxCountry,
+          taxId: noTaxId ? null : taxId,
+          noTaxId,
+          businessRegistrationNumber: registrationNumber || null,
+          taxDetailsConfirmed: detailsConfirmed,
         }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(json.error || "Unable to save payout profile.");
       }
-      setProfileNotice("Payout profile & Form W-8BEN certification saved for compliance verification.");
+      setProfileNotice("Payout and tax details saved. We verify them within two business days.");
       setAccountNumber("");
       const refreshed = await fetch("/api/operator/payouts");
       if (refreshed.ok) {
@@ -392,7 +399,7 @@ export default function OperatorPayoutsPage() {
             <div className="flex-1">
               <p className="text-navy-700 font-medium">No operator listings found yet</p>
               <p className="text-sm text-navy-400">
-                Claim or create a listing first to configure its payout account and Form W-8BEN certification.
+                Claim or create a listing first to add its payout and tax details.
               </p>
             </div>
           </div>
@@ -509,14 +516,14 @@ export default function OperatorPayoutsPage() {
               )}
             </div>
 
-            {(payoutMethod === "bank_wire" || payoutMethod === "wise") && (
+            {payoutMethod === "bank_wire" && (
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-navy-500 mb-1">
-                    Bank Name {payoutMethod === "bank_wire" ? "*" : "(Optional)"}
+                    Bank Name
                   </label>
                   <input
-                    required={payoutMethod === "bank_wire"}
+                    required
                     value={bankName}
                     onChange={(e) => setBankName(e.target.value)}
                     placeholder="Republic Bank / BBVA / Eurobank"
@@ -525,15 +532,18 @@ export default function OperatorPayoutsPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-navy-500 mb-1">
-                    Bank Country ISO
+                    Bank Country
                   </label>
-                  <input
-                    maxLength={2}
+                  <select
+                    required
+                    aria-label="Bank country"
                     value={bankCountry}
-                    onChange={(e) => setBankCountry(e.target.value.toUpperCase())}
-                    placeholder="GD"
-                    className="w-full rounded-xl border border-cream-300 px-3 py-2 text-sm text-navy-700"
-                  />
+                    onChange={(e) => setBankCountry(e.target.value)}
+                    className="w-full rounded-xl border border-cream-300 bg-white px-3 py-2 text-sm text-navy-700"
+                  >
+                    <option value="">Select country or territory</option>
+                    {COUNTRIES.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-navy-500 mb-1">
@@ -575,47 +585,60 @@ export default function OperatorPayoutsPage() {
             <div className="rounded-xl bg-cream-50 p-4 border border-cream-200 space-y-3">
               <div className="flex items-center gap-2 text-navy-700 font-semibold text-sm">
                 <ShieldCheck size={18} className="text-teal-600" />
-                Form W-8BEN / W-8BEN-E Foreign Status Certification (Non-US International Operators)
+                Tax details
               </div>
               <p className="text-xs text-navy-500">
-                Under IRC § 862(a)(3), hospitality, charter, and tour services performed outside the United States by a non-US operator are foreign-source income subject to 0% US federal tax withholding.
+                Your business is responsible for its own taxes. We keep these details with your payout records and never show them on your listing.
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-navy-500 mb-1">
-                    Country of Tax Residence (ISO 2-Letter Code, e.g. GD, MX, CO, GR, ES, IT, HR)
-                  </label>
-                  <input
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-navy-500">
+                  Country where the business pays tax
+                  <select
                     required
-                    maxLength={2}
-                    value={w8benCountryOfResidence}
-                    onChange={(e) => setW8benCountryOfResidence(e.target.value.toUpperCase())}
-                    placeholder="GD"
-                    className="w-full rounded-xl border border-cream-300 bg-white px-3 py-2 text-sm text-navy-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-navy-500 mb-1">
-                    Authorized Signer Full Name
-                  </label>
+                    value={taxCountry}
+                    onChange={(e) => setTaxCountry(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-cream-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-navy-700"
+                  >
+                    <option value="">Select country or territory</option>
+                    {COUNTRIES.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+                  </select>
+                </label>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-navy-500">
+                  Tax number
                   <input
-                    required
-                    value={w8benSignerName}
-                    onChange={(e) => setW8benSignerName(e.target.value)}
-                    placeholder="Full legal name of authorized signer"
-                    className="w-full rounded-xl border border-cream-300 bg-white px-3 py-2 text-sm text-navy-700"
+                    required={!noTaxId}
+                    disabled={noTaxId}
+                    maxLength={128}
+                    value={noTaxId ? "" : taxId}
+                    onChange={(e) => setTaxId(e.target.value)}
+                    placeholder="TIN, RNC, RFC, VAT or similar"
+                    className="mt-1 w-full rounded-xl border border-cream-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-navy-700 disabled:bg-cream-100"
                   />
-                </div>
+                </label>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-navy-500">
+                  Business registration number (optional)
+                  <input
+                    maxLength={128}
+                    value={registrationNumber}
+                    onChange={(e) => setRegistrationNumber(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-cream-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-navy-700"
+                  />
+                </label>
               </div>
+              <label className="flex items-start gap-2.5 text-xs text-navy-600 cursor-pointer">
+                <input type="checkbox" checked={noTaxId} onChange={(e) => setNoTaxId(e.target.checked)} className="mt-0.5" />
+                <span>This business does not have a tax number.</span>
+              </label>
               <label className="flex items-start gap-2.5 text-xs text-navy-600 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={w8benCertified}
-                  onChange={(e) => setW8benCertified(e.target.checked)}
+                  required
+                  checked={detailsConfirmed}
+                  onChange={(e) => setDetailsConfirmed(e.target.checked)}
                   className="mt-0.5"
                 />
                 <span>
-                  I certify under penalties of perjury that the beneficial owner is not a U.S. person, that all hospitality, accommodation, or tour services for this listing are performed outside the United States, and that the payout details provided above belong to the verified business owner.
+                  I confirm that these details are correct, that the payout account belongs to this business, and that this business is responsible for its own taxes.
                 </span>
               </label>
             </div>
@@ -632,7 +655,7 @@ export default function OperatorPayoutsPage() {
                 disabled={savingProfile}
                 className="bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors"
               >
-                {savingProfile ? "Saving Payout Profile..." : "Save Payout Profile & W-8BEN"}
+                {savingProfile ? "Saving Payout Profile..." : "Save payout details"}
               </button>
             </div>
           </form>

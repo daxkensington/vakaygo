@@ -123,7 +123,7 @@ type CandidateRow = {
   claim_valid: boolean; listing_valid: boolean;
   has_price: boolean; has_capacity: boolean; has_policy: boolean; has_open_dates: boolean; has_price_unit: boolean;
   session_version: number;
-  payout_status: string | null; payout_revoked_at: string | null; w8ben_certified: boolean | null; w8ben_signed_at: string | null;
+  payout_status: string | null; payout_revoked_at: string | null; tax_details_confirmed_at: string | null; w8ben_certified: boolean | null; w8ben_signed_at: string | null;
   opted_out: boolean; operator_last_nudged_at: string | null;
   history: { stage: string; sentAt: string }[];
 };
@@ -144,7 +144,7 @@ async function candidates(): Promise<CandidateRow[]> {
       l.cancellation_policy IN ('flexible','moderate','strict','non_refundable') has_policy,
       EXISTS(SELECT 1 FROM availability a WHERE a.listing_id=l.id AND a.date>=current_date AND a.is_blocked=false
         AND a.spots>0 AND a.spots_remaining>0 AND a.spots_remaining<=a.spots AND (a.price_override IS NULL OR a.price_override>0)) has_open_dates,
-      p.status payout_status,p.revoked_at payout_revoked_at,p.w8ben_certified,p.w8ben_signed_at,
+      p.status payout_status,p.revoked_at payout_revoked_at,p.tax_details_confirmed_at,p.w8ben_certified,p.w8ben_signed_at,
       EXISTS(SELECT 1 FROM operator_onboarding_nudge_optouts o WHERE o.operator_id=l.operator_id) opted_out,
       (SELECT max(x.sent_at) FROM operator_onboarding_nudges x WHERE x.operator_id=l.operator_id AND x.stage<>'admin_review') operator_last_nudged_at,
       coalesce((SELECT json_agg(json_build_object('stage',x.stage,'sentAt',x.sent_at) ORDER BY x.sent_at DESC)
@@ -213,7 +213,7 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
       chargesEnabled: row.charges_enabled, payoutsEnabled: row.payouts_enabled, detailsSubmitted: row.details_submitted,
       cardPaymentsActive: row.card_payments_active, transfersActive: row.transfers_active,
       activatedAt: row.activated_at, suspendedAt: row.suspended_at,
-      payoutStatus: row.payout_status, payoutRevokedAt: row.payout_revoked_at, w8benCertified: row.w8ben_certified, w8benSignedAt: row.w8ben_signed_at,
+      payoutStatus: row.payout_status, payoutRevokedAt: row.payout_revoked_at, taxDetailsConfirmedAt: row.tax_details_confirmed_at, w8benCertified: row.w8ben_certified, w8benSignedAt: row.w8ben_signed_at,
     }, OPERATOR_TERMS_VERSION);
     const policyStep = nextOnboardingStep(snapshot);
     // Until the database accepts the new stage, a revised agreement is reminded under the old one (same copy, old count).

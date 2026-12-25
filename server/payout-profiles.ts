@@ -31,12 +31,10 @@ export type OperatorPayoutProfileRecord = {
   bankRoutingOrBranch: string | null;
   intermediaryBankSwift: string | null;
   minimumPayoutUsd: number;
-  w8benCertified: boolean;
-  w8benBeneficialOwner: string | null;
-  w8benCountry: string | null;
-  w8benTaxId: string | null;
-  w8benSignedName: string | null;
-  w8benSignedAt: string | null;
+  taxCountry: string | null;
+  taxId: string | null;
+  businessRegistrationNumber: string | null;
+  taxDetailsConfirmedAt: string | null;
   status: "pending_review" | "verified" | "rejected";
   adminNotes: string | null;
   reviewedAt: string | null;
@@ -105,11 +103,12 @@ export function validatePayoutProfileInput(input: unknown) {
   let wiseAccountId: string | null = null;
   let bankName: string | null = null;
   let bankCountry: string | null = null;
-  let bankAccountHolder: string | null = null;
   let bankAccountNumber: string | null = null;
   let bankSwiftBic: string | null = null;
   let bankRoutingOrBranch: string | null = null;
   let intermediaryBankSwift: string | null = null;
+
+  const bankAccountHolder = cleanText(body.bankAccountHolder, 2, 256, "Account holder legal name");
 
   if (payoutMethod === "paypal") {
     paypalEmail = cleanText(body.paypalEmail, 5, 320, "PayPal account email").toLowerCase();
@@ -129,7 +128,6 @@ export function validatePayoutProfileInput(input: unknown) {
       throw new OnboardingError("Select a valid bank country or territory");
     }
     bankCountry = country;
-    bankAccountHolder = cleanText(body.bankAccountHolder, 2, 256, "Account holder legal name");
     // Blank keeps the account number already on file (checked when saving).
     bankAccountNumber = body.bankAccountNumber == null || (typeof body.bankAccountNumber === "string" && body.bankAccountNumber.trim() === "")
       ? null
@@ -156,16 +154,21 @@ export function validatePayoutProfileInput(input: unknown) {
   }
   const minimumPayoutUsd = Math.round(minRaw * 100) / 100;
 
-  if (body.w8benCertified !== true) {
-    throw new OnboardingError("You must certify Foreign Status (Form W-8BEN / W-8BEN-E) for non-US Caribbean & international payouts");
+  const taxCountry = cleanText(body.taxCountry, 2, 2, "Country where the business pays tax").toUpperCase();
+  if (!isCountryCode(taxCountry)) {
+    throw new OnboardingError("Select the country or territory where the business pays tax");
   }
-  const w8benBeneficialOwner = cleanText(body.w8benBeneficialOwner, 2, 256, "Beneficial owner legal name");
-  const w8benCountry = cleanText(body.w8benCountry, 2, 2, "Country of tax residence / incorporation").toUpperCase();
-  if (!isCountryCode(w8benCountry) || w8benCountry === "US") {
-    throw new OnboardingError("Form W-8BEN certification requires a non-US country of tax residence or incorporation");
+  if (taxCountry === "US") {
+    throw new OnboardingError("Businesses that pay tax in the United States cannot use this payout route yet. Contact support@vakaygo.com");
   }
-  const w8benTaxId = optionalText(body.w8benTaxId, 128, "Foreign tax identifying number (FTIN)");
-  const w8benSignedName = cleanText(body.w8benSignedName, 2, 256, "Electronic signature (full legal name)");
+  const taxId = optionalText(body.taxId, 128, "Tax number");
+  if (!taxId && body.noTaxId !== true) {
+    throw new OnboardingError("Enter the business's tax number, or tick that it does not have one");
+  }
+  const businessRegistrationNumber = optionalText(body.businessRegistrationNumber, 128, "Business registration number");
+  if (body.taxDetailsConfirmed !== true) {
+    throw new OnboardingError("Confirm that the payout and tax details are correct");
+  }
 
   return {
     listingId,
@@ -182,11 +185,9 @@ export function validatePayoutProfileInput(input: unknown) {
     bankRoutingOrBranch,
     intermediaryBankSwift,
     minimumPayoutUsd,
-    w8benCertified: true,
-    w8benBeneficialOwner,
-    w8benCountry,
-    w8benTaxId,
-    w8benSignedName,
+    taxCountry,
+    taxId,
+    businessRegistrationNumber,
   };
 }
 
@@ -209,18 +210,16 @@ export async function getOperatorPayoutListings(operatorId: string) {
     wise_account_id: string | null;
     bank_name: string | null;
     bank_country: string | null;
-    bank_account_holder: string | null;
     bank_account_number: string | null;
     bank_swift_bic: string | null;
     bank_routing_or_branch: string | null;
     intermediary_bank_swift: string | null;
     minimum_payout_usd: string | null;
-    w8ben_certified: boolean | null;
-    w8ben_beneficial_owner: string | null;
-    w8ben_country: string | null;
-    w8ben_tax_id: string | null;
-    w8ben_signed_name: string | null;
-    w8ben_signed_at: string | null;
+    account_holder: string | null;
+    tax_country: string | null;
+    tax_id: string | null;
+    business_registration_number: string | null;
+    tax_details_confirmed_at: string | null;
     profile_status: "pending_review" | "verified" | "rejected" | null;
     admin_notes: string | null;
     reviewed_at: string | null;
@@ -232,10 +231,10 @@ export async function getOperatorPayoutListings(operatorId: string) {
             vakaygo_listing_claim_verified(l.id) AS claim_verified,
             p.id AS profile_id, p.payout_method, p.payout_currency,
             p.paypal_email, p.wise_recipient_email, p.wise_account_id,
-            p.bank_name, p.bank_country, p.bank_account_holder, p.bank_account_number,
+            p.bank_name, p.bank_country, coalesce(p.bank_account_holder, p.w8ben_beneficial_owner) AS account_holder, p.bank_account_number,
             p.bank_swift_bic, p.bank_routing_or_branch, p.intermediary_bank_swift,
-            p.minimum_payout_usd, p.w8ben_certified, p.w8ben_beneficial_owner,
-            p.w8ben_country, p.w8ben_tax_id, p.w8ben_signed_name, p.w8ben_signed_at,
+            p.minimum_payout_usd, p.tax_country, p.tax_id,
+            p.business_registration_number, p.tax_details_confirmed_at,
             p.status AS profile_status, p.admin_notes, p.reviewed_at, p.revoked_at, p.updated_at
        FROM listings l
        JOIN islands i ON i.id = l.island_id
@@ -270,18 +269,16 @@ export async function getOperatorPayoutListings(operatorId: string) {
           wiseAccountId: row.wise_account_id,
           bankName: row.bank_name,
           bankCountry: row.bank_country,
-          bankAccountHolder: row.bank_account_holder,
+          bankAccountHolder: row.account_holder,
           bankAccountNumberMasked: maskAccountNumber(row.bank_account_number),
           bankSwiftBic: row.bank_swift_bic,
           bankRoutingOrBranch: row.bank_routing_or_branch,
           intermediaryBankSwift: row.intermediary_bank_swift,
           minimumPayoutUsd: parseFloat(row.minimum_payout_usd || "50"),
-          w8benCertified: row.w8ben_certified === true,
-          w8benBeneficialOwner: row.w8ben_beneficial_owner,
-          w8benCountry: row.w8ben_country,
-          w8benTaxId: row.w8ben_tax_id,
-          w8benSignedName: row.w8ben_signed_name,
-          w8benSignedAt: row.w8ben_signed_at,
+          taxCountry: row.tax_country,
+          taxId: row.tax_id,
+          businessRegistrationNumber: row.business_registration_number,
+          taxDetailsConfirmedAt: row.tax_details_confirmed_at,
           status: row.profile_status || "pending_review",
           adminNotes: row.admin_notes,
           reviewedAt: row.reviewed_at,
@@ -338,8 +335,8 @@ export async function upsertOperatorPayoutProfile(operatorId: string, rawInput: 
        paypal_email, wise_recipient_email, wise_account_id,
        bank_name, bank_country, bank_account_holder, bank_account_number,
        bank_swift_bic, bank_routing_or_branch, intermediary_bank_swift,
-       minimum_payout_usd, w8ben_certified, w8ben_beneficial_owner,
-       w8ben_country, w8ben_tax_id, w8ben_signed_name, w8ben_signed_at,
+       minimum_payout_usd, tax_country, tax_id,
+       business_registration_number, tax_details_confirmed_at,
        status, reviewed_by, reviewed_at, revoked_at, admin_notes, updated_at
      ) VALUES (
        $1, $2, $3, $4,
@@ -347,7 +344,7 @@ export async function upsertOperatorPayoutProfile(operatorId: string, rawInput: 
        $8, $9, $10, $11,
        $12, $13, $14,
        $15, $16, $17,
-       $18, $19, $20, now(),
+       $18, now(),
        'pending_review', NULL, NULL, NULL, NULL, now()
      )
      ON CONFLICT (listing_id) DO UPDATE SET
@@ -365,12 +362,10 @@ export async function upsertOperatorPayoutProfile(operatorId: string, rawInput: 
        bank_routing_or_branch = EXCLUDED.bank_routing_or_branch,
        intermediary_bank_swift = EXCLUDED.intermediary_bank_swift,
        minimum_payout_usd = EXCLUDED.minimum_payout_usd,
-       w8ben_certified = EXCLUDED.w8ben_certified,
-       w8ben_beneficial_owner = EXCLUDED.w8ben_beneficial_owner,
-       w8ben_country = EXCLUDED.w8ben_country,
-       w8ben_tax_id = EXCLUDED.w8ben_tax_id,
-       w8ben_signed_name = EXCLUDED.w8ben_signed_name,
-       w8ben_signed_at = now(),
+       tax_country = EXCLUDED.tax_country,
+       tax_id = EXCLUDED.tax_id,
+       business_registration_number = EXCLUDED.business_registration_number,
+       tax_details_confirmed_at = now(),
        status = 'pending_review',
        reviewed_by = NULL,
        reviewed_at = NULL,
@@ -393,11 +388,9 @@ export async function upsertOperatorPayoutProfile(operatorId: string, rawInput: 
       input.bankRoutingOrBranch,
       input.intermediaryBankSwift,
       input.minimumPayoutUsd,
-      input.w8benCertified,
-      input.w8benBeneficialOwner,
-      input.w8benCountry,
-      input.w8benTaxId,
-      input.w8benSignedName,
+      input.taxCountry,
+      input.taxId,
+      input.businessRegistrationNumber,
     ]
   );
 
@@ -444,7 +437,7 @@ export async function upsertOperatorPayoutProfile(operatorId: string, rawInput: 
           html: `<p>Operator submitted a payout profile for <strong>${matched.listingTitle}</strong> (${matched.islandName}).</p>
 <ul>
   <li><strong>Method:</strong> ${input.payoutMethod.toUpperCase()} (${input.payoutCurrency})</li>
-  <li><strong>W-8BEN Owner:</strong> ${input.w8benBeneficialOwner} (${input.w8benCountry})</li>
+  <li><strong>Pays tax in:</strong> ${input.taxCountry} (${input.taxId ? "tax number given" : "no tax number"})</li>
 </ul>
 <p><a href="https://vakaygo.com/admin/payout-profiles">Review &amp; Verify in Admin Dashboard</a></p>`,
         })

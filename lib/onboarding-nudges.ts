@@ -98,6 +98,7 @@ export interface OnboardingRowLike {
   suspendedAt: string | Date | null;
   payoutStatus: string | null;
   payoutRevokedAt: string | Date | null;
+  taxDetailsConfirmedAt: string | Date | null;
   w8benCertified: boolean | null;
   w8benSignedAt: string | Date | null;
 }
@@ -106,7 +107,7 @@ const COUNTRY_CODE = /^[A-Z]{2}$/;
 
 export function snapshotFromOnboardingRow(row: OnboardingRowLike, currentTermsVersion: string): OnboardingSnapshot {
   const stripeConnected = !!row.stripeAccountId && !row.providerRevokedAt;
-  const directPayout = row.payoutStatus === "verified" && !row.payoutRevokedAt && row.w8benCertified === true && !!row.w8benSignedAt && !row.stripeAccountId;
+  const directPayout = row.payoutStatus === "verified" && !row.payoutRevokedAt && (!!row.taxDetailsConfirmedAt || (row.w8benCertified === true && !!row.w8benSignedAt)) && !row.stripeAccountId;
   const stripeReady = stripeConnected && row.chargesEnabled && row.payoutsEnabled && row.detailsSubmitted && row.cardPaymentsActive && row.transfersActive;
   const payoutStatus = row.payoutStatus === "pending_review" || row.payoutStatus === "verified" || row.payoutStatus === "rejected" ? row.payoutStatus : null;
   return {
@@ -277,7 +278,7 @@ export function describeNextStep(step: OnboardingNextStep, ctx: NextStepContext)
           }
         : {
             title: "Tell us how you want to be paid",
-            detail: "Choose PayPal, Wise or a bank transfer and confirm your tax form. We verify payout details within two business days.",
+            detail: "Choose PayPal, Wise or a bank transfer and add your tax number. We verify payout details within two business days.",
             actionLabel: "Set up payouts",
             href: `/operator/payouts?listingId=${id}`,
           };

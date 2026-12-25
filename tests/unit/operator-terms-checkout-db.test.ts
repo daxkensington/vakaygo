@@ -116,8 +116,8 @@ describe.skipIf(!enabled).sequential("operator terms during reused Checkout agai
         charges_enabled,payouts_enabled,details_submitted,card_payments_active,transfers_active,provider_checked_at,activated_at)
         VALUES(${fixture.listingId},${ownerId},${fixture.proofId},'Synthetic terms checkout company','CA','123 Synthetic Terms Checkout Road','Synthetic owner',
           now(),${OPERATOR_TERMS_VERSION},now(),${rail === "destination" ? connectedAccount : null},'test',${transport.platformId},'CA',true,true,true,true,true,now(),now())`;
-      if (rail === "platform") await db`INSERT INTO operator_payout_profiles(listing_id,operator_id,payout_method,payout_currency,w8ben_certified,w8ben_signed_at,status)
-        VALUES(${fixture.listingId},${ownerId},'wise','USD',true,now(),'verified')`;
+      if (rail === "platform") await db`INSERT INTO operator_payout_profiles(listing_id,operator_id,payout_method,payout_currency,tax_country,tax_details_confirmed_at,status)
+        VALUES(${fixture.listingId},${ownerId},'wise','USD','GD',now(),'verified')`;
     }
   }, 30_000);
 

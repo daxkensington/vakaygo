@@ -23,7 +23,7 @@ const request = (body: unknown) => new Request(`https://vakaygo.com/api/operator
 const status = {
   listingId, eligible: false, termsVersion: OPERATOR_TERMS_VERSION, activatedAt: "2026-10-20T12:00:00Z",
   requirements: { claim: true, business: true, representative: true, terms: false, listing: true, payments: false, activation: false },
-  payoutProfile: { status: "verified", w8benCertified: true, revoked: false },
+  payoutProfile: { status: "verified", taxDetailsComplete: true, revoked: false },
 };
 
 beforeEach(() => {

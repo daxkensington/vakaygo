@@ -33,6 +33,28 @@ INSERT INTO operator_payout_profiles(listing_id,operator_id,payout_method,payout
 INSERT INTO availability(listing_id,date,spots,spots_remaining,is_blocked)
  SELECT l.id,current_date+offs,4,4,false FROM listings l CROSS JOIN generate_series(120,125) offs WHERE l.island_id=990018;
 
+-- Migration 0028: confirmed tax details or a US form signed earlier is enough; neither is not.
+DO $tax$
+DECLARE direct uuid := '72000000-0000-4000-8000-000000000002'; refused boolean := false;
+BEGIN
+ IF NOT vakaygo_listing_bookable(direct) THEN RAISE EXCEPTION 'A profile approved on the US form lost its approval'; END IF;
+ UPDATE operator_payout_profiles SET w8ben_certified=false,w8ben_signed_at=NULL WHERE listing_id=direct;
+ IF vakaygo_onboarding_complete(direct) OR vakaygo_listing_bookable(direct) THEN
+   RAISE EXCEPTION 'A payout profile without tax details is bookable';
+ END IF;
+ BEGIN
+   INSERT INTO bookings(booking_number,traveler_id,operator_id,listing_id,start_date,guest_count,subtotal,service_fee,total_amount,currency,payment_method)
+   VALUES('tax-must-reject','71000000-0000-4000-8000-000000000002','71000000-0000-4000-8000-000000000001',direct,current_date+122,1,100,0,100,'USD','card');
+ EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM NOT LIKE 'VG_BOOKING:%' THEN RAISE; END IF; refused:=true;
+ END;
+ IF NOT refused THEN RAISE EXCEPTION 'A booking bypassed missing tax details'; END IF;
+ UPDATE operator_payout_profiles SET tax_country='GD',tax_id='synthetic',tax_details_confirmed_at=now() WHERE listing_id=direct;
+ IF NOT vakaygo_onboarding_complete(direct) OR NOT vakaygo_listing_bookable(direct) THEN
+   RAISE EXCEPTION 'Confirmed tax details did not replace the US form';
+ END IF;
+END $tax$;
+
 -- Paid history and pending checkout fixtures exist before reacceptance is required.
 INSERT INTO bookings(id,booking_number,traveler_id,operator_id,listing_id,start_date,guest_count,subtotal,service_fee,total_amount,currency,payment_method)
  SELECT ('76000000-0000-4000-8000-00000000000'||right(id::text,1))::uuid,'terms-paid-'||right(id::text,1),'71000000-0000-4000-8000-000000000002',operator_id,id,current_date+120,1,100,0,100,'USD','card'

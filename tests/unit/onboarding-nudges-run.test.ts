@@ -42,7 +42,7 @@ const reaccept = (over: Record<string, unknown> = {}) => ({
   stripe_account_id: null, provider_revoked_at: null, charges_enabled: false, payouts_enabled: false, details_submitted: false, card_payments_active: false, transfers_active: false,
   activated_at: null, suspended_at: null, progress_at: "2026-10-22T00:18:54Z", claim_valid: true, listing_valid: true,
   has_price: true, has_capacity: true, has_policy: true, has_open_dates: true, has_price_unit: true,
-  payout_status: "pending_review", payout_revoked_at: null, w8ben_certified: true, w8ben_signed_at: "2026-10-22T00:18:54Z",
+  payout_status: "pending_review", payout_revoked_at: null, tax_details_confirmed_at: null, w8ben_certified: true, w8ben_signed_at: "2026-10-22T00:18:54Z",
   opted_out: false, operator_last_nudged_at: "2026-11-04T16:15:02Z",
   history: [
     { stage: "business_details", sentAt: "2026-11-04T16:15:02Z" },

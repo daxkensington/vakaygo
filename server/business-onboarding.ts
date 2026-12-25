@@ -72,7 +72,7 @@ type Onboarding = {
 type PayoutProfile = {
   id: string; listing_id: string; operator_id: string;
   payout_method: "paypal" | "wise" | "bank_wire"; payout_currency: string;
-  w8ben_certified: boolean; w8ben_signed_at: string | null;
+  tax_details_confirmed_at: string | null; w8ben_certified: boolean; w8ben_signed_at: string | null;
   status: "pending_review" | "verified" | "rejected"; revoked_at: string | null;
 };
 type Context = {
@@ -129,6 +129,10 @@ function providerMatches(ctx: Context) {
     && Array.isArray(ctx.config_countries) && ctx.config_countries.includes(n.business_country)
     && n.provider_country === n.business_country && !n.provider_revoked_at;
 }
+/** Same rule as vakaygo_onboarding_complete: confirmed tax details, or the US form older profiles signed. */
+function taxDetailsComplete(p: PayoutProfile) {
+  return !!p.tax_details_confirmed_at || (p.w8ben_certified === true && !!p.w8ben_signed_at);
+}
 function payoutProfileReady(ctx: Context) {
   const n = ctx.onboarding;
   const p = ctx.payout_profile;
@@ -137,7 +141,7 @@ function payoutProfileReady(ctx: Context) {
     && isCountryCode(n.business_country)
     && !!p && p.listing_id === ctx.listing_id && p.operator_id === ctx.operator_id
     && p.status === "verified" && !p.revoked_at
-    && p.w8ben_certified === true && !!p.w8ben_signed_at;
+    && taxDetailsComplete(p);
 }
 function stripePaymentReady(ctx: Context) {
   const n = ctx.onboarding;
@@ -240,7 +244,7 @@ export async function getOnboardingStatus(listingId: string, operatorId: string,
         method: ctx.payout_profile.payout_method,
         currency: ctx.payout_profile.payout_currency,
         status: ctx.payout_profile.status,
-        w8benCertified: ctx.payout_profile.w8ben_certified,
+        taxDetailsComplete: taxDetailsComplete(ctx.payout_profile),
         revoked: !!ctx.payout_profile.revoked_at,
       },
     } : {}),

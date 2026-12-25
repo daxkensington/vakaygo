@@ -1353,6 +1353,11 @@ export const operatorPayoutProfiles = pgTable("operator_payout_profiles", {
   bankRoutingOrBranch: varchar("bank_routing_or_branch", { length: 128 }),
   intermediaryBankSwift: varchar("intermediary_bank_swift", { length: 32 }),
   minimumPayoutUsd: decimal("minimum_payout_usd", { precision: 10, scale: 2 }).default("50.00").notNull(),
+  taxCountry: varchar("tax_country", { length: 2 }),
+  taxId: varchar("tax_id", { length: 128 }), // null with tax_details_confirmed_at set = the business has no tax number
+  businessRegistrationNumber: varchar("business_registration_number", { length: 128 }),
+  taxDetailsConfirmedAt: timestamp("tax_details_confirmed_at", { withTimezone: true }),
+  // Legacy US form, no longer collected (migration 0028). Profiles that signed it stay eligible.
   w8benCertified: boolean("w8ben_certified").default(false).notNull(),
   w8benBeneficialOwner: varchar("w8ben_beneficial_owner", { length: 256 }),
   w8benCountry: varchar("w8ben_country", { length: 2 }),

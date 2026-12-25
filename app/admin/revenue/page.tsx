@@ -31,10 +31,9 @@ type AdminPayoutProfile = {
   bankAccountHolder: string | null;
   bankAccountNumberMasked: string | null;
   bankSwiftBic: string | null;
-  w8benCertified: boolean;
-  w8benBeneficialOwner: string | null;
-  w8benCountry: string | null;
-  w8benSignedName: string | null;
+  taxCountry: string | null;
+  taxDetailsConfirmed: boolean;
+  usFormOnFile: boolean;
 };
 
 type AdminPendingPayout = {
@@ -321,7 +320,7 @@ export default function AdminRevenuePage() {
               Caribbean Payout Profiles &amp; Operator Settlements
             </h2>
             <p className="text-sm text-navy-400 mt-1">
-              Verify non-US Caribbean operator payout profiles (Wise, PayPal, Bank Wire + Form W-8BEN) and settle 48h post-trip escrow payouts.
+              Verify non-US Caribbean operator payout profiles (Wise, PayPal, bank wire and tax details) and settle 48h post-trip escrow payouts.
             </p>
           </div>
           {pendingPayouts.length > 0 && (
@@ -371,7 +370,7 @@ export default function AdminRevenuePage() {
                     <th className="pb-2">Listing / Island</th>
                     <th className="pb-2">Operator</th>
                     <th className="pb-2">Rail &amp; Details</th>
-                    <th className="pb-2">W-8BEN</th>
+                    <th className="pb-2">Tax details</th>
                     <th className="pb-2">Status</th>
                     <th className="pb-2 text-right">Actions</th>
                   </tr>
@@ -392,16 +391,16 @@ export default function AdminRevenuePage() {
                           {prof.payoutMethod} ({prof.payoutCurrency})
                         </div>
                         <div className="text-xs text-navy-400">
-                          {prof.bankAccountHolder || prof.w8benBeneficialOwner || prof.businessLegalName || ""}
+                          {prof.bankAccountHolder || prof.businessLegalName || ""}
                           {prof.wiseRecipientEmail || prof.paypalEmail ? ` · ${prof.wiseRecipientEmail || prof.paypalEmail}` : ""}
                           {prof.bankName ? ` · ${prof.bankName}` : ""}
                           {prof.bankAccountNumberMasked ? ` · ${prof.bankAccountNumberMasked}` : ""}
                         </div>
                       </td>
                       <td className="py-3 text-xs">
-                        {prof.w8benCertified ? (
+                        {prof.taxDetailsConfirmed || prof.usFormOnFile ? (
                           <span className="text-emerald-700 font-medium">
-                            Certified ({prof.w8benCountry || "Non-US"})
+                            Confirmed{prof.taxCountry ? ` (${prof.taxCountry})` : ""}
                           </span>
                         ) : (
                           <span className="text-amber-700">Missing</span>

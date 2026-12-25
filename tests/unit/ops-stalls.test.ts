@@ -16,7 +16,7 @@ const control = (over: Record<string, unknown> = {}) => ({
   enabled: true, pauseReason: "", healthReady: true, healthReason: "provider_metadata_verified", healthCheckedAt: hoursAgo(0.1), ...over,
 });
 const passing: PayoutProfileChecks = {
-  claimVerified: true, listingSetupValid: true, termsCurrent: true, taxFormSigned: true,
+  claimVerified: true, listingSetupValid: true, termsCurrent: true, taxDetailsConfirmed: true,
   taxCountryMatchesBusiness: true, bankCountryMatchesBusiness: true, accountHolderMatchesBusiness: true,
 };
 const item = (over: Partial<ReviewItem> = {}): ReviewItem => ({

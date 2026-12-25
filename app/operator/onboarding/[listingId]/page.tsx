@@ -14,7 +14,7 @@ type PayoutProfileSummary = {
   method: "paypal" | "wise" | "bank_wire";
   currency: string;
   status: "pending_review" | "verified" | "rejected";
-  w8benCertified: boolean;
+  taxDetailsComplete: boolean;
   revoked: boolean;
 };
 type Onboarding = {
@@ -165,7 +165,7 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
   const payoutPending = !!payout && payout.status === "pending_review" && !payout.revoked;
   const payoutNeedsUpdate = !!payout && !payoutVerified && !payoutPending;
   const nextStep = status ? nextOnboardingStep({
-    requirements: { ...status.requirements, payments: status.requirements.payments || (payoutVerified && payout.w8benCertified) },
+    requirements: { ...status.requirements, payments: status.requirements.payments || (payoutVerified && payout.taxDetailsComplete) },
     listingStatus: status.listing.status || (status.reason === "listing_incomplete" && status.requirements.listing ? "pending_review" : "active"),
     payoutProfileStatus: payout?.status ?? null,
     payoutProfileRevoked: payout?.revoked === true,
@@ -238,7 +238,7 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
         <p className="mt-2 text-sm text-navy-500">{!savedCountry
           ? "Save your company's country or territory of registration above to see how you will be paid."
           : directPayouts
-            ? `Companies registered in ${savedCountryName || savedCountry} are paid directly by VakayGo: after each completed booking we send your earnings by ${PAYOUT_METHODS}, in USD, EUR or a supported local currency. Submit your payout details and sign the W-8BEN form once; we verify them within two business days. No Stripe account is needed.`
+            ? `Companies registered in ${savedCountryName || savedCountry} are paid directly by VakayGo: after each completed booking we send your earnings by ${PAYOUT_METHODS}, in USD, EUR or a supported local currency. Add your payout and tax details once; we verify them within two business days. No Stripe account is needed.`
             : "Complete the listing information and Stripe's company, identity and payout checks. Eligibility is verified automatically; returning from Stripe alone does not complete onboarding."}</p>
         <div className="mt-5 flex flex-wrap gap-3">
           <Link href={`/operator/listings/${listingId}`} className={status.requirements.listing || onlyDatesMissing(gaps) ? secondaryClass : buttonClass}>{status.requirements.listing || onlyDatesMissing(gaps) ? "Review listing details" : "Set price, capacity and open dates"}</Link>
@@ -273,7 +273,7 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
           <div className="mt-4 rounded-xl border border-teal-200 bg-teal-50/70 p-4 text-sm text-navy-700">
             <span className="font-semibold">Direct payout profile ({payout.method === "bank_wire" ? "Bank transfer" : payout.method === "paypal" ? "PayPal" : "Wise"} · {payout.currency}):</span>{" "}
             {payoutVerified
-              ? "Verified for platform-escrow bookings (Form W-8BEN on file)."
+              ? "Verified. VakayGo sends your earnings after each completed booking."
               : payoutPending
                 ? "Submitted and awaiting compliance verification."
                 : "Requires updates in payout settings."}
