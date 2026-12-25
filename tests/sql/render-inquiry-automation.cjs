@@ -23,7 +23,7 @@ const NAMES = {
   PENDING_ANSWER_DELIVERIES_SQL: "pending_deliveries", SMS_LOAD_SQL: "sms_load", SMS_FINISH_SQL: "sms_finish", SMS_CLAIM_SQL: "sms_claim",
   SMS_REQUEUE_SQL: "sms_requeue", SMS_RESERVE_PHONE_SQL: "reserve_phone", SMS_PHONE_SUPPRESSED_SQL: "phone_suppressed",
   SMS_RELEASE_PHONE_SQL: "release_phone", SMS_SUPPRESS_PHONE_SQL: "suppress_phone", SMS_SENT_PHONE_SQL: "sent_phone",
-  NOTICE_EMAILED_SQL: "notice_emailed", SMS_QUEUE_SQL: "sms_queue", SMS_QUEUED_SQL: "sms_queued", SMS_EXPIRE_QUEUED_SQL: "expire_queued",
+  NOTICE_EMAILED_SQL: "notice_emailed", SMS_QUEUE_SQL: "sms_queue", SMS_QUEUED_SQL: "sms_queued", SMS_EXPIRE_QUEUED_SQL: "expire_queued", SMS_RETRY_BLOCKED_SQL: "retry_blocked",
   SMS_COUNT_STALE_CLAIMS_SQL: "count_stale_sms_claims", SMS_MARK_STALE_UNCERTAIN_SQL: "mark_stale_sms_uncertain",
   FLAG_SQL: "flag", FOLLOWUP_DUE_SQL: "followup_due", FOLLOWUP_CLAIM_SQL: "followup_claim",
 };
@@ -242,6 +242,20 @@ must("an expired inquiry is in the text queue", `(SELECT count(*) FROM ${t})=1`)
 run("SMS_EXPIRE_QUEUED_SQL");
 must("expired inquiries were left in the queue", `${col(q(6), "business_notice_status")}='skipped:inquiry_closed' AND ${col(q(7), "business_notice_status")}='skipped:inquiry_closed'`);
 must("an open inquiry was removed from the queue", `${col(q(2), "business_notice_status")}='queued'`);
+
+// Blocked texts: only what certainly never left, a day later, while the inquiry is open.
+emit(`CREATE TEMP TABLE ia_before_retry AS SELECT id, business_notice_status, business_notice_at FROM listing_inquiries;`);
+const retried = (n, status, age) => {
+  emit(`UPDATE listing_inquiries SET business_notice_status='${status}', business_notice_at=now()-interval '${age}' WHERE id='${q(n)}';`);
+  run("SMS_RETRY_BLOCKED_SQL");
+  return col(q(n), "business_notice_status");
+};
+must("a text blocked by a switched-off country was not tried again", `${retried(4, "failed:twilio_21408", "21 hours")}='queued'`);
+must("a number that was not understood was not tried again", `${retried(4, "skipped:phone_not_international", "21 hours")}='queued'`);
+must("a blocked text was tried again too soon", `${retried(4, "failed:twilio_21408", "2 hours")}='failed:twilio_21408'`);
+for (const status of ["failed:uncertain", "failed:twilio_30003", "skipped:recipient_opted_out", "sent"]) must(`${status} was tried again`, `${retried(4, status, "9 days")}='${status}'`);
+must("a text for a past date was tried again", `${retried(7, "failed:twilio_21408", "2 days")}='failed:twilio_21408'`);
+emit(`UPDATE listing_inquiries i SET business_notice_status=b.business_notice_status, business_notice_at=b.business_notice_at FROM ia_before_retry b WHERE b.id=i.id;`);
 
 run("SMS_CLAIM_SQL", q(2));
 must("the text was not claimed", `${col(q(2), "business_notice_status")}='sending'`);

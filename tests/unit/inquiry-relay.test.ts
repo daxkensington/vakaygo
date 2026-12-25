@@ -22,14 +22,23 @@ describe("business phone to an international number", () => {
     ["0030 694 555 0100", "crete", "306945550100"],
     ["(242) 555-0100", "bahamas", "12425550100"],
     ["1 876 555 0100", "jamaica", "18765550100"],
+    ["586 0100", "aruba", "2975860100"],
+    ["9 555 0100", "curacao", "59995550100"],
+    ["717 0100", "bonaire", "5997170100"],
+    ["226 0100", "ambergris-caye", "5012260100"],
+    ["0596 55 01 00", "martinique", "596596550100"],
+    ["0696 55 01 00", "martinique", "596696550100"],
+    ["0690 55 01 00", "guadeloupe", "590690550100"],
   ])("%s on %s is %s", (phone, island, expected) => {
     expect(internationalPhoneDigits(phone, island)).toBe(expected);
   });
 
   it.each([
-    ["9 555 0100", "curacao"],        // local number, country code not knowable from the digits
-    ["0596 55 01 00", "martinique"],  // national format outside the North American plan
+    ["555 0100", "curacao"],          // the old seven digits, without the island's 9
+    ["06 12 55 01 00", "martinique"], // a mainland French mobile
+    ["0596 55 01 00", "guadeloupe"],  // the neighbouring island's range
     ["555 0100", "bonaire"],
+    ["(305) 555-0100", "aruba"],      // a US number written without its country code
     ["694 555 0100", "crete"],
     ["(242) 555-0100", "atlantis"],   // unknown destination
     ["(042) 555-0100", "bahamas"],    // not a valid area code
