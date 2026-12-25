@@ -309,6 +309,84 @@ export function describeWaiting(step: OnboardingNextStep): string | null {
     : "Your listing is with our team for review. Nothing is needed from you right now.";
 }
 
+// ─── Everything left, on one page ──────────────────────────────────
+
+/** What the setup-page email says to one business. A practice run reports exactly this. */
+export interface SetupPageMail {
+  /** What is left (setupPageItems). */
+  items: string[];
+  /** The price on file, for the owner to check; null when there is none yet. */
+  onFile: string | null;
+  /** VakayGo's share of a booking, in percent; 0 for a restaurant, whose table requests are free. */
+  feePercent: number;
+  /** Payout details are still to be sent or checked; otherwise the owner opens the listing with a button on the page. */
+  payoutReview: boolean;
+  /** Earlier reminders pointed at three separate pages. */
+  hadReminders: boolean;
+  /** An earlier reminder said it was the last one about this step. */
+  saidLast: boolean;
+  /** Another listing of this business takes bookings, and this one still needs company or payout details. */
+  otherListingOpen: boolean;
+}
+
+/** Company and payout details are asked for once per listing, also when the business has given them for another one. */
+export const SETUP_ITEM = { company: "your company details and our terms", payout: "how you'd like to be paid" } as const;
+
+/**
+ * What a business still has to do, in the setup page's own order. Null when
+ * part of it is on another page (a hidden listing, a calendar with no open day,
+ * a stay whose shortest stay is longer than its longest, a Stripe account,
+ * payout details that were sent back) or nothing is left: those keep their own
+ * reminder.
+ */
+export function setupPageItems(s: OnboardingSnapshot, gaps: ListingGaps | null): string[] | null {
+  const r = s.requirements;
+  const payoutSent = s.payoutProfileStatus === "pending_review" && !s.payoutProfileRevoked;
+  const payoutOpen = !r.payments && !payoutSent;
+  if (!gaps || gaps.openDates || s.listingStatus !== "active") return null;
+  if (!r.listing && !(gaps.price || gaps.unit || gaps.capacity || gaps.policy)) return null;
+  if (payoutOpen && (s.stripeConnected || s.payoutProfileStatus !== null)) return null;
+  const items: string[] = [];
+  if (gaps.price || gaps.unit) items.push("your price");
+  if (gaps.capacity) items.push("how many guests you can take");
+  if (gaps.policy) items.push("your cancellation policy");
+  if (!r.business || !r.representative) items.push(SETUP_ITEM.company);
+  else if (!r.terms) items.push(s.acceptedEarlierTerms ? "your OK on our updated terms" : "our terms");
+  if (payoutOpen) items.push(SETUP_ITEM.payout);
+  return items.length ? items : null;
+}
+
+/** What a traveler would pay today. Much of it came with the listing, so the owner is shown it before going live. */
+export function priceOnFile(listing: { priceAmount: string | number | null; priceUnit: string | null; maxGuests: number | null }, gaps: ListingGaps | null): string | null {
+  const price = Number(listing.priceAmount);
+  const guests = Number(listing.maxGuests);
+  if (!gaps || gaps.price || gaps.unit || !(price > 0) || !listing.priceUnit) return null;
+  const amount = price.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: Number.isInteger(price) ? 0 : 2 });
+  return `${amount} per ${listing.priceUnit}${guests > 0 ? `, up to ${guests.toLocaleString("en-US")} ${guests === 1 ? "guest" : "guests"}` : ""}`;
+}
+
+/** The name after "Hi": what stands before a comma, or null when it is too long to be a name. */
+export function greetingName(name: string | null | undefined): string | null {
+  const short = (name || "").split(",")[0].replace(/\s+/g, " ").trim();
+  return short.length > 1 && short.length <= 32 ? short : null;
+}
+
+/**
+ * December 2026: everything a business has left moved onto one page. One that
+ * had used up its three reminders for a step is told so once. The third said we
+ * would not write about that step again, so this email names that promise.
+ * One that heard from us since `quietSince` already has a link to the page.
+ * `from` is a moment when it is December 29 at every destination.
+ */
+export const SETUP_PAGE_NEWS = { from: "2026-12-29T08:00:00Z", quietSince: "2026-12-25T00:00:00Z" } as const;
+export const beforeSetupPage = (at: Date | string) => ms(at) < ms(SETUP_PAGE_NEWS.quietSince);
+
+export function setupPageNewsDue(input: NudgeDecisionInput, now: Date): boolean {
+  const usual = decideNudge(input, now);
+  return !usual.send && usual.reason === "max_reached" && now.getTime() >= ms(SETUP_PAGE_NEWS.from)
+    && (!input.operatorLastNudgedAt || beforeSetupPage(input.operatorLastNudgedAt)) && input.history.every(entry => beforeSetupPage(entry.sentAt));
+}
+
 // ─── Reminder cadence ──────────────────────────────────────────────
 
 const HOUR = 3_600_000;

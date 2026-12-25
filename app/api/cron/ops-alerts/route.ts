@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
+import { isDryRun } from "@/lib/dry-run";
 import { logger } from "@/lib/logger";
 import { OPS_ALERTS_FLAG, opsAlertsEnabled, runOpsStallAlerts } from "@/server/ops-stalls";
 
@@ -34,7 +35,7 @@ function authorized(request: Request): boolean {
 
 export async function GET(request: Request) {
   if (!authorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const dryRun = new URL(request.url).searchParams.get("dryRun") === "1";
+  const dryRun = isDryRun(request);
   try {
     if (!await opsAlertsEnabled()) {
       return NextResponse.json({ ok: true, enabled: false, reason: `${OPS_ALERTS_FLAG} is off`, dryRun });

@@ -4,7 +4,7 @@ import { OPERATOR_TERMS_FEES, OPERATOR_TERMS_VERSION, PREVIOUS_OPERATOR_TERMS_PA
 
 /** Proposed agreement revision: publish only after the documented business review. */
 export default function OperatorTermsPage() {
-  return <main className="mx-auto max-w-3xl space-y-6 p-6 md:p-8 text-navy-700">
+  return <div className="mx-auto max-w-3xl space-y-6 p-6 md:p-8 text-navy-700">
     <Link href="/operator/listings" className="font-semibold text-gold-700">Back to your listings</Link>
     <h1 className="text-3xl font-bold">Operator terms</h1>
     <p className="font-semibold">Version {OPERATOR_TERMS_VERSION}</p>
@@ -43,5 +43,5 @@ export default function OperatorTermsPage() {
       <p>Accept the exact version displayed in your business dashboard. A material revision requires a new version and your company&apos;s explicit acceptance. New-booking and new-payment eligibility can remain closed until that acceptance and the other activation requirements are complete. Existing paid-booking, cancellation, refund and support records remain available.</p>
       <p>Contact <a href="mailto:bookings@vakaygo.com" className="font-semibold text-gold-700 underline">bookings@vakaygo.com</a> for questions about these terms, your settlement arrangements or an existing booking.</p>
     </section>
-  </main>;
+  </div>;
 }
