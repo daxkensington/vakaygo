@@ -219,7 +219,8 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
     };
     try {
       const [current, editable] = await Promise.all([
-        read(`/api/operator/onboarding/${encodeURIComponent(listingId)}`),
+        // refresh=1 re-reads the payment provider for a Stripe business; without a Stripe account it does nothing.
+        read(`/api/operator/onboarding/${encodeURIComponent(listingId)}?refresh=1`),
         read(`/api/operator/listings/${encodeURIComponent(listingId)}`),
       ]);
       if (request !== latest.current) return;

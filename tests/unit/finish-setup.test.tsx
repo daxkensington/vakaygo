@@ -142,6 +142,13 @@ it("keeps what was typed in one part when another part is saved", async () => {
   expect(control(part("How you get paid")!, "Wise email").value).toBe("pay@example.invalid");
 });
 
+it("asks for the current payment provider state, so a finished Stripe business is not shown as unfinished", async () => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true, payments: true }; Object.assign(status, { business: { ...company, country: "CA" }, stripe: { connected: true }, listingGaps: noGaps });
+  await render();
+  expect(vi.mocked(fetch)).toHaveBeenCalledWith(`/api/operator/onboarding/${listingId}?refresh=1`, expect.objectContaining({ cache: "no-store" }));
+  expect(part("How you get paid")).toBeNull(); expect(part("Open for bookings")).not.toBeNull();
+});
+
 it("sends rejected payouts and Stripe countries to the pages that handle them", async () => {
   status.payoutProfile = { status: "rejected", revoked: false, taxDetailsComplete: true };
   await render(); expect(part("How you get paid")!.querySelector("a")?.getAttribute("href")).toBe(`/operator/payouts?listingId=${listingId}`);
