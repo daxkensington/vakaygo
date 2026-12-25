@@ -37,6 +37,10 @@
       "schedule": "0 4 * * 3"
     },
     {
+      "path": "/api/cron/check-closures",
+      "schedule": "20 4 * * *"
+    },
+    {
       "path": "/api/cron/booking-mail",
       "schedule": "*/30 * * * *"
     },

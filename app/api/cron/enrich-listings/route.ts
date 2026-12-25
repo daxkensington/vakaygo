@@ -5,7 +5,6 @@ import { sql } from "drizzle-orm";
 
 import { logger } from "@/lib/logger";
 import { recordValue, textValue, textList } from "@/lib/value-guards";
-import { closedBusinessAction } from "@/lib/listing-import-guards";
 type EnrichmentListing = { id: string; title: string; type: string; description: string | null; priceAmount: string | null; typeData: unknown };
 
 export const maxDuration = 300;
@@ -90,12 +89,10 @@ export async function GET(req: Request) {
         if (!td.phone && phone) newTd.phone = phone;
         if (hours) newTd.hours = hours;
         const businessStatus = textValue(r.business_status);
-        if (businessStatus) newTd.businessStatus = businessStatus;
-        const closure = closedBusinessAction(businessStatus, td.unclaimed === true || td.unclaimed === "true");
-        if (closure) {
-          newTd.pausedReason = closure.reason;
-          newTd.pausedAt = new Date().toISOString();
-        }
+        // A permanent closure is only acted on by the daily check-closures job,
+        // which first looks for the same business under a newer Google entry.
+        // Leaving businessStatusCheckedAt unset or old keeps it in that queue.
+        if (businessStatus && businessStatus !== "CLOSED_PERMANENTLY") newTd.businessStatus = businessStatus;
 
         const newDesc = textValue(recordValue(r.editorial_summary).overview);
         if (newDesc && newDesc.length > 30 && (listing.description?.length || 0) < 80) {
@@ -106,7 +103,6 @@ export async function GET(req: Request) {
           UPDATE listings
           SET type_data = ${JSON.stringify(newTd)}::jsonb,
               updated_at = NOW()
-              ${closure ? sql`, status = 'paused'` : sql``}
               ${descUpdate ? sql`, description = ${descUpdate}` : sql``}
           WHERE id = ${listing.id}::uuid
         `);
