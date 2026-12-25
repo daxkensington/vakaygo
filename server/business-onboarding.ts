@@ -7,6 +7,7 @@ import { createConnectAccount, createAccountLink, getAccountStatus } from "@/ser
 import { expireListingPendingCheckouts } from "@/server/booking-checkout-safety";
 import { revalidateListing } from "@/lib/revalidate-listing";
 import { isCountryCode } from "@/lib/countries";
+import { logger } from "@/lib/logger";
 
 import { OPERATOR_TERMS_VERSION } from "@/lib/operator-terms";
 export { OPERATOR_TERMS_VERSION };
@@ -34,6 +35,8 @@ export function onboardingErrorResponse(error: unknown) {
   const code = failure?.code ?? failure?.cause?.code;
   if (code === "23514" || code === "23502") return NextResponse.json({ error: "One of the values you entered is not accepted. Check the currency and details, then try again." }, { status: 400 });
   const expected = message.match(/VG_ONBOARDING:([^\n]+)/)?.[1];
+  // Only what kind of failure it was: a database error can quote the row, which holds bank and tax details.
+  if (!expected) logger.error("Business onboarding request failed", { name: error instanceof Error ? error.name : typeof error, code });
   return NextResponse.json({ error: expected || "Business onboarding is temporarily unavailable" }, { status: expected ? 409 : 503 });
 }
 export async function requireCurrentOperator() {
@@ -73,7 +76,7 @@ type PayoutProfile = {
   id: string; listing_id: string; operator_id: string;
   payout_method: "paypal" | "wise" | "bank_wire"; payout_currency: string;
   tax_details_confirmed_at: string | null; w8ben_certified: boolean; w8ben_signed_at: string | null;
-  status: "pending_review" | "verified" | "rejected"; revoked_at: string | null;
+  status: "pending_review" | "verified" | "rejected"; revoked_at: string | null; admin_notes?: string | null;
 };
 type Context = {
   listing_id: string; operator_id: string; title: string; slug: string; island_slug: string; listing_status: string;
@@ -246,6 +249,8 @@ export async function getOnboardingStatus(listingId: string, operatorId: string,
         status: ctx.payout_profile.status,
         taxDetailsComplete: taxDetailsComplete(ctx.payout_profile),
         revoked: !!ctx.payout_profile.revoked_at,
+        // Written for the business by the person who sent the details back.
+        note: ctx.payout_profile.status === "rejected" ? ctx.payout_profile.admin_notes || null : null,
       },
     } : {}),
     activatedAt: n?.activated_at || null,

@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/neon-http";
 import { bookings, listings, users, islands, promoCodes, promoCodeUses, availability, pricingRules } from "@/drizzle/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { calculateBookingPrice } from "@/lib/pricing";
-import { calculateTransferUnitPrice } from "@/lib/transfer-pricing";
+import { calculateTransferUnitPrice, TRANSFER_VEHICLE_TYPES, type TransferVehicleType } from "@/lib/transfer-pricing";
 import { bookingSubtotal } from "@/lib/booking-quantity";
 import { shouldRequestBooking } from "@/lib/booking-request";
 import { toWallClockDate } from "@/lib/booking-time";
@@ -124,6 +124,13 @@ export async function POST(request: Request) {
     if (listing.maxGuests && guestCount > listing.maxGuests) {
       return NextResponse.json(
         { error: `Maximum ${listing.maxGuests} guests allowed for this listing` },
+        { status: 400 }
+      );
+    }
+
+    if (listing.type === "transfer" && guestCount > TRANSFER_VEHICLE_TYPES[vehicleType as TransferVehicleType].maxPassengers) {
+      return NextResponse.json(
+        { error: `This car takes up to ${TRANSFER_VEHICLE_TYPES[vehicleType as TransferVehicleType].maxPassengers} passengers. Choose a larger one.` },
         { status: 400 }
       );
     }

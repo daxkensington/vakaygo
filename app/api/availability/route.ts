@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
-import { availability, bookings } from "@/drizzle/schema";
+import { availability, bookings, listings } from "@/drizzle/schema";
 import { eq, and, gte, lt, inArray, sql } from "drizzle-orm";
 
 import { logger } from "@/lib/logger";
@@ -52,6 +52,10 @@ export async function GET(request: Request) {
     const endDate = new Date(Date.UTC(year, mon, 1));
 
     const db = getDb();
+
+    // One booking takes the whole place for the night, however many guests come (the same rule as the database).
+    const [kind] = managing ? [] : await db.select({ type: listings.type }).from(listings).where(eq(listings.id, listingId)).limit(1);
+    const wholePlace = kind?.type === "stay";
 
     // Fetch availability records for the month
     const availabilityRows = await db
@@ -104,7 +108,7 @@ export async function GET(request: Request) {
       const date = day.toISOString().slice(0, 10);
       const rows = availabilityRows.filter(row => row.date.toISOString().slice(0, 10) === date);
       const isBlocked = rows.length === 0 || rows.some(row => row.isBlocked || !row.spots || row.spots <= 0);
-      const spots = isBlocked ? 0 : Math.min(...rows.map(row => row.spots!));
+      const spots = isBlocked ? 0 : wholePlace ? 1 : Math.min(...rows.map(row => row.spots!));
       availabilityMap.push({ date, spots, spotsRemaining: Math.max(0, spots - (bookingsByDate[date] || 0)),
         priceOverride: rows[0]?.priceOverride ?? null, isBlocked });
     }

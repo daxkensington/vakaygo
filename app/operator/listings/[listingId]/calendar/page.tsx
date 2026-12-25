@@ -783,7 +783,7 @@ export default function OperatorCalendarPage() {
               <li>Click and drag across dates to select a range</li>
               <li>Hold Shift + click to extend your selection</li>
               <li>Use the side panel to set pricing, spots, or block dates in bulk</li>
-              <li>Dates without availability records use your base price and unlimited spots</li>
+              <li>New dates open by themselves, 90 days ahead, with your normal price and number of guests</li>
             </ul>
           </div>
 
@@ -1106,7 +1106,7 @@ export default function OperatorCalendarPage() {
                       />
                       <input
                         type="number"
-                        min="0"
+                        min="1"
                         value={panel.spots}
                         onChange={(e) =>
                           setPanel({
@@ -1115,12 +1115,11 @@ export default function OperatorCalendarPage() {
                             touched: { ...panel.touched, spots: true },
                           })
                         }
-                        placeholder="Unlimited"
                         className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-cream-300 text-sm text-navy-700 focus:ring-2 focus:ring-gold-400 focus:border-transparent outline-none transition-all"
                       />
                     </div>
                     <p className="text-[11px] text-navy-400 mt-1">
-                      {spotsMixed ? MIXED_VALUES_HINT : "Leave empty for unlimited capacity"}
+                      {spotsMixed ? MIXED_VALUES_HINT : "How many guests you can take that day"}
                     </p>
                   </div>
                 </>

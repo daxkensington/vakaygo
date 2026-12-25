@@ -64,6 +64,24 @@ it("exports each recorded currency and marks missing earnings instead of inventi
   expect(csv).not.toContain("Gross USD");
 });
 
+const profile = { id: "p", payoutMethod: "wise", payoutCurrency: "USD", wiseRecipientEmail: "owner@example.invalid", bankAccountHolder: "Synthetic Ltd", taxCountry: "GD", taxId: "TAX-1", taxDetailsConfirmedAt: "2099-01-01T00:00:00Z" };
+const withProfile = (over: Record<string, unknown>) => ({ ...data, listings: [{ listingId: "listing", listingTitle: "Synthetic tour", islandName: "Grenada", businessLegalName: "Synthetic Ltd", businessCountry: "GD", payoutProfile: { ...profile, ...over } }] });
+
+it("shows why details were sent back", async () => {
+  await render(withProfile({ status: "rejected", adminNotes: "The account name is not the company's." }));
+  expect(container.querySelector('form [role="alert"]')?.textContent).toContain("Our team wrote: The account name is not the company's.");
+});
+
+it("says before and after saving that a change to approved details pauses new bookings", async () => {
+  await render(withProfile({ status: "verified", adminNotes: "internal" }));
+  const form = container.querySelector("form")!;
+  expect(form.textContent).toContain("Saving a change pauses new bookings until we have checked it"); expect(form.textContent).not.toContain("internal");
+  await act(async () => Array.from(form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(box => box.required)!.click());
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify(withProfile({ status: "pending_review" }))));
+  await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(container.textContent).toContain("New bookings are paused until we have checked the change");
+});
+
 it("saves Wise details with a tax number and no bank fields", async () => {
   await render({ ...data, listings: [{ listingId: "listing", listingTitle: "Synthetic tour", islandName: "Grenada", businessLegalName: "Synthetic Ltd", businessCountry: "GD", payoutProfile: null }] });
   const form = container.querySelector("form")!;

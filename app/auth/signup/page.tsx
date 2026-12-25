@@ -109,7 +109,7 @@ function SignUpContent() {
   }
 
   return (
-    <main className="min-h-screen bg-cream-50 flex items-center justify-center px-6">
+    <main className="min-h-[calc(100dvh_-_var(--privacy-box-room))] bg-cream-50 flex items-center justify-center px-6 py-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <Link href="/" className="text-3xl font-bold text-navy-700">

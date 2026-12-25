@@ -87,6 +87,17 @@ it("keeps settings open when opened before the stored choice finishes hydrating"
   expect(button("Reject analytics")).toBeDefined();
 });
 
+it("never records an address that signs someone in", async () => {
+  document.cookie = `${cookieName}=accepted; Path=/`;
+  for (const pathname of ["/auth/setup-link", "/auth/continue", "/auth/verify-email"]) {
+    nav.pathname = pathname; await render(true);
+    expect(container.querySelector('[data-testid="ga4"]')).toBeNull();
+    expect(container.querySelector('[data-testid="vercel-analytics"]')).toBeNull();
+  }
+  nav.pathname = "/auth/signin"; await render(true);
+  expect(container.querySelector('[data-testid="ga4"]')).not.toBeNull();
+});
+
 it("suppresses the floating consent banner and optional analytics on /admin routes", async () => {
   nav.pathname = "/admin/outreach";
   document.cookie = `${cookieName}=accepted; Path=/`;

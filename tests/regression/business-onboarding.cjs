@@ -51,6 +51,7 @@ function load(options={}) {
     "@/lib/revalidate-listing":{revalidateListing:async value=>invalidated.push(value)},
     "@/lib/countries":countryModule.exports,
     "@/lib/operator-terms":termsModule.exports,
+    "@/lib/logger":{logger:{error:()=>{}}},
   };
   const testModule={exports:{}};
   const context={module:testModule,exports:testModule.exports,require:name=>name==="node:crypto"?require(name):imports[name],
@@ -58,6 +59,15 @@ function load(options={}) {
   vm.runInNewContext(source,context,{filename:"business-onboarding.ts"});
   return {api:testModule.exports,calls,expired,invalidated};
 }
+test("the owner sees why payout details were sent back, and only then",async()=>{
+  const status=async(profile)=>{const context=readyContext();context.payout_profile={id:"p",listing_id:id,operator_id:operator,payout_method:"wise",payout_currency:"USD",
+    tax_details_confirmed_at:new Date().toISOString(),w8ben_certified:false,w8ben_signed_at:null,revoked_at:null,...profile};
+    return (await load({context}).api.getOnboardingStatus(id,operator)).payoutProfile;};
+  assert.equal((await status({status:"rejected",admin_notes:"The account name is not the company's"})).note,"The account name is not the company's");
+  assert.equal((await status({status:"rejected",admin_notes:null})).note,null);
+  assert.equal((await status({status:"verified",admin_notes:"internal"})).note,null);
+});
+
 test("fully verified and activated business is eligible only with both launch gates",async()=>{
   const {api}=load();
   const result=await api.getListingBookingEligibility(id);

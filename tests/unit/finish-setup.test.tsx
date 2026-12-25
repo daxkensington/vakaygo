@@ -2,6 +2,8 @@ import React, { act, Suspense } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.ComponentProps<"a">) => React.createElement("a", props, children) }));
+const auth = vi.hoisted(() => ({ user: { email: "someone@example.invalid" } as { email: string } | null, signOut: vi.fn(async () => undefined) }));
+vi.mock("@/lib/auth-context", () => ({ useAuth: () => auth }));
 import FinishSetupPage from "@/app/operator/setup/[listingId]/page";
 import { ALLOWED_PAYOUT_CURRENCIES, validatePayoutProfileInput } from "@/server/payout-profiles";
 import { PAYOUT_CURRENCY_OPTIONS } from "@/lib/payout-options";
@@ -19,7 +21,7 @@ const base = {
 const company = { legalName: "Synthetic Tours Ltd", country: "GD", address: "1 Example Road", representativeName: "Sam Example" };
 const companyDone = { business: true, representative: true, terms: true };
 const editable = { type: "tour", priceAmount: null, priceUnit: null, maxGuests: 8, cancellationPolicy: "moderate" };
-type State = typeof base & { payoutProfile?: { status: string; revoked: boolean; taxDetailsComplete: boolean } };
+type State = typeof base & { payoutProfile?: { status: string; revoked: boolean; taxDetailsComplete: boolean; note?: string | null } };
 let status: State; let listing: typeof editable | Record<string, unknown>;
 let onWrite: (url: string, body: Record<string, unknown>) => Response | void;
 let writes: { url: string; method: string; body: Record<string, unknown> }[];
@@ -49,31 +51,67 @@ const click = async (element: HTMLElement) => act(async () => element.click());
 const submit = async (scope: Element) => act(async () => { scope.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
 const labels = (scope: Element) => Array.from(scope.querySelectorAll("label")).map(item => item.textContent);
 
-it("asks only for a price when only the price is missing, then closes that part", async () => {
+it("asks for the missing price with the group size on file beside it, then shows what travelers will book", async () => {
   status.requirements = { ...status.requirements, ...companyDone }; status.business = company;
   await render();
   expect(container.textContent).toContain("Two things left");
   const price = part("Your price")!;
-  expect(labels(price)).toHaveLength(2);
+  expect(Array.from(price.querySelectorAll("label")).map(item => item.childNodes[0].textContent)).toEqual(["Price in US dollars", "Per", "Most guests you can take in one day"]);
+  expect(control(price, "Most guests").value).toBe("8");
+  expect(price.textContent).toContain("Once that many have booked, the day is full.");
   expect(part("Your company")).toBeNull();
   expect(price.textContent).toContain("VakayGo keeps 15% of each booking. Listing is free.");
   await type(control(price, "Price in US dollars"), "80");
   // The same commission the terms and the listing page state.
   expect(price.textContent).toContain("so you receive $68.00 per person");
-  onWrite = () => { status.requirements.listing = true; status.listingGaps = noGaps; };
+  onWrite = () => { status.requirements.listing = true; status.listingGaps = noGaps; listing = { ...editable, priceAmount: "80.00", priceUnit: "person" }; };
   await submit(price);
-  // Capacity and policy are already set, so they are never sent back.
-  expect(writes).toEqual([{ url: `/api/listings/${listingId}/update`, method: "PATCH", body: { priceAmount: 80, priceUnit: "person" } }]);
+  // The policy is already set, so it is never sent back.
+  expect(writes).toEqual([{ url: `/api/listings/${listingId}/update`, method: "PATCH", body: { priceAmount: 80, priceUnit: "person", maxGuests: 8 } }]);
   expect(part("Your price")).toBeNull(); expect(container.textContent).toContain("One thing left");
+  const onFile = part("What travelers can book")!;
+  expect(onFile.textContent).toContain("$80.00 per person, and you receive $68.00"); expect(onFile.textContent).toContain("Up to 8 guests a day");
+  expect(onFile.textContent).toContain("Every day is open unless you block it");
+  expect(onFile.querySelector("a")?.getAttribute("href")).toBe(`/operator/listings/${listingId}/calendar`);
 });
 
-it("asks for the group size alone and leaves the saved price untouched", async () => {
+it("lets the owner correct a price that came with the listing", async () => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true }; Object.assign(status, { business: company, listingGaps: noGaps });
+  listing = { ...editable, priceAmount: "350.00", priceUnit: "trip", maxGuests: 10 };
+  await render();
+  await click(Array.from(part("What travelers can book")!.querySelectorAll("button")).find(button => button.textContent === "Change price or guests")!);
+  const form = part("What travelers can book")!;
+  expect(control(form, "Price").value).toBe("350"); expect(control(form, "Per").value).toBe("trip"); expect(control(form, "Cancellation policy").value).toBe("moderate");
+  await type(control(form, "Price"), "420"); await type(control(form, "Most guests"), "6");
+  onWrite = () => { listing = { ...editable, priceAmount: "420.00", priceUnit: "trip", maxGuests: 6 }; };
+  await submit(form);
+  expect(writes[0].body).toEqual({ priceAmount: 420, priceUnit: "trip", maxGuests: 6, cancellationPolicy: "moderate" });
+  expect(part("What travelers can book")!.querySelector("form")).toBeNull(); expect(part("What travelers can book")!.textContent).toContain("$420.00 per trip");
+});
+
+it("tells a transfer business what its one price turns into", async () => {
+  listing = { ...editable, type: "transfer", maxGuests: 4 };
+  await render();
+  const price = part("Your price")!;
+  expect(price.textContent).toContain("1.4 times that"); await type(control(price, "Price"), "45");
+  expect(price.textContent).toContain("your price for a sedan, one way. Travelers can also choose an SUV ($63.00), a minivan ($76.50) or a luxury car ($99.00). A round trip costs 1.8 times as much.");
+  expect(labels(price).at(-1)).toBe("Most passengers you can take in one day");
+});
+
+it("counts guests a night, not a day, for a place to stay", async () => {
+  status.listingGaps = { ...noGaps, capacity: true }; listing = { ...editable, type: "stay", priceAmount: "200", priceUnit: "night", maxGuests: null };
+  await render();
+  expect(labels(part("Your group size")!).at(-1)).toBe("Most guests who can stay"); expect(container.textContent).not.toContain("the day is full");
+});
+
+it("asks for the group size with the saved price filled in, so the owner sees both", async () => {
   status.listingGaps = { ...noGaps, capacity: true }; listing = { ...editable, priceAmount: "85.00", priceUnit: "person", maxGuests: null };
   await render();
   const size = part("Your group size")!;
-  expect(labels(size)).toEqual(["Most guests you can take at once"]);
+  expect(size.textContent).toContain("The price below is the one we have for you. Change it if it isn't right.");
+  expect(control(size, "Price").value).toBe("85"); expect(control(size, "Most guests").value).toBe("");
   await type(control(size, "Most guests"), "12"); await submit(size);
-  expect(writes[0].body).toEqual({ maxGuests: 12 });
+  expect(writes[0].body).toEqual({ priceAmount: 85, priceUnit: "person", maxGuests: 12 });
 });
 
 it("asks a business that accepted earlier terms only to accept the new version", async () => {
@@ -150,8 +188,8 @@ it("asks for the current payment provider state, so a finished Stripe business i
 });
 
 it("sends rejected payouts and Stripe countries to the pages that handle them", async () => {
-  status.payoutProfile = { status: "rejected", revoked: false, taxDetailsComplete: true };
-  await render(); expect(part("How you get paid")!.querySelector("a")?.getAttribute("href")).toBe(`/operator/payouts?listingId=${listingId}`);
+  status.payoutProfile = { status: "rejected", revoked: false, taxDetailsComplete: true, note: "The account name is not the company's." };
+  await render(); expect(part("How you get paid")!.textContent).toContain("Our team wrote: The account name is not the company's."); expect(part("How you get paid")!.querySelector("a")?.getAttribute("href")).toBe(`/operator/payouts?listingId=${listingId}`);
   await act(async () => root.unmount()); root = createRoot(container);
   delete status.payoutProfile; status.business = { ...company, country: "CA" };
   await render(); expect(part("How you get paid")!.querySelector("a")?.getAttribute("href")).toBe(`/operator/onboarding/${listingId}#payments`);
@@ -173,8 +211,24 @@ it("shows no forms for an unclaimed, paused or refused listing", async () => {
   status.requirements.claim = true; status.reason = "suspended";
   await render(); expect(container.querySelector("form")).toBeNull(); expect(container.textContent).toContain("on hold");
   await act(async () => root.unmount()); root = createRoot(container);
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "You do not own this listing" }, { status: 403 })));
-  await render(); expect(container.querySelector("form")).toBeNull(); expect(container.textContent).toContain("You do not own this listing");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Business onboarding is temporarily unavailable" }, { status: 503 })));
+  await render(); expect(container.querySelector("form")).toBeNull(); expect(container.textContent).toContain("temporarily unavailable");
+});
+
+it("offers the way to the right account when this one does not own the listing", async () => {
+  const assign = vi.fn(); vi.spyOn(window, "location", "get").mockReturnValue({ assign } as unknown as Location);
+  for (const [status, body] of [[403, { error: "You do not own this listing" }], [403, { error: "Business account required", code: "role_required" }]] as const) {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(body, { status })));
+    await render();
+    expect(container.querySelector("h1")?.textContent).toBe("This listing is on another account"); expect(container.textContent).toContain("signed in as someone@example.invalid");
+    await click(container.querySelector("button")!);
+    expect(assign).toHaveBeenLastCalledWith(`/auth/signin?method=email&next=${encodeURIComponent(`/operator/setup/${listingId}`)}`);
+    await act(async () => root.unmount()); root = createRoot(container);
+  }
+  expect(auth.signOut).toHaveBeenCalledTimes(2);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Verify your email before managing a business.", code: "email_unverified" }, { status: 403 })));
+  await render(); expect(container.textContent).toContain("Verify your email"); expect(container.textContent).not.toContain("another account");
+  vi.restoreAllMocks();
 });
 
 it("offers exactly the currencies the server accepts", () => {

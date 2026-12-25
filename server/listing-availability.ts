@@ -1,4 +1,7 @@
 import { neon } from "@neondatabase/serverless";
+import { and, eq, gte, sql as sqlText, type SQL } from "drizzle-orm";
+import type { NeonHttpDatabase } from "drizzle-orm/neon-http";
+import { availability, listings } from "@/drizzle/schema";
 
 /**
  * Open the next 90 days for a listing that has no future availability yet.
@@ -29,6 +32,28 @@ export async function ensureDefaultAvailability(listingId: string): Promise<numb
     [listingId, DEFAULT_OPEN_DAYS]
   ) as { date: string }[];
   return rows.length;
+}
+
+/**
+ * Open days carry a number of spots taken from the group size when they were
+ * opened, or a guess (1 for a car, 10 for a tour) when there was none yet.
+ * When the owner sets or changes the group size, the days that still have that
+ * automatic number follow it; a day the owner gave its own number keeps it.
+ * Without this a taxi for four people kept "1 left" on every day.
+ *
+ * Returned as a statement so it is saved in ONE transaction with the listing
+ * (`db.batch`), and must run first: it reads the group size being replaced.
+ * `unchanged` is the same condition the listing save checks, so a save that is
+ * refused leaves the calendar alone too. Stays take one booking a night
+ * whatever the group size, so they are not touched.
+ */
+export function spotsFollowGroupSize(db: NeonHttpDatabase, listingId: string, groupSize: number, unchanged: SQL | undefined) {
+  return db.update(availability).set({ spots: groupSize, spotsRemaining: groupSize }).where(and(
+    eq(availability.listingId, listingId),
+    gte(availability.date, sqlText`current_date`),
+    sqlText`exists (select 1 from ${listings} where ${unchanged} and ${listings.type} <> 'stay' and ${listings.maxGuests} is distinct from ${groupSize}
+      and case when ${listings.maxGuests} is null then ${availability.spots} in (1, 10) else ${availability.spots} = ${listings.maxGuests} end)`,
+  ));
 }
 
 export async function extendClaimedAvailability(): Promise<{ candidates: number; opened: number }> {

@@ -383,7 +383,8 @@ function AvailableDatesCalendar({ listingId, onDateSelect, mode = "view" }: Prop
               )}
 
               {/* Spots remaining */}
-              {avail?.spotsRemaining != null && !isPast && !isBlocked && (
+              {/* "1 left" says nothing on a day that only ever takes one booking. */}
+              {avail?.spotsRemaining != null && (avail.spots ?? 0) > 1 && !isPast && !isBlocked && (
                 <span className="text-[9px] text-teal-500 leading-tight">
                   {avail.spotsRemaining} left
                 </span>

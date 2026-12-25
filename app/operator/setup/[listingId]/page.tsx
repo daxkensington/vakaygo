@@ -5,17 +5,22 @@ import { operatorFetch as fetch } from "@/lib/operator-session";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Clock, Loader2 } from "lucide-react";
-import { CANCELLATION_POLICIES } from "@/lib/cancellation";
+import { useAuth } from "@/lib/auth-context";
+import { CANCELLATION_POLICIES, cancellationPolicyKey } from "@/lib/cancellation";
+import { signInHref } from "@/lib/claim-return";
 import { COUNTRIES } from "@/lib/countries";
 import { isBookablePriceUnit, priceUnitLabel, priceUnitsForType } from "@/lib/listing-price-units";
 import type { ListingGaps } from "@/lib/onboarding-nudges";
 import { PAYOUT_CURRENCY_OPTIONS } from "@/lib/payout-options";
 import { CATEGORY_RATES } from "@/lib/pricing";
+import { TRANSFER_ROUND_TRIP_MULTIPLIER, TRANSFER_VEHICLE_TYPES } from "@/lib/transfer-pricing";
 
 /**
  * One page with only what a claimed business still has to fill in before
  * travelers can book: price and group size, company details and terms, payout
- * and tax details. Each part saves on its own through the same routes as the
+ * and tax details. What is already on file about the price, group size and
+ * open days is shown too, because much of it came with the listing and not from
+ * the owner, and a paid booking is confirmed at once. Each part saves on its own through the same routes as the
  * full pages (/operator/listings, /operator/onboarding, /operator/payouts), so
  * every rule and review stays where it was; payouts are still approved by a
  * person, and that approval opens the listing when everything else is done.
@@ -28,7 +33,7 @@ type Status = {
   listing: { title: string; slug: string; islandSlug: string; status?: string };
   requirements: Requirements; business: Business; termsVersion: string; acceptedTermsVersion?: string | null;
   allowedPaymentCountries: string[]; stripe: { connected: boolean }; listingGaps?: ListingGaps | null;
-  payoutProfile?: { status: "pending_review" | "verified" | "rejected"; revoked: boolean; taxDetailsComplete: boolean };
+  payoutProfile?: { status: "pending_review" | "verified" | "rejected"; revoked: boolean; taxDetailsComplete: boolean; note?: string | null };
 };
 type Listing = { type: string; priceAmount: string | null; priceUnit: string | null; maxGuests: number | null; cancellationPolicy: string | null };
 type PayoutMethod = "paypal" | "wise" | "bank_wire";
@@ -37,7 +42,13 @@ const SUPPORT = "support@vakaygo.com";
 const field = "mt-1 min-h-[50px] w-full rounded-xl border border-cream-300 bg-white p-3 text-base font-normal text-navy-700 disabled:bg-cream-100";
 const label = "block text-sm font-semibold text-navy-600";
 const tick = "flex items-start gap-3 text-sm text-navy-600";
+const textLink = "font-semibold text-gold-700 underline";
 const primary = "inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gold-700 px-5 py-3 font-semibold text-white disabled:opacity-50 sm:w-auto";
+
+/** The signed-in account may not manage this listing; everything else on the page would be a dead end. */
+class WrongAccount extends Error {}
+
+const money = (value: number) => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
 async function send(url: string, method: "PATCH" | "PUT" | "POST", body: unknown) {
   const response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -79,37 +90,69 @@ function SaveRow({ saving, error, disabled = false, text }: { saving: boolean; e
   </>;
 }
 
-function ListingForm({ listingId, listing, gaps, onSaved }: { listingId: string; listing: Listing; gaps: ListingGaps; onSaved: () => Promise<unknown> }) {
+/** What the typed price turns into for a transfer: the traveler chooses the car and may add the way back. */
+function TransferPrices({ price }: { price: number }) {
+  const cars = Object.values(TRANSFER_VEHICLE_TYPES);
+  return <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">This is your price for a {cars[0].label.toLowerCase()}, one way. Travelers can also choose {cars.slice(1).map((car, index) =>
+    <span key={car.label}>{index === 0 ? "" : index === cars.length - 2 ? " or " : ", "}{car.label === "SUV" ? "an SUV" : `a ${car.label.toLowerCase()}${car.label === "Luxury" ? " car" : ""}`} ({price > 0 ? money(Math.round(price * car.multiplier * 100) / 100) : `${car.multiplier} times that`})</span>)}. A round trip costs {TRANSFER_ROUND_TRIP_MULTIPLIER} times as much.</p>;
+}
+
+function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingId: string; listing: Listing; gaps: ListingGaps | null; onSaved: () => Promise<unknown>; onCancel?: () => void }) {
   const units = priceUnitsForType(listing.type);
-  const askPrice = gaps.price || gaps.unit === true;
+  // Price and group size are always here, filled in with what is on file, so the owner sees both before going live.
   const [price, setPrice] = useState(Number(listing.priceAmount) > 0 ? String(Number(listing.priceAmount)) : "");
   const [unit, setUnit] = useState<string>(isBookablePriceUnit(listing.priceUnit) ? listing.priceUnit : units[0]);
-  const [guests, setGuests] = useState("");
-  const [policy, setPolicy] = useState("");
+  const [guests, setGuests] = useState(Number(listing.maxGuests) > 0 ? String(listing.maxGuests) : "");
+  const [policy, setPolicy] = useState(onCancel && listing.cancellationPolicy ? cancellationPolicyKey(listing.cancellationPolicy) as string : "");
   const { saving, error, save } = useSave(onSaved);
+  const askPolicy = !!onCancel || gaps?.policy === true;
   const options = isBookablePriceUnit(unit) && !units.includes(unit) ? [...units, unit] : units;
   const commission = CATEGORY_RATES[listing.type]?.operatorFee;
   return <form className="space-y-4" onSubmit={event => {
     event.preventDefault();
     void save(() => send(`/api/listings/${encodeURIComponent(listingId)}/update`, "PATCH", {
-      ...(askPrice ? { priceAmount: Number(price), priceUnit: unit } : {}),
-      ...(gaps.capacity ? { maxGuests: Number(guests) } : {}),
-      ...(gaps.policy ? { cancellationPolicy: policy } : {}),
+      priceAmount: Number(price), priceUnit: unit, maxGuests: Number(guests), ...(askPolicy ? { cancellationPolicy: policy } : {}),
     }));
   }}>
-    {askPrice && <div className="grid grid-cols-2 gap-4">
-      <label className={label}>Price in US dollars<input required type="number" inputMode="decimal" min="1" step="0.01" value={price} onChange={event => setPrice(event.target.value)} className={field} /></label>
+    <div className="grid grid-cols-2 gap-4">
+      <label className={label}>Price in US dollars<input required type="number" inputMode="decimal" min="1" max="99999999" step="0.01" value={price} onChange={event => setPrice(event.target.value)} className={field} /></label>
       <label className={label}>Per<select required value={unit} onChange={event => setUnit(event.target.value)} className={field}>{options.map(value => <option key={value} value={value}>{priceUnitLabel(value)}</option>)}</select></label>
-    </div>}
-    {askPrice && commission !== undefined && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">VakayGo keeps {Math.round(commission * 100)}% of each booking{Number(price) > 0 ? <>, so you receive <strong className="text-navy-700">${(Number(price) * (1 - commission)).toFixed(2)}</strong> per {unit}</> : null}. Listing is free.</p>}
-    {gaps.capacity && <label className={label}>Most guests you can take at once<input required type="number" inputMode="numeric" min="1" max="10000" step="1" value={guests} onChange={event => setGuests(event.target.value)} className={field} /></label>}
-    {gaps.policy && <label className={label}>Cancellation policy<select required value={policy} onChange={event => setPolicy(event.target.value)} className={field}>
+    </div>
+    {commission !== undefined && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">VakayGo keeps {Math.round(commission * 100)}% of each booking{Number(price) > 0 ? <>, so you receive <strong className="text-navy-700">{money(Number(price) * (1 - commission))}</strong> per {unit}</> : null}. Listing is free.</p>}
+    {listing.type === "transfer" && <TransferPrices price={Number(price)} />}
+    {listing.type === "transport" && unit === "day" && <p className="text-sm text-navy-500">Travelers can only book one day at a time for now.</p>}
+    <label className={label}>{listing.type === "stay" ? "Most guests who can stay" : listing.type === "transfer" ? "Most passengers you can take in one day" : "Most guests you can take in one day"}<input required type="number" inputMode="numeric" min="1" max="10000" step="1" value={guests} onChange={event => setGuests(event.target.value)} className={field} /></label>
+    {listing.type !== "stay" && <p className="text-sm text-navy-500">Once that many have booked, the day is full. You can set a different number for any day in your calendar.</p>}
+    {askPolicy && <label className={label}>Cancellation policy<select required value={policy} onChange={event => setPolicy(event.target.value)} className={field}>
       <option value="">Choose one</option>
       {(["flexible", "moderate", "strict", "non_refundable"] as const).map(value => <option key={value} value={value}>{value === "non_refundable" ? "Non-refundable" : value.charAt(0).toUpperCase() + value.slice(1)}: {CANCELLATION_POLICIES[value].summary}</option>)}
     </select></label>}
-    <p className="text-sm text-navy-500">You can change this at any time on your listing page.</p>
+    <p className="text-sm text-navy-500">You can change this at any time.</p>
     <SaveRow saving={saving} error={error} text="Save" />
+    {onCancel && <button type="button" onClick={onCancel} className={`${textLink} block text-sm`}>Keep it as it was</button>}
   </form>;
+}
+
+/** What the listing opens with, once nothing is missing. The owner may never have typed any of it. */
+function ListingOnFile({ id, listing, waiting, onChange }: { id: string; listing: Listing; waiting: boolean; onChange: () => void }) {
+  const price = Number(listing.priceAmount);
+  const commission = CATEGORY_RATES[listing.type]?.operatorFee;
+  return <section aria-label="What travelers can book" className="mt-5 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-sm text-navy-700">
+    <h2 className="flex items-center gap-3 font-medium">
+      {waiting ? <Clock size={18} className="shrink-0 text-teal-700" aria-hidden="true" /> : <CheckCircle2 size={18} className="shrink-0 text-teal-700" aria-hidden="true" />}
+      <span>{waiting ? "Your listing is with our team for review. This is what travelers will book:" : "This is what travelers will book. Is it right?"}</span>
+    </h2>
+    <ul className="mt-2 list-disc space-y-1 pl-12">
+      <li><strong>{money(price)} per {listing.priceUnit}</strong>{commission !== undefined && <>, and you receive {money(price * (1 - commission))}</>}</li>
+      <li>Up to {Number(listing.maxGuests).toLocaleString("en-US")} {listing.maxGuests === 1 ? "guest" : "guests"}{listing.type === "stay" ? "" : " a day"}</li>
+      <li>{CANCELLATION_POLICIES[cancellationPolicyKey(listing.cancellationPolicy)].summary}</li>
+      <li>Every day is open unless you block it</li>
+    </ul>
+    <p className="mt-3 flex flex-wrap gap-x-5 gap-y-2 pl-[30px]">
+      <button type="button" onClick={onChange} className={textLink}>Change price or guests</button>
+      <Link href={`/operator/listings/${id}/calendar`} className={textLink}>Block days</Link>
+    </p>
+  </section>;
 }
 
 function BusinessForm({ listingId, status, onSaved }: { listingId: string; status: Status; onSaved: () => Promise<unknown> }) {
@@ -185,7 +228,7 @@ function PayoutForm({ listingId, business, onSaved }: { listingId: string; busin
       {bank && <>
         <label className={label}>Bank name<input required minLength={2} maxLength={256} value={bankName} onChange={event => setBankName(event.target.value)} className={field} /></label>
         <label className={label}>Bank country<select required value={bankIn} onChange={event => setBankCountry(event.target.value)} className={field}>{countries}</select></label>
-        <label className={label}>SWIFT / BIC code<input required minLength={8} maxLength={11} value={swift} onChange={event => setSwift(event.target.value.toUpperCase().replace(/\s+/g, ""))} className={field} /></label>
+        <label className={label}>SWIFT / BIC code<input required value={swift} onChange={event => setSwift(event.target.value.toUpperCase().replace(/\s+/g, ""))} className={field} /></label>
         <label className={label}>Account number or IBAN<input required minLength={4} maxLength={128} autoComplete="off" value={account} onChange={event => setAccount(event.target.value)} className={field} /></label>
         <label className={label}>Branch or routing number (optional)<input maxLength={128} value={branch} onChange={event => setBranch(event.target.value)} className={field} /></label>
       </>}
@@ -206,6 +249,9 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
   const [listing, setListing] = useState<Listing | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [wrongAccount, setWrongAccount] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const { user, signOut } = useAuth();
   const latest = useRef(0);
   const id = encodeURIComponent(listingId);
 
@@ -214,6 +260,7 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
     const read = async (url: string) => {
       const response = await fetch(url, { cache: "no-store" });
       const data = await response.json().catch(() => ({}));
+      if ((response.status === 403 && data.code !== "email_unverified") || response.status === 404) throw new WrongAccount();
       if (!response.ok) throw new Error(data.error || "Your setup could not be loaded.");
       return data;
     };
@@ -225,13 +272,15 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
       ]);
       if (request !== latest.current) return;
       if (current.canManage !== true || current.listingId !== listingId || !current.requirements || !editable.listing) throw new Error("Your setup could not be loaded.");
-      setStatus(current); setListing(editable.listing); setError("");
+      setStatus(current); setListing(editable.listing); setError(""); setWrongAccount(false);
     } catch (cause) {
-      if (request === latest.current) setError(cause instanceof Error ? cause.message : "Your setup could not be loaded.");
+      if (request !== latest.current) return;
+      setWrongAccount(cause instanceof WrongAccount);
+      setError(cause instanceof Error && cause.message ? cause.message : "Your setup could not be loaded.");
     } finally { if (request === latest.current) setLoading(false); }
   }, [listingId]);
   useEffect(() => {
-    setLoading(true); setStatus(null); setListing(null);
+    setLoading(true); setStatus(null); setListing(null); setEditing(false);
     void load();
     const counter = latest;
     return () => { counter.current++; };
@@ -239,6 +288,12 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
   const activation = useSave(load);
 
   if (loading) return <div className="p-8" role="status"><Loader2 className="animate-spin" aria-label="Loading your setup" /></div>;
+  if (wrongAccount && !status) return <main className="mx-auto max-w-2xl p-5 sm:p-8">
+    <h1 className="text-2xl font-bold text-navy-700">This listing is on another account</h1>
+    <p role="alert" className="mt-3 text-navy-600">You are signed in{user?.email ? <> as <strong>{user.email}</strong></> : null}, and this listing does not belong to that account. Sign in with the email address you claimed it with.</p>
+    <button type="button" onClick={() => { void signOut().catch(() => undefined).then(() => { window.location.assign(signInHref(null, { method: "email", next: `/operator/setup/${listingId}` })); }); }} className={`mt-5 ${primary}`}>Use another account</button>
+    <p className="mt-6 text-sm text-navy-500">Need help? Write to <a href={`mailto:${SUPPORT}`} className={textLink}>{SUPPORT}</a>.</p>
+  </main>;
   if (!status || !listing) return <main className="mx-auto max-w-2xl p-5 sm:p-8">
     <h1 className="text-2xl font-bold text-navy-700">Finish setting up</h1>
     <p role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-red-700">{error || "Your setup could not be loaded."}</p>
@@ -282,10 +337,12 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
       : <Part title="First, confirm this is your business"><Link href={`/operator/claim/${id}`} className={primary}>Confirm your business<ArrowRight size={16} aria-hidden="true" /></Link></Part>)}
 
     {!blocked && <>
-      {listingDone
-        ? <Done waiting={inReview}>{inReview ? "Your listing is with our team for review." : "Price, guests and open dates are set."}</Done>
+      {editing && r.listing
+        ? <Part title="What travelers can book"><ListingForm listingId={listingId} listing={listing} gaps={gaps} onSaved={async () => { await load(); setEditing(false); }} onCancel={() => setEditing(false)} /></Part>
+        : listingDone
+        ? <ListingOnFile id={id} listing={listing} waiting={inReview} onChange={() => setEditing(true)} />
         : fieldsMissing
-          ? <Part title={gaps.price || gaps.unit ? "Your price" : gaps.capacity ? "Your group size" : "Your cancellation policy"}><ListingForm key={JSON.stringify(gaps)} listingId={listingId} listing={listing} gaps={gaps} onSaved={load} /></Part>
+          ? <Part title={gaps.price || gaps.unit ? "Your price" : gaps.capacity ? "Your group size" : "Your cancellation policy"} intro={!gaps.price && !gaps.unit ? "The price below is the one we have for you. Change it if it isn't right." : undefined}><ListingForm key={JSON.stringify(gaps)} listingId={listingId} listing={listing} gaps={gaps} onSaved={load} /></Part>
           : gaps?.openDates
             ? <Part title="Your open dates" intro="Mark the days you can take guests. Travelers can only book open dates."><Link href={`/operator/listings/${id}/calendar`} className={primary}>Open the calendar<ArrowRight size={16} aria-hidden="true" /></Link></Part>
             : <Part title="Your listing" intro={listingLive ? "Something on your listing page still needs to be corrected before it can be booked." : "Your listing is not published. Publish it from its page."}><Link href={`/operator/listings/${id}`} className={primary}>Open your listing<ArrowRight size={16} aria-hidden="true" /></Link></Part>}
@@ -297,12 +354,12 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
       {payoutDone
         ? <Done>Payout details are approved.</Done>
         : payoutWaiting
-          ? <Done waiting>We are checking your payout details, usually within two business days. {left === 0 && !inReview ? "Your listing opens for bookings when they are approved." : "You can finish the rest meanwhile."}</Done>
+          ? <Done waiting>We are checking your payout details, usually within two business days. {left === 0 && !inReview ? "Your listing opens for bookings when they are approved." : "You can finish the rest meanwhile."} Made a mistake? <Link href={`/operator/payouts?listingId=${id}`} className={textLink}>Change payout details</Link></Done>
           : payout
-            ? <Part title="How you get paid" intro="We could not approve the payout details you sent. Check them and send them again."><Link href={`/operator/payouts?listingId=${id}`} className={primary}>Update payout details<ArrowRight size={16} aria-hidden="true" /></Link></Part>
+            ? <Part title="How you get paid" intro="We could not approve the payout details you sent. Check them and send them again.">{payout.note && <p className="mb-4 rounded-xl bg-gold-50 p-3 text-sm text-navy-700"><strong>Our team wrote:</strong> {payout.note}</p>}<Link href={`/operator/payouts?listingId=${id}`} className={primary}>Update payout details<ArrowRight size={16} aria-hidden="true" /></Link></Part>
             : usesStripe
               ? <Part title="How you get paid" intro="Businesses in your country are paid through Stripe, which checks your company and bank details."><Link href={`/operator/onboarding/${id}#payments`} className={primary}>Continue to payments<ArrowRight size={16} aria-hidden="true" /></Link></Part>
-              : <Part title="How you get paid" intro="We send your earnings after each completed booking."><PayoutForm listingId={listingId} business={status.business} onSaved={load} /></Part>}
+              : <Part title="How you get paid" intro="We pay out weekly, once your earnings reach $100. The money from each trip is ready about two days after it ends."><PayoutForm listingId={listingId} business={status.business} onSaved={load} /></Part>}
 
       {r.activation && left === 0
         ? <Link href={publicPath} className={`mt-6 ${primary}`}>See your listing<ArrowRight size={16} aria-hidden="true" /></Link>

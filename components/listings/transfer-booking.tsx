@@ -7,7 +7,7 @@ import { analytics } from "@/lib/analytics";
 import { useRouter } from "next/navigation";
 import { Plane, MapPin, Calendar, Users, Car, Check, Loader2, ArrowRight, Shield } from "lucide-react";
 import { formatCurrency } from "@/lib/pricing";
-import { calculateTransferUnitPrice, TRANSFER_VEHICLE_TYPES, type TransferVehicleType } from "@/lib/transfer-pricing";
+import { calculateTransferUnitPrice, TRANSFER_VEHICLE_TYPES, transferVehicleFor, type TransferVehicleType } from "@/lib/transfer-pricing";
 import { BookingEligibilityGate, invalidateBookingControls } from "./booking-eligibility";
 
 type TransferBookingProps = {
@@ -16,6 +16,8 @@ type TransferBookingProps = {
   priceAmount: string | null;
   priceCurrency?: string | null;
   priceUnit: string | null;
+  /** The most passengers the business takes in a day; the server refuses more. */
+  maxGuests?: number | null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   typeData: Record<string, any> | null;
   /** Listing built from public data — the operator cannot see bookings. */
@@ -35,14 +37,17 @@ export function TransferBooking(props: TransferBookingProps) {
   </BookingEligibilityGate>;
 }
 
-function EligibleTransferBooking({ listingId, priceAmount, priceCurrency, unclaimed = false }: TransferBookingProps) {
+function EligibleTransferBooking({ listingId, priceAmount, priceCurrency, maxGuests, unclaimed = false }: TransferBookingProps) {
   const { user } = useAuth();
   const router = useRouter();
   const [pickup, setPickup] = useState("airport");
   const [dropoff, setDropoff] = useState("");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
-  const [passengers, setPassengers] = useState(2);
+  // No more than the business takes, and no more than the largest car holds.
+  const seats = Math.max(...vehicleTypes.map(type => type.maxPassengers));
+  const passengerLimit = maxGuests && maxGuests > 0 ? Math.min(maxGuests, seats) : seats;
+  const [passengers, setPassengers] = useState(Math.min(2, passengerLimit));
   const [flightNumber, setFlightNumber] = useState("");
   const [vehicle, setVehicle] = useState<TransferVehicleType>("sedan");
   const [roundTrip, setRoundTrip] = useState(false);
@@ -239,8 +244,13 @@ function EligibleTransferBooking({ listingId, priceAmount, priceCurrency, unclai
             <label className="text-[11px] font-semibold text-navy-400 uppercase tracking-wider">Passengers</label>
             <div className="flex items-center gap-2 mt-1">
               <Users size={16} className="text-navy-300" />
-              <select value={passengers} onChange={e => setPassengers(parseInt(e.target.value))} className="w-full bg-transparent text-navy-700 outline-none text-sm appearance-none">
-                {[1,2,3,4,5,6,7,8].map(n => <option key={n} value={n}>{n}</option>)}
+              <select aria-label="Passengers" value={passengers} onChange={e => {
+                const count = parseInt(e.target.value);
+                setPassengers(count);
+                // A group too big for the chosen car moves to the next one with enough seats; the price follows.
+                setVehicle(current => transferVehicleFor(count, current) ?? current);
+              }} className="w-full bg-transparent text-navy-700 outline-none text-sm appearance-none">
+                {Array.from({ length: passengerLimit }, (_, index) => index + 1).map(n => <option key={n} value={n}>{n}</option>)}
               </select>
             </div>
           </div>
@@ -258,8 +268,8 @@ function EligibleTransferBooking({ listingId, priceAmount, priceCurrency, unclai
           <label className="text-[11px] font-semibold text-navy-400 uppercase tracking-wider">Vehicle</label>
           <div className="grid grid-cols-2 gap-2 mt-2">
             {vehicleTypes.map(v => (
-              <button key={v.id} type="button" onClick={() => setVehicle(v.id)}
-                className={`p-3 rounded-xl text-left transition-all ${vehicle === v.id ? "bg-navy-700 text-white" : "bg-cream-50 text-navy-600 hover:bg-cream-100"}`}>
+              <button key={v.id} type="button" onClick={() => setVehicle(v.id)} disabled={v.maxPassengers < passengers} aria-pressed={vehicle === v.id}
+                className={`p-3 rounded-xl text-left transition-all disabled:opacity-40 ${vehicle === v.id ? "bg-navy-700 text-white" : "bg-cream-50 text-navy-600 hover:bg-cream-100"}`}>
                 <div className="flex items-center gap-2">
                   <Car size={16} />
                   <span className="font-semibold text-sm">{v.label}</span>

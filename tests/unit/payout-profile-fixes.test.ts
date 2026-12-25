@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+const log = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/logger", () => ({ logger: { error: log } }));
 import { ALLOWED_PAYOUT_CURRENCIES, validatePayoutProfileInput } from "@/server/payout-profiles";
 import { PAYOUT_CURRENCY_OPTIONS } from "@/lib/payout-options";
-import { onboardingErrorResponse } from "@/server/business-onboarding";
+import { OnboardingError, onboardingErrorResponse } from "@/server/business-onboarding";
 
 const base = {
   listingId: "11111111-2222-3333-4444-555555555555",
@@ -64,6 +66,17 @@ describe("payout profile fixes", () => {
     expect(response.status).toBe(400);
     expect((await response.json()).error).toMatch(/not accepted/);
     expect(onboardingErrorResponse(new Error("connection reset")).status).toBe(503);
+  });
+
+  it("logs what kind of failure stopped a save, never the row it quotes", () => {
+    log.mockClear();
+    const failure = Object.assign(new Error("Failing row contains (IBAN-SECRET, TAX-SECRET)"), { code: "22001", detail: "IBAN-SECRET" });
+    expect(onboardingErrorResponse(failure).status).toBe(503);
+    expect(log).toHaveBeenCalledExactlyOnceWith("Business onboarding request failed", { name: "Error", code: "22001" });
+    // Answers the owner can act on are not failures.
+    expect(onboardingErrorResponse(new Error("VG_ONBOARDING:Finish the listing first")).status).toBe(409);
+    expect(onboardingErrorResponse(new OnboardingError("You do not own this listing", 403)).status).toBe(403);
+    expect(log).toHaveBeenCalledOnce();
   });
 
   it("clears activation only after the profile is saved", () => {

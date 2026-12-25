@@ -223,8 +223,8 @@ html.no-flag-emoji .flag-emoji {
 
 /* While the privacy box is open (analytics-consent.tsx sets its height), every page gets that much room at the end, so
    its last button can be scrolled clear of the box, and a focused field is never left underneath it. */
-html { scroll-padding-bottom: var(--privacy-box-height, 0px); }
-body { padding-bottom: calc(var(--privacy-box-height, -1rem) + 1rem); }
+html { --privacy-box-room: calc(var(--privacy-box-height, -1rem) + 1rem); scroll-padding-bottom: var(--privacy-box-room); }
+body { padding-bottom: var(--privacy-box-room); }
 
 /* On phones a listing page keeps its own Book / Ask bar at the bottom (PhoneActionBar). */
 @media (max-width: 1023px) {

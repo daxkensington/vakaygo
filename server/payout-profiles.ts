@@ -2,7 +2,10 @@ import { neon } from "@neondatabase/serverless";
 import { isCountryCode } from "@/lib/countries";
 import { expireListingPendingCheckouts } from "@/server/booking-checkout-safety";
 import { revalidateListing } from "@/lib/revalidate-listing";
+import { logger } from "@/lib/logger";
+import { ensureDefaultAvailability } from "@/server/listing-availability";
 import { OnboardingError, assertListingId } from "@/server/business-onboarding";
+import { payoutChangedMail, payoutReviewMail, sendPayoutMailLater } from "@/server/payout-mail";
 
 export const ALLOWED_PAYOUT_METHODS = ["paypal", "wise", "bank_wire"] as const;
 export type PayoutMethod = (typeof ALLOWED_PAYOUT_METHODS)[number];
@@ -329,7 +332,7 @@ export async function upsertOperatorPayoutProfile(operatorId: string, rawInput: 
     input = { ...input, bankAccountNumber: saved.bank_account_number };
   }
 
-  await query(
+  const [saved] = await query<{ created: boolean }>(
     `INSERT INTO operator_payout_profiles (
        listing_id, operator_id, payout_method, payout_currency,
        paypal_email, wise_recipient_email, wise_account_id,
@@ -371,7 +374,8 @@ export async function upsertOperatorPayoutProfile(operatorId: string, rawInput: 
        reviewed_at = NULL,
        revoked_at = NULL,
        admin_notes = NULL,
-       updated_at = now()`,
+       updated_at = now()
+     RETURNING (xmax = 0) AS created`,
     [
       input.listingId,
       operatorId,
@@ -404,22 +408,8 @@ export async function upsertOperatorPayoutProfile(operatorId: string, rawInput: 
     [input.listingId, operatorId]
   );
 
-  // Ensure the listing has future availability rows so the operator does not get blocked on setup validation
-  await query(
-    `INSERT INTO availability (listing_id, date, spots, spots_remaining, is_blocked)
-     SELECT l.id, (current_date + offs * interval '1 day')::timestamp,
-            GREATEST(1, coalesce(l.max_guests, CASE WHEN l.type IN ('stay','car') THEN 1 ELSE 10 END)),
-            GREATEST(1, coalesce(l.max_guests, CASE WHEN l.type IN ('stay','car') THEN 1 ELSE 10 END)),
-            false
-       FROM listings l
-       CROSS JOIN generate_series(0, 89) AS offs
-      WHERE l.id = $1
-        AND NOT EXISTS (
-          SELECT 1 FROM availability a
-           WHERE a.listing_id = l.id AND a.date >= current_date AND a.is_blocked = false AND a.spots > 0
-        )`,
-    [input.listingId]
-  ).catch(() => {});
+  // A listing without any open dates cannot be booked. A calendar the owner has touched is left as it is.
+  await ensureDefaultAvailability(input.listingId).catch((error) => logger.error("Default open dates were not added", error));
 
   await expireListingPendingCheckouts(input.listingId);
   await revalidateListing(input.listingId);
@@ -428,21 +418,16 @@ export async function upsertOperatorPayoutProfile(operatorId: string, rawInput: 
   const matched = listings.find((item) => item.listingId === input.listingId) || null;
 
   if (matched) {
-    import("@/server/mail-client")
-      .then(({ sendEmail }) =>
-        sendEmail({
-          from: "VakayGo <hello@vakaygo.com>",
-          to: "support@vakaygo.com",
-          subject: `[Payout Profile Review] ${matched.listingTitle} (${input.payoutMethod.toUpperCase()} · ${input.payoutCurrency})`,
-          html: `<p>Operator submitted a payout profile for <strong>${matched.listingTitle}</strong> (${matched.islandName}).</p>
-<ul>
-  <li><strong>Method:</strong> ${input.payoutMethod.toUpperCase()} (${input.payoutCurrency})</li>
-  <li><strong>Pays tax in:</strong> ${input.taxCountry} (${input.taxId ? "tax number given" : "no tax number"})</li>
-</ul>
-<p><a href="https://vakaygo.com/admin/payout-profiles">Review &amp; Verify in Admin Dashboard</a></p>`,
-        })
-      )
-      .catch(() => {});
+    sendPayoutMailLater(() => payoutReviewMail({
+      title: matched.listingTitle, islandName: matched.islandName, method: input.payoutMethod, currency: input.payoutCurrency,
+      taxCountry: input.taxCountry, hasTaxId: !!input.taxId,
+    }));
+    if (saved?.created === false) {
+      sendPayoutMailLater(async () => {
+        const [owner] = await query<{ email: string; name: string | null }>("SELECT email, name FROM users WHERE id = $1", [operatorId]);
+        return owner?.email ? payoutChangedMail({ to: owner.email, name: owner.name, title: matched.listingTitle }) : null;
+      });
+    }
   }
 
   return matched;

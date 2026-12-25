@@ -133,6 +133,13 @@ const complete=(extra={})=>({id:"evt_same",type:"checkout.session.completed",dat
    assert.equal(r.status,200);assert.equal(data.pricing.subtotal,252);assert.equal(data.booking.totalAmount,"252.00");
    assert.equal(rows.bookings[0].subtotal,"252.00");assert.equal(rows.bookings[0].transferVehicleType,"suv");assert.equal(rows.bookings[0].transferRoundTrip,true);
  });
+ await check("A transfer never carries more passengers than the chosen car holds",async()=>{
+   for(const [vehicleType,guestCount,status] of [["sedan",4,400],[undefined,4,400],["suv",5,200],["suv",6,400],["minivan",7,200],["luxury",4,400]]){
+     const rows={listings:[{...listing,type:"transfer",priceAmount:"100.00",priceUnit:"trip"}],bookings:[],users:[]};const db=dbFor(rows);const h=load("app/api/bookings/route.ts",mocksFor(db));
+     const r=await h.POST(request({listingId,startDate:"2099-12-01",guestCount,...(vehicleType?{vehicleType}:{})}));
+     assert.equal(r.status,status);assert.equal(rows.bookings.length,status===200?1:0);if(status===400)assert.match((await r.json()).error,/takes up to \d passengers/);
+   }
+ });
  await check("A per-day price is charged once per booking, not per guest",async()=>{
    const rows={listings:[{...listing,type:"transport",priceAmount:"60.00",priceUnit:"day"}],bookings:[],users:[]};const db=dbFor(rows);const h=load("app/api/bookings/route.ts",mocksFor(db));
    const r=await h.POST(request({listingId,startDate:"2099-12-01",guestCount:4}));const data=await r.json();

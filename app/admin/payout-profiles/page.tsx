@@ -31,6 +31,7 @@ type PayoutProfile = {
   status: "pending_review" | "verified" | "rejected";
   adminNotes: string | null;
   updatedAt: string;
+  version: string;
 };
 
 export default function AdminPayoutProfilesPage() {
@@ -39,6 +40,7 @@ export default function AdminPayoutProfilesPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -57,18 +59,28 @@ export default function AdminPayoutProfilesPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  async function review(profileId: string, decision: "verified" | "rejected" | "revoked") {
+  async function review(profile: PayoutProfile, decision: "verified" | "rejected" | "revoked") {
+    const profileId = profile.id;
     setBusy(profileId);
     setError("");
+    setNotice("");
     try {
       const res = await fetch("/api/admin/payout-profiles", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "review_profile", profileId, decision, adminNotes: notes[profileId] || "" }),
+        body: JSON.stringify({ action: "review_profile", profileId, version: profile.version, decision, adminNotes: notes[profileId] || "" }),
       });
       const data = await res.json();
+      // Show the details as they are now before saying they changed.
+      if (res.status === 409) await load();
       if (!res.ok) throw new Error(data.error || "Action failed");
+      setNotes((current) => ({ ...current, [profileId]: "" }));
       await load();
+      setNotice(decision !== "verified"
+        ? `${profile.listingTitle} is asked to check the details and send them again.`
+        : data.warning || (data.listingActivated
+          ? `Approved. ${profile.listingTitle} is switched on for bookings, and the owner is told by email.`
+          : `Approved. ${profile.listingTitle} can't be booked yet because something else is still missing. The owner is told by email where to finish.`));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed");
     } finally {
@@ -89,6 +101,7 @@ export default function AdminPayoutProfilesPage() {
       </p>
 
       {error && <div role="alert" className="bg-red-50 text-red-600 text-sm px-4 py-3 rounded-xl mb-4">{error}</div>}
+      {notice && <div role="status" className="bg-teal-50 text-teal-800 text-sm px-4 py-3 rounded-xl mb-4">{notice}</div>}
 
       {loading ? (
         <div className="flex items-center justify-center py-20"><Loader2 size={32} className="animate-spin text-gold-700" /></div>
@@ -117,19 +130,23 @@ export default function AdminPayoutProfilesPage() {
                 </p>
               </div>
               <div className="w-full lg:w-72 shrink-0 space-y-2">
-                <input
-                  value={notes[p.id] || ""}
-                  onChange={(e) => setNotes((n) => ({ ...n, [p.id]: e.target.value }))}
-                  placeholder="Admin note (optional)"
-                  className="w-full border border-cream-300 rounded-xl px-3 py-2 text-sm"
-                />
+                {p.status === "rejected" && p.adminNotes && <p className="text-xs text-navy-500"><strong>Last note to the business:</strong> {p.adminNotes}</p>}
+                <label className="block text-xs text-navy-500">
+                  If you send it back: what should they fix? They will see this.
+                  <input
+                    value={notes[p.id] || ""}
+                    maxLength={1000}
+                    onChange={(e) => setNotes((n) => ({ ...n, [p.id]: e.target.value }))}
+                    className="mt-1 w-full border border-cream-300 rounded-xl px-3 py-2 text-sm"
+                  />
+                </label>
                 <div className="flex gap-2">
                   {p.status !== "verified" && (
-                    <button onClick={() => void review(p.id, "verified")} disabled={busy === p.id} className="flex-1 bg-teal-600 hover:bg-teal-700 text-white py-2 rounded-xl font-semibold text-sm flex items-center justify-center gap-1.5">
+                    <button onClick={() => void review(p, "verified")} disabled={busy === p.id} className="flex-1 bg-teal-600 hover:bg-teal-700 text-white py-2 rounded-xl font-semibold text-sm flex items-center justify-center gap-1.5">
                       <BadgeCheck size={15} /> Verify
                     </button>
                   )}
-                  <button onClick={() => void review(p.id, p.status === "verified" ? "revoked" : "rejected")} disabled={busy === p.id} className="flex-1 bg-white hover:bg-red-50 text-red-600 border border-red-200 py-2 rounded-xl font-semibold text-sm flex items-center justify-center gap-1.5">
+                  <button onClick={() => void review(p, p.status === "verified" ? "revoked" : "rejected")} disabled={busy === p.id} className="flex-1 bg-white hover:bg-red-50 text-red-600 border border-red-200 py-2 rounded-xl font-semibold text-sm flex items-center justify-center gap-1.5">
                     <XCircle size={15} /> {p.status === "verified" ? "Revoke" : "Reject"}
                   </button>
                 </div>

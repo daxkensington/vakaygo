@@ -65,15 +65,15 @@ function ContinueContent() {
   }
 
   return (
-    <main className="min-h-screen bg-cream-50 flex items-center justify-center px-6">
+    <main className="min-h-[calc(100dvh_-_var(--privacy-box-room))] bg-cream-50 flex items-center justify-center px-6 py-4">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
+        <div className="text-center mb-5 sm:mb-8">
           <Link href="/" className="text-3xl font-bold text-navy-700">
             Vakay<span className="text-gold-700">Go</span>
           </Link>
         </div>
 
-        <div className="bg-white rounded-2xl p-8 shadow-[var(--shadow-card)] text-center">
+        <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-[var(--shadow-card)] text-center">
           <h1
             className="text-2xl font-bold text-navy-700"
             style={{ fontFamily: "var(--font-display)" }}
