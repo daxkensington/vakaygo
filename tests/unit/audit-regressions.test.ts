@@ -158,5 +158,25 @@ describe("Automated Business Outreach & Website Email Enrichment", () => {
     expect(verifyOutreachUnsubscribeToken(listingId, token)).toBe(true);
     expect(verifyOutreachUnsubscribeToken(listingId, "0".repeat(64))).toBe(false);
   });
+
+  it("never takes an address from a page's code unless it is on the site's own domain", () => {
+    const html = `
+      <html><head>
+        <!-- Built by studio@agency-that-built-this.com -->
+        <style>/* Lobster font, copyright designer@fontmaker.net */ .a { color: red }</style>
+        <script>window.theme = { author: "support@thememaker.net", contact: "bookings@reefdivers.com",
+          text: "EMAIL:\\ndive@reefdivers.com\\nGrenville", html: "\\u003cb\\u003esales\\u0040reefdivers.com\\u003c/b\\u003e" };</script>
+        <script type="application/ld+json">{"@type":"LocalBusiness","email":"reefdivers.grenada@gmail.com"}</script>
+      </head><body>
+        <input type="email" placeholder="someone@samplemail.net">
+        <a href="mailto:carlton.reef@yahoo.com">Write to us</a>
+        <p>Office: office@reefdivers.com</p>
+      </body></html>`;
+    const emails = extractBusinessEmailsFromHtml(html, "https://www.reefdivers.com/contact");
+    expect(new Set(emails)).toEqual(new Set(["bookings@reefdivers.com", "dive@reefdivers.com", "sales@reefdivers.com", "office@reefdivers.com",
+      "carlton.reef@yahoo.com", "reefdivers.grenada@gmail.com"]));
+    // Without a website to compare with, only what a visitor can read counts.
+    expect(extractBusinessEmailsFromHtml(html)).not.toContain("bookings@reefdivers.com");
+  });
 });
 

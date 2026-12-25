@@ -32,6 +32,25 @@ BEGIN
   RAISE EXCEPTION 'Expected shared trusted phone rejection';
  EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE 'VG_ONBOARDING:%shares its phone number%' THEN RAISE; END IF; END;
  IF EXISTS(SELECT 1 FROM listing_claims WHERE listing_id=target) THEN RAISE EXCEPTION 'Shared trusted phone must not open a claim'; END IF;
+ -- The same phone on a page hidden as a copy of this one belongs to this business (migration 0030)...
+ UPDATE listings SET status='paused',type_data=jsonb_build_object('duplicateOf',target)::json WHERE id='61000000-0000-4000-8000-000000000003';
+ BEGIN
+  PERFORM vakaygo_begin_claim(target,actor,'VA_synthetic','AC_synthetic');
+  RAISE EXCEPTION 'synthetic rollback: hidden copy accepted';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'synthetic rollback: hidden copy accepted' THEN RAISE; END IF; END;
+ -- ...but not when the page is live, copies some other listing, or has an owner who could have set that mark.
+ FOR n IN 1..3 LOOP
+  UPDATE listings SET status=CASE WHEN n=1 THEN 'active' ELSE 'paused' END::listing_status,
+   type_data=jsonb_build_object('duplicateOf',CASE WHEN n=2 THEN '61000000-0000-4000-8000-000000000002' ELSE target::text END)::json,
+   operator_id=CASE WHEN n=3 THEN '60000000-0000-4000-8000-000000000003' ELSE '60000000-0000-4000-8000-000000000001' END::uuid
+   WHERE id='61000000-0000-4000-8000-000000000003';
+  BEGIN
+   PERFORM vakaygo_begin_claim(target,actor,'VA_synthetic','AC_synthetic');
+   RAISE EXCEPTION 'Expected shared trusted phone rejection for case %',n;
+  EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE 'VG_ONBOARDING:%shares its phone number%' THEN RAISE; END IF; END;
+ END LOOP;
+ UPDATE listings SET status='active',operator_id='60000000-0000-4000-8000-000000000001',
+  type_data='{"unclaimed":true,"source":"self-reported","phone":"+14735550888"}' WHERE id='61000000-0000-4000-8000-000000000003';
  DELETE FROM listing_trusted_contacts WHERE listing_id='61000000-0000-4000-8000-000000000003';
  verification:=vakaygo_begin_claim(target,actor,'VA_synthetic','AC_synthetic');
  SELECT v.target_phone,v.claim_id INTO target_phone,claim FROM listing_claim_verifications v WHERE v.id=verification;

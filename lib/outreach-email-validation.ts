@@ -37,6 +37,74 @@ const BLOCKED_EMAIL_DOMAINS = new Set([
   "expedia.com",
   "viator.com",
   "vakaygo.com",
+  "google.com",
+  "linktr.ee",
+  // Sample text left in contact forms and unfinished sites
+  "ejemplo.com",
+  "exemple.com",
+  "exemple.fr",
+  "domaine.com",
+  "dominio.com",
+  "monsite.com",
+  "monsite.fr",
+  "mysite.com",
+  "yourcompany.com",
+  "yourdomain.com",
+  "yourmail.com",
+  "monmail.com",
+  "mailserver.com",
+  "mailservice.com",
+  "correo.com",
+  "xyz.com",
+  // Site builders, themes, form tools, web agencies and font makers. Their address sits
+  // in the code of a site they made or supplied; it never reaches the business.
+  "7scorp.com",
+  "almaris.com",
+  "astigmatic.com",
+  "briskss.com",
+  "creativebytes.co",
+  "envytheme.com",
+  "eyebytes.com",
+  "helloerik.com",
+  "hostingersite.com",
+  "hqrentalsoftware.com",
+  "iginomarini.com",
+  "indiantypefoundry.com",
+  "jimdo.com",
+  "jimdo.fr",
+  "king-theme.com",
+  "latinotype.com",
+  "louis-laurent.fr",
+  "micahrich.com",
+  "mikado-themes.com",
+  "ndiscovered.com",
+  "norebro.com",
+  "opencart.com",
+  "openhotel.com",
+  "orisysinfotech.com",
+  "ovh.com",
+  "pixelspread.com",
+  "quadlayers.com",
+  "rfuenzalida.com",
+  "sansoxygen.com",
+  "schedulista.com",
+  "strikingly.com",
+  "typemade.mx",
+  "webador.com",
+  "webador.fr",
+  "webaudit.fr",
+  "workingedge.co.uk",
+  "xcwebdesign.de",
+]);
+
+/** Made-up addresses from form samples, at a real mail provider or domain. */
+const BLOCKED_EMAIL_ADDRESSES = new Set(["jane@gmail.com", "john@doe.com", "tom@fun.com"]);
+
+/** Sample names from contact forms, whatever the domain. */
+const PLACEHOLDER_LOCALS = new Set([
+  "ejemplo", "example", "exemple", "first.last", "firstname", "firstname.lastname", "jane.doe", "janedoe",
+  "john.doe", "johndoe", "mymail", "prenom", "prenom.nom", "sample", "some", "someone", "username", "utilisateur", "xxx",
+  "your", "your-email", "your.email", "your.name", "youraddress", "youremail", "yourname",
 ]);
 
 const BLOCKED_LOCAL_PREFIXES = [
@@ -53,6 +121,18 @@ const BLOCKED_LOCAL_PREFIXES = [
   "dmca",
   "security",
   "mailer-daemon",
+  // Desks that cannot answer for the business's listing
+  "data-protection",
+  "dataprotection",
+  "dpo",
+  "gdpr",
+  "careers",
+  "hr",
+  "humanresources",
+  "jobs",
+  "lostandfound",
+  "press",
+  "presse",
 ];
 
 /**
@@ -96,6 +176,7 @@ export function isValidBusinessEmail(raw: unknown): raw is string {
   if (BLOCKED_LOCAL_PREFIXES.some((prefix) => local === prefix || local.startsWith(`${prefix}+`) || local.startsWith(`${prefix}.`))) {
     return false;
   }
+  if (BLOCKED_EMAIL_ADDRESSES.has(email) || PLACEHOLDER_LOCALS.has(local)) return false;
   // Reject UUID-like or hex-hash local parts (e.g. Sentry ingest addresses)
   if (/^[0-9a-f]{20,}$/.test(local)) return false;
   return true;

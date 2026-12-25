@@ -83,14 +83,21 @@ function matchesBusinessEmail(userEmail: string | null, businessEmail: string | 
  * How many other listings share this listing's claim contacts. A contact that
  * several listings share cannot prove who runs one of them, so it never
  * verifies a claim automatically (lib/claim-contact-policy.ts).
+ *
+ * A page the team hid as a copy of this same listing is this business, not
+ * another one: it keeps its contacts, and counting it would lock the owner out.
+ * That holds only while nobody has claimed the copy, because an owner can write
+ * any listing data, this mark included, and pause their own page.
  */
+const ANOTHER_BUSINESS = `o.id<>t.id AND NOT (o.status='paused' AND coalesce(o.type_data->>'duplicateOf','')=t.id::text
+      AND EXISTS(SELECT 1 FROM users u WHERE u.id=o.operator_id AND lower(u.email)='unclaimed@vakaygo.com'))`;
 const CONTACT_EXCLUSIVITY_SQL = `WITH t AS (
     SELECT l.id,nullif(lower(trim(l.type_data->>'email')),'') AS email,tc.phone
     FROM listings l LEFT JOIN listing_trusted_contacts tc ON tc.listing_id=l.id WHERE l.id=$1::uuid
   ) SELECT
-    (SELECT count(*) FROM listing_trusted_contacts o,t WHERE t.phone IS NOT NULL AND o.phone=t.phone AND o.listing_id<>t.id)::int AS "phoneSharedBy",
-    (SELECT count(*) FROM listings o,t WHERE t.email IS NOT NULL AND o.id<>t.id AND lower(trim(o.type_data->>'email'))=t.email)::int AS "emailSharedBy",
-    (SELECT count(*) FROM listings o,t WHERE $2::text IS NOT NULL AND o.id<>t.id AND (
+    (SELECT count(*) FROM t JOIN listing_trusted_contacts c ON c.phone=t.phone JOIN listings o ON o.id=c.listing_id WHERE ${ANOTHER_BUSINESS})::int AS "phoneSharedBy",
+    (SELECT count(*) FROM listings o,t WHERE t.email IS NOT NULL AND ${ANOTHER_BUSINESS} AND lower(trim(o.type_data->>'email'))=t.email)::int AS "emailSharedBy",
+    (SELECT count(*) FROM listings o,t WHERE $2::text IS NOT NULL AND ${ANOTHER_BUSINESS} AND (
        split_part(lower(trim(coalesce(o.type_data->>'email',''))),'@',2)=$2
        OR regexp_replace(regexp_replace(regexp_replace(lower(trim(coalesce(o.type_data->>'website',''))),
             '^[a-z][a-z0-9+.-]*://',''),'^www[.]',''),'[/:?#].*$','')=$2))::int AS "domainSharedBy",

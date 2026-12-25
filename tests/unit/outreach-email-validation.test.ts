@@ -7,6 +7,9 @@ describe("scraped business address screen", () => {
   it.each([
     "info@hotel-example.com", "bookings@villa.co.uk", "reservas@tours.com.do", "hello@dive.shop", "owner+tours@gmail.com",
     "contact@island.community", "desk@harbour.network", "sales@farm.organic", "team@agency.company", "Owner@business.example",
+    // Close to a blocked name, but a real business or person
+    "pressoir@distillery.com", "hrcharters@gmail.com", "jobson@sailing.com", "exemplary@villa.com", "press-room-bar@hotel.com",
+    "jane.doering@villa.com", "hello@mygoogle.com", "info@webadorable.com", "contact@monsitevert.com",
   ])("accepts %s", address => {
     expect(isValidBusinessEmail(address)).toBe(true);
   });
@@ -37,6 +40,22 @@ describe("scraped business address screen", () => {
     ["info@example.com", "placeholder domain"],
     ["0123456789abcdef0123456789abcdef@o1.ingest.io", "hash local part"],
     ["not an address", "not an address"],
+    ["contact@monsite.fr", "sample text on an unfinished site"],
+    ["youremail@realhotel.com", "sample name in a contact form"],
+    ["johndoe@gmail.com", "sample name in a contact form"],
+    ["some@gmail.com", "sample name in a contact form"],
+    ["jane@gmail.com", "made-up person in a form sample"],
+    ["hello@latinotype.com", "font maker"],
+    ["support@mikado-themes.com", "theme maker"],
+    ["info@webador.com", "site builder"],
+    ["contact@mail.webaudit.fr", "web agency, on a subdomain"],
+    ["bookings@google.com", "not the business's own address"],
+    ["dataprotection@resort.com", "data protection desk"],
+    ["dpo.caribbean@resort.com", "data protection desk"],
+    ["lostandfound@airline.com", "lost property desk"],
+    ["hr@resort.com", "staff desk"],
+    ["jobs@resort.com", "staff desk"],
+    ["press@tourism-board.com", "press desk"],
   ])("rejects %s (%s)", address => {
     expect(isValidBusinessEmail(address)).toBe(false);
   });

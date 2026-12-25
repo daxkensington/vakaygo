@@ -173,6 +173,39 @@ describe.skipIf(!enabled)("enhanced claims against isolated PostgreSQL", () => {
     await db`DELETE FROM listings WHERE id=${siblingId}`;
     expect((await completeInstantDomainClaim(listingId, actorId, manager)).claim.status).toBe("approved");
   });
+  it("lets the owner verify when the only other page with these contacts is a hidden copy of this one", async () => {
+    const phone = (id: string) => db`INSERT INTO listing_trusted_contacts(listing_id,original_operator_id,phone,source,source_reference)
+      VALUES(${id},${placeholderId},'+12465550142','google-places','claim-fixture') ON CONFLICT(listing_id) DO UPDATE SET phone=excluded.phone`;
+    const byText = () => startEnhancedClaimVerification(listingId, actorId, actorEmail, "sms");
+    await phone(listingId);
+    const copy = async (status: string, duplicateOf: string, owner: string) => {
+      await db`DELETE FROM listings WHERE id=${siblingId}`;
+      await db`INSERT INTO listings(id,operator_id,island_id,type,title,slug,status,price_amount,price_currency,price_unit,max_guests,type_data)
+        VALUES(${siblingId},${owner},995016,'tour','Claim copy','claim-audit-sibling',${status},50,'USD','person',4,
+          ${JSON.stringify({ email: actorEmail, website: 'https://claim-fixture.invalid', unclaimed: true, duplicateOf })}::json)`;
+      await phone(siblingId);
+    };
+    // Still another business: a page that is live, a copy of some other listing, or a page
+    // whose owner marked it as a copy to free up a contact they share.
+    for (const [status, duplicateOf, owner] of [
+      ["active", listingId, placeholderId], ["paused", manualId, placeholderId], ["paused", listingId, otherId],
+    ]) {
+      await copy(status, duplicateOf, owner);
+      await expect(start()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/shares that contact/) });
+      await expect(byText()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/shares that contact/) });
+      await expect(completeInstantDomainClaim(listingId, actorId, actorEmail)).rejects.toMatchObject({ status: 409 });
+    }
+    expect((await snapshot()).claims).toHaveLength(0); expect(state.mail).not.toHaveBeenCalled();
+    await copy("paused", listingId, placeholderId);
+    // A text code is no longer refused for the shared phone; it only stops because tests have no text
+    // provider. The database's own check is covered in tests/sql/business-onboarding.sql.
+    await expect(byText()).rejects.toMatchObject({ status: 503 });
+    const manager = "manager@claim-fixture.invalid";
+    await db`UPDATE users SET email=${manager} WHERE id=${actorId}`;
+    state.auth.mockResolvedValue({ ...actor, email: manager });
+    expect((await completeInstantDomainClaim(listingId, actorId, manager)).claim.status).toBe("approved");
+    expect((await snapshot()).owners[0].operator_id).toBe(actorId);
+  });
   it("instant domain proof creates its first claim and onboarding atomically", async () => {
     await completeInstantDomainClaim(listingId, actorId, actorEmail);
     const after = await snapshot(); expect(after.claims).toHaveLength(1); expect(after.claims[0].status).toBe("approved"); expect(after.onboarding).toHaveLength(1);
