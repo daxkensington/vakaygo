@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 
 type FeatureFlag = {
-  id: string;
   key: string;
   description: string;
   enabled: boolean;
@@ -73,7 +72,7 @@ export default function FeatureFlagsPage() {
         setError(data.error || "Failed to create flag");
         return;
       }
-      setFlags((prev) => [...prev, data]);
+      setFlags((prev) => [...prev, data.flag]);
       setSuccess("Feature flag created.");
       resetForm();
     } catch {
@@ -84,22 +83,22 @@ export default function FeatureFlagsPage() {
   }
 
   async function handleToggle(flag: FeatureFlag) {
-    if (togglesInFlight.current.has(flag.id)) return;
+    if (togglesInFlight.current.has(flag.key)) return;
 
-    togglesInFlight.current.add(flag.id);
-    setPendingToggleIds((prev) => new Set(prev).add(flag.id));
+    togglesInFlight.current.add(flag.key);
+    setPendingToggleIds((prev) => new Set(prev).add(flag.key));
     const requestedEnabled = !flag.enabled;
 
     try {
-      const res = await fetch(`/api/admin/feature-flags/${flag.id}`, {
+      const res = await fetch("/api/admin/feature-flags", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: requestedEnabled }),
+        body: JSON.stringify({ key: flag.key, enabled: requestedEnabled }),
       });
       const data = await res.json();
       if (res.ok) {
         setFlags((prev) =>
-          prev.map((f) => (f.id === flag.id ? { ...f, enabled: requestedEnabled } : f))
+          prev.map((f) => (f.key === flag.key ? { ...f, enabled: requestedEnabled } : f))
         );
         setSuccess(`Flag "${flag.key}" ${requestedEnabled ? "enabled" : "disabled"}.`);
       } else {
@@ -108,10 +107,10 @@ export default function FeatureFlagsPage() {
     } catch {
       setError("Failed to toggle flag.");
     } finally {
-      togglesInFlight.current.delete(flag.id);
+      togglesInFlight.current.delete(flag.key);
       setPendingToggleIds((prev) => {
         const next = new Set(prev);
-        next.delete(flag.id);
+        next.delete(flag.key);
         return next;
       });
     }
@@ -119,14 +118,14 @@ export default function FeatureFlagsPage() {
 
   async function handleRolloutChange(flag: FeatureFlag, value: number) {
     try {
-      const res = await fetch(`/api/admin/feature-flags/${flag.id}`, {
+      const res = await fetch("/api/admin/feature-flags", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rolloutPercent: value }),
+        body: JSON.stringify({ key: flag.key, rolloutPercent: value }),
       });
       if (res.ok) {
         setFlags((prev) =>
-          prev.map((f) => (f.id === flag.id ? { ...f, rolloutPercent: value } : f))
+          prev.map((f) => (f.key === flag.key ? { ...f, rolloutPercent: value } : f))
         );
       }
     } catch {
@@ -275,7 +274,7 @@ export default function FeatureFlagsPage() {
               <tbody>
                 {flags.map((flag) => (
                   <tr
-                    key={flag.id}
+                    key={flag.key}
                     className="border-b border-cream-100 last:border-0 hover:bg-cream-50 transition-colors"
                   >
                     <td className="px-6 py-4">
@@ -289,7 +288,7 @@ export default function FeatureFlagsPage() {
                     <td className="px-6 py-4 text-center">
                       <button
                         onClick={() => handleToggle(flag)}
-                        disabled={pendingToggleIds.has(flag.id)}
+                        disabled={pendingToggleIds.has(flag.key)}
                         className="inline-flex items-center gap-1.5 transition-colors"
                       >
                         {flag.enabled ? (
