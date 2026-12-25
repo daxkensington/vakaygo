@@ -145,7 +145,7 @@ export async function GET(request: Request) {
     const profile = await profileRes.json();
 
     if (typeof profile.email !== "string" || profile.verified_email !== true || !profile.id) {
-      logger.error("Google profile missing email", profile);
+      logger.error("Google profile missing email", null, { verified: profile.verified_email === true, hasId: Boolean(profile.id) });
       return failure("unverified_google_email");
     }
 

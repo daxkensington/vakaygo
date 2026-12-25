@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { AlertTriangle } from "lucide-react";
+import { reportBrowserError } from "@/lib/report-browser-error";
 
 export default function Error({
   error,
@@ -10,6 +12,8 @@ export default function Error({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => { reportBrowserError(error); }, [error]);
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-cream-50 px-4">
       <div className="w-full max-w-md text-center">

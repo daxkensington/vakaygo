@@ -103,7 +103,7 @@ export default withSentryConfig(
   withBundleAnalyzer(nextConfig),
   {
     org: "vakaygo",
-    project: "vakaygo-web",
+    project: "vakaygo-web-nextjs",
     silent: true,
     widenClientFileUpload: true,
     webpack: { treeshake: { removeDebugLogging: true } },
