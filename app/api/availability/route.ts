@@ -54,7 +54,7 @@ export async function GET(request: Request) {
     const db = getDb();
 
     // One booking takes the whole place for the night, however many guests come (the same rule as the database).
-    const [kind] = managing ? [] : await db.select({ type: listings.type }).from(listings).where(eq(listings.id, listingId)).limit(1);
+    const [kind] = await db.select({ type: listings.type }).from(listings).where(eq(listings.id, listingId)).limit(1);
     const wholePlace = kind?.type === "stay";
 
     // Fetch availability records for the month
@@ -102,6 +102,18 @@ export async function GET(request: Request) {
       }
     }
 
+    if (managing) {
+      // The owner's own view: the days as they are stored. A day that is not in it is not open yet, and a blocked
+      // day keeps its number. The stored number never goes down, so what is booked is taken off here.
+      const days = availabilityRows.map(row => {
+        const date = row.date.toISOString().slice(0, 10);
+        const booked = bookingsByDate[date] || 0;
+        return { ...row, date, spotsRemaining: !row.spots ? null : wholePlace ? (booked ? 0 : 1) : Math.max(0, row.spots - booked) };
+      });
+      return NextResponse.json({ availability: days, bookings: bookingsByDate, month, bookingEligible: false },
+        { headers: { "Cache-Control": "private, no-store" } });
+    }
+
     // Format availability
     const availabilityMap = [];
     for (let day = startDate; day < endDate; day = new Date(day.getTime() + 86400000)) {
@@ -114,7 +126,7 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json({
-      availability: managing ? availabilityRows.map(row => ({ ...row, date: row.date.toISOString().slice(0, 10) })) : availabilityMap,
+      availability: availabilityMap,
       bookings: bookingsByDate,
       month,
       bookingEligible: eligibility?.eligible === true,

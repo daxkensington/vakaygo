@@ -141,7 +141,8 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
         window.location.href = url.href; return;
       }
       const wasOpen = status.requirements.activation === true;
-      if (!await load(false, action === "save")) return;
+      // Saving clears the last payment check, and the button below needs a new one.
+      if (!await load(action === "save", action === "save")) return;
       setMessage(action === "save"
         ? wasOpen ? "Business information saved. New bookings are paused until you press “Check and finalize setup” below." : "Business information saved."
         : "Onboarding checks completed. Booking availability is shown below.");

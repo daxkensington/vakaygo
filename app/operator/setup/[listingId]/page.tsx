@@ -6,6 +6,7 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Clock, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { isPerBookingUnit } from "@/lib/booking-quantity";
 import { CANCELLATION_POLICIES, cancellationPolicyKey } from "@/lib/cancellation";
 import { signInHref } from "@/lib/claim-return";
 import { COUNTRIES } from "@/lib/countries";
@@ -13,17 +14,18 @@ import { isBookablePriceUnit, priceUnitLabel, priceUnitsForType } from "@/lib/li
 import type { ListingGaps } from "@/lib/onboarding-nudges";
 import { PAYOUT_CURRENCY_OPTIONS } from "@/lib/payout-options";
 import { CATEGORY_RATES } from "@/lib/pricing";
-import { TRANSFER_ROUND_TRIP_MULTIPLIER, TRANSFER_VEHICLE_TYPES } from "@/lib/transfer-pricing";
+import { calculateTransferUnitPrice, TRANSFER_ROUND_TRIP_MULTIPLIER, TRANSFER_VEHICLE_TYPES, type TransferVehicleType } from "@/lib/transfer-pricing";
 
 /**
  * One page with only what a claimed business still has to fill in before
  * travelers can book: price and group size, company details and terms, payout
  * and tax details. What is already on file about the price, group size and
  * open days is shown too, because much of it came with the listing and not from
- * the owner, and a paid booking is confirmed at once. Each part saves on its own through the same routes as the
- * full pages (/operator/listings, /operator/onboarding, /operator/payouts), so
- * every rule and review stays where it was; payouts are still approved by a
- * person, and that approval opens the listing when everything else is done.
+ * the owner, and a paid booking is confirmed at once. Each part saves on its
+ * own through the same routes as the full pages (/operator/listings,
+ * /operator/onboarding, /operator/payouts), so every rule and review stays
+ * where it was; payouts are still approved by a person, and that approval opens
+ * the listing when everything else is done.
  */
 
 type Business = { legalName: string; country: string; address: string; representativeName: string };
@@ -35,7 +37,8 @@ type Status = {
   allowedPaymentCountries: string[]; stripe: { connected: boolean }; listingGaps?: ListingGaps | null;
   payoutProfile?: { status: "pending_review" | "verified" | "rejected"; revoked: boolean; taxDetailsComplete: boolean; note?: string | null };
 };
-type Listing = { type: string; priceAmount: string | null; priceUnit: string | null; maxGuests: number | null; cancellationPolicy: string | null };
+type Listing = { type: string; priceAmount: string | null; priceUnit: string | null; maxGuests: number | null; cancellationPolicy: string | null; openDays?: number | null };
+type SavedListing = Partial<Pick<Listing, "priceAmount" | "priceUnit" | "maxGuests" | "cancellationPolicy">>;
 type PayoutMethod = "paypal" | "wise" | "bank_wire";
 
 const SUPPORT = "support@vakaygo.com";
@@ -90,24 +93,36 @@ function SaveRow({ saving, error, disabled = false, text }: { saving: boolean; e
   </>;
 }
 
-/** What the typed price turns into for a transfer: the traveler chooses the car and may add the way back. */
-function TransferPrices({ price }: { price: number }) {
-  const cars = Object.values(TRANSFER_VEHICLE_TYPES);
-  return <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">This is your price for a {cars[0].label.toLowerCase()}, one way. Travelers can also choose {cars.slice(1).map((car, index) =>
-    <span key={car.label}>{index === 0 ? "" : index === cars.length - 2 ? " or " : ", "}{car.label === "SUV" ? "an SUV" : `a ${car.label.toLowerCase()}${car.label === "Luxury" ? " car" : ""}`} ({price > 0 ? money(Math.round(price * car.multiplier * 100) / 100) : `${car.multiplier} times that`})</span>)}. A round trip costs {TRANSFER_ROUND_TRIP_MULTIPLIER} times as much.</p>;
+/** What the price turns into for a transfer: the traveler chooses the car and may add the way back. */
+function transferPrices(price: number, unit: string | null): string {
+  const [own, ...others] = Object.keys(TRANSFER_VEHICLE_TYPES) as TransferVehicleType[];
+  const each = !isPerBookingUnit(unit);
+  const cars = others.map(key => {
+    const { label: car, multiplier } = TRANSFER_VEHICLE_TYPES[key];
+    return `${key === "suv" ? "an SUV" : key === "luxury" ? "a luxury car" : `a ${car.toLowerCase()}`} (${price > 0 ? money(calculateTransferUnitPrice(price, key, false)) : `${multiplier} times that`})`;
+  });
+  return `This is your price ${each ? "for each passenger in" : "for"} a ${TRANSFER_VEHICLE_TYPES[own].label.toLowerCase()}, one way. Travelers can also choose ${cars.slice(0, -1).join(", ")} or ${cars.at(-1)}${each ? ", also for each passenger" : ""}. A round trip costs ${TRANSFER_ROUND_TRIP_MULTIPLIER} times as much.`;
 }
 
-function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingId: string; listing: Listing; gaps: ListingGaps | null; onSaved: () => Promise<unknown>; onCancel?: () => void }) {
+const ONE_DAY_RENTAL = "Travelers can only book one day at a time for now.";
+
+/** We send no payouts to US taxpayers yet. Said at the country question already, not only at the payout step. */
+function UnitedStatesNotice() {
+  return <p role="alert" className="rounded-xl bg-gold-50 p-3 text-sm text-navy-700">We cannot pay out to businesses that pay tax in the United States yet. Write to <a href={`mailto:${SUPPORT}`} className="font-semibold text-gold-700 underline">{SUPPORT}</a> and we will tell you what is possible.</p>;
+}
+
+function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingId: string; listing: Listing; gaps: ListingGaps | null; onSaved: (saved: SavedListing) => Promise<unknown>; onCancel?: () => void }) {
   const units = priceUnitsForType(listing.type);
   // Price and group size are always here, filled in with what is on file, so the owner sees both before going live.
   const [price, setPrice] = useState(Number(listing.priceAmount) > 0 ? String(Number(listing.priceAmount)) : "");
   const [unit, setUnit] = useState<string>(isBookablePriceUnit(listing.priceUnit) ? listing.priceUnit : units[0]);
   const [guests, setGuests] = useState(Number(listing.maxGuests) > 0 ? String(listing.maxGuests) : "");
   const [policy, setPolicy] = useState(onCancel && listing.cancellationPolicy ? cancellationPolicyKey(listing.cancellationPolicy) as string : "");
-  const { saving, error, save } = useSave(onSaved);
   const askPolicy = !!onCancel || gaps?.policy === true;
+  const { saving, error, save } = useSave(() => onSaved({ priceAmount: price, priceUnit: unit, maxGuests: Number(guests), ...(askPolicy ? { cancellationPolicy: policy } : {}) }));
   const options = isBookablePriceUnit(unit) && !units.includes(unit) ? [...units, unit] : units;
-  const commission = CATEGORY_RATES[listing.type]?.operatorFee;
+  const dining = listing.type === "dining";
+  const commission = dining ? undefined : CATEGORY_RATES[listing.type]?.operatorFee;
   return <form className="space-y-4" onSubmit={event => {
     event.preventDefault();
     void save(() => send(`/api/listings/${encodeURIComponent(listingId)}/update`, "PATCH", {
@@ -119,14 +134,16 @@ function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingI
       <label className={label}>Per<select required value={unit} onChange={event => setUnit(event.target.value)} className={field}>{options.map(value => <option key={value} value={value}>{priceUnitLabel(value)}</option>)}</select></label>
     </div>
     {commission !== undefined && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">VakayGo keeps {Math.round(commission * 100)}% of each booking{Number(price) > 0 ? <>, so you receive <strong className="text-navy-700">{money(Number(price) * (1 - commission))}</strong> per {unit}</> : null}. Listing is free.</p>}
-    {listing.type === "transfer" && <TransferPrices price={Number(price)} />}
-    {listing.type === "transport" && unit === "day" && <p className="text-sm text-navy-500">Travelers can only book one day at a time for now.</p>}
-    <label className={label}>{listing.type === "stay" ? "Most guests who can stay" : listing.type === "transfer" ? "Most passengers you can take in one day" : "Most guests you can take in one day"}<input required type="number" inputMode="numeric" min="1" max="10000" step="1" value={guests} onChange={event => setGuests(event.target.value)} className={field} /></label>
-    {listing.type !== "stay" && <p className="text-sm text-navy-500">Once that many have booked, the day is full. You can set a different number for any day in your calendar.</p>}
+    {dining && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">Travelers see this as your usual price. They send you a table request, which costs nothing: not for them, and not for you.</p>}
+    {listing.type === "transfer" && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">{transferPrices(Number(price), unit)}</p>}
+    {listing.type === "transport" && unit === "day" && <p className="text-sm text-navy-500">{ONE_DAY_RENTAL}</p>}
+    <label className={label}>{listing.type === "stay" ? "Most guests who can stay" : dining ? "Largest group you can seat" : listing.type === "transfer" ? "Most passengers you can take in one day" : "Most guests you can take in one day"}<input required type="number" inputMode="numeric" min="1" max="10000" step="1" value={guests} onChange={event => setGuests(event.target.value)} className={field} /></label>
+    {listing.type !== "stay" && !dining && <p className="text-sm text-navy-500">Once that many have booked, the day is full. {isPerBookingUnit(unit) && "Until then, different groups can book the same day. If you take only one group a day, block the day once it is booked. "}You can set a different number for any day in your calendar.</p>}
     {askPolicy && <label className={label}>Cancellation policy<select required value={policy} onChange={event => setPolicy(event.target.value)} className={field}>
       <option value="">Choose one</option>
       {(["flexible", "moderate", "strict", "non_refundable"] as const).map(value => <option key={value} value={value}>{value === "non_refundable" ? "Non-refundable" : value.charAt(0).toUpperCase() + value.slice(1)}: {CANCELLATION_POLICIES[value].summary}</option>)}
     </select></label>}
+    {askPolicy && policy && <p className="text-sm text-navy-500">{CANCELLATION_POLICIES[cancellationPolicyKey(policy)].details.join(" ")}</p>}
     <p className="text-sm text-navy-500">You can change this at any time.</p>
     <SaveRow saving={saving} error={error} text="Save" />
     {onCancel && <button type="button" onClick={onCancel} className={`${textLink} block text-sm`}>Keep it as it was</button>}
@@ -137,16 +154,25 @@ function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingI
 function ListingOnFile({ id, listing, waiting, onChange }: { id: string; listing: Listing; waiting: boolean; onChange: () => void }) {
   const price = Number(listing.priceAmount);
   const commission = CATEGORY_RATES[listing.type]?.operatorFee;
+  const dining = listing.type === "dining";
+  const guests = `${Number(listing.maxGuests).toLocaleString("en-US")} ${listing.maxGuests === 1 ? "guest" : "guests"}`;
+  const seen = dining ? "This is what travelers will see" : "This is what travelers will book";
   return <section aria-label="What travelers can book" className="mt-5 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-sm text-navy-700">
     <h2 className="flex items-center gap-3 font-medium">
       {waiting ? <Clock size={18} className="shrink-0 text-teal-700" aria-hidden="true" /> : <CheckCircle2 size={18} className="shrink-0 text-teal-700" aria-hidden="true" />}
-      <span>{waiting ? "Your listing is with our team for review. This is what travelers will book:" : "This is what travelers will book. Is it right?"}</span>
+      <span>{waiting ? `Your listing is with our team for review. ${seen}:` : `${seen}. Is it right?`}</span>
     </h2>
     <ul className="mt-2 list-disc space-y-1 pl-12">
-      <li><strong>{money(price)} per {listing.priceUnit}</strong>{commission !== undefined && <>, and you receive {money(price * (1 - commission))}</>}</li>
-      <li>Up to {Number(listing.maxGuests).toLocaleString("en-US")} {listing.maxGuests === 1 ? "guest" : "guests"}{listing.type === "stay" ? "" : " a day"}</li>
-      <li>{CANCELLATION_POLICIES[cancellationPolicyKey(listing.cancellationPolicy)].summary}</li>
-      <li>Every day is open unless you block it</li>
+      <li><strong>{money(price)} per {listing.priceUnit}</strong>{dining ? " as your usual price" : commission !== undefined && <>, and you receive {money(price * (1 - commission))}</>}</li>
+      {listing.type === "transfer" && <li>{transferPrices(price, listing.priceUnit)}</li>}
+      {listing.type === "transport" && listing.priceUnit === "day" && <li>{ONE_DAY_RENTAL}</li>}
+      {dining
+        ? <><li>Travelers send you a table request, for up to {guests}. It costs nothing: not for them, and not for you.</li></>
+        : <>
+          <li>Up to {guests}{listing.type === "stay" ? "" : " a day"}{listing.type !== "stay" && isPerBookingUnit(listing.priceUnit) && ". Different groups can book the same day until that number is reached."}</li>
+          <li>{CANCELLATION_POLICIES[cancellationPolicyKey(listing.cancellationPolicy)].details.join(" ")}</li>
+        </>}
+      <li>{typeof listing.openDays === "number" && listing.openDays < 90 ? `${listing.openDays} of the next 90 days ${listing.openDays === 1 ? "is" : "are"} open` : "The next 90 days are open unless you block them"}</li>
     </ul>
     <p className="mt-3 flex flex-wrap gap-x-5 gap-y-2 pl-[30px]">
       <button type="button" onClick={onChange} className={textLink}>Change price or guests</button>
@@ -178,6 +204,7 @@ function BusinessForm({ listingId, status, onSaved }: { listingId: string; statu
       : <>
         <label className={label}>Legal company name<input required minLength={2} maxLength={200} autoComplete="organization" value={business.legalName} onChange={set("legalName")} className={field} /></label>
         <label className={label}>Country or territory where it is registered<select required value={business.country} onChange={set("country")} className={field}><option value="">Select country or territory</option>{COUNTRIES.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}</select></label>
+        {business.country === "US" && <UnitedStatesNotice />}
         <label className={label}>Registered business address<textarea required minLength={8} maxLength={1000} rows={2} value={business.address} onChange={set("address")} className={field} /></label>
         <label className={label}>Your full name<input required minLength={2} maxLength={200} autoComplete="name" value={business.representativeName} onChange={set("representativeName")} className={field} /></label>
       </>}
@@ -237,7 +264,7 @@ function PayoutForm({ listingId, business, onSaved }: { listingId: string; busin
     </div>
     <label className={tick}><input type="checkbox" checked={noTaxId} onChange={event => setNoTaxId(event.target.checked)} className="mt-1" />This business does not have a tax number.</label>
     <label className={tick}><input type="checkbox" required checked={confirmed} onChange={event => setConfirmed(event.target.checked)} className="mt-1" />These details are correct, the payout account belongs to this business, and this business is responsible for its own taxes.</label>
-    {unitedStates && <p role="alert" className="rounded-xl bg-gold-50 p-3 text-sm text-navy-700">We cannot pay out to businesses that pay tax in the United States yet. Write to <a href={`mailto:${SUPPORT}`} className="font-semibold text-gold-700 underline">{SUPPORT}</a> and we will tell you what is possible.</p>}
+    {unitedStates && <UnitedStatesNotice />}
     <p className="text-sm text-navy-500">We keep these details private and never show them on your listing.</p>
     <SaveRow saving={saving} error={error} disabled={unitedStates} text="Save payout details" />
   </form>;
@@ -338,11 +365,11 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
 
     {!blocked && <>
       {editing && r.listing
-        ? <Part title="What travelers can book"><ListingForm listingId={listingId} listing={listing} gaps={gaps} onSaved={async () => { await load(); setEditing(false); }} onCancel={() => setEditing(false)} /></Part>
+        ? <Part title="What travelers can book"><ListingForm listingId={listingId} listing={listing} gaps={gaps} onSaved={async saved => { setListing({ ...listing, ...saved }); setEditing(false); await load(); }} onCancel={() => setEditing(false)} /></Part>
         : listingDone
         ? <ListingOnFile id={id} listing={listing} waiting={inReview} onChange={() => setEditing(true)} />
         : fieldsMissing
-          ? <Part title={gaps.price || gaps.unit ? "Your price" : gaps.capacity ? "Your group size" : "Your cancellation policy"} intro={!gaps.price && !gaps.unit ? "The price below is the one we have for you. Change it if it isn't right." : undefined}><ListingForm key={JSON.stringify(gaps)} listingId={listingId} listing={listing} gaps={gaps} onSaved={load} /></Part>
+          ? <Part title={gaps.price || gaps.unit ? "Your price" : gaps.capacity ? "Your group size" : "Your cancellation policy"} intro={!gaps.price && !gaps.unit ? "The price below is the one we have for you. Change it if it isn't right." : undefined}><ListingForm key={JSON.stringify({ ...gaps, openDates: null })} listingId={listingId} listing={listing} gaps={gaps} onSaved={load} /></Part>
           : gaps?.openDates
             ? <Part title="Your open dates" intro="Mark the days you can take guests. Travelers can only book open dates."><Link href={`/operator/listings/${id}/calendar`} className={primary}>Open the calendar<ArrowRight size={16} aria-hidden="true" /></Link></Part>
             : <Part title="Your listing" intro={listingLive ? "Something on your listing page still needs to be corrected before it can be booked." : "Your listing is not published. Publish it from its page."}><Link href={`/operator/listings/${id}`} className={primary}>Open your listing<ArrowRight size={16} aria-hidden="true" /></Link></Part>}

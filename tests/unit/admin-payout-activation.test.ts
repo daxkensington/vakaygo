@@ -138,6 +138,14 @@ it("does not decide on details that changed after the reviewer opened the page",
   expect((await PATCH(request())).status).toBe(404);
 });
 
+it("finishes a decision, its record and the owner's email when an open payment link cannot be closed", async () => {
+  state.expire.mockRejectedValue(new Error("provider timeout"));
+  expect((await decide("rejected", false)).status).toBe(200);
+  expect(state.query.mock.calls.some(([text]) => /INSERT INTO audit_log/.test(text))).toBe(true);
+  expect(state.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ to: owner.email }));
+  expect(state.error).toHaveBeenCalledExactlyOnceWith("Payment links still need closing", { listingId, error: expect.any(Error) });
+});
+
 it("logs an owner email that could not be sent and still reports the decision as saved", async () => {
   state.send.mockRejectedValue(new Error("provider refused"));
   expect((await decide("verified", false)).status).toBe(200);

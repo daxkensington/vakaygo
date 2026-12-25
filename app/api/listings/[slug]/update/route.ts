@@ -53,7 +53,9 @@ export async function PATCH(
         updateData[field] = body[field] || null;
       }
     }
-    if (body.priceAmount !== undefined && body.priceAmount !== null) {
+    // An emptied price is saved as empty, like the group size: the old one must not stay on sale while the page says it is missing.
+    if (body.priceAmount === null) updateData.priceAmount = null;
+    else if (body.priceAmount !== undefined) {
       // 0 means "no price yet"; anything else has to be a price a traveler could pay.
       const price = typeof body.priceAmount === "number" || typeof body.priceAmount === "string" ? Number(body.priceAmount) : NaN;
       if (!Number.isFinite(price) || (price !== 0 && (price < 1 || price > MAX_PRICE))) {

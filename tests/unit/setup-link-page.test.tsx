@@ -39,6 +39,8 @@ it.each(["used", "expired"])("opens the page for an owner who is still signed in
   session = () => Response.json({ user: { role: "operator" } });
   await press();
   expect(router.replace).toHaveBeenCalledExactlyOnceWith(next); expect(container.querySelector('[role="alert"]')).toBeNull();
+  // An older tab still thinks nobody is signed in; the setup page would send the owner to the password page.
+  expect(auth.refresh).toHaveBeenCalledOnce(); expect(auth.refresh.mock.invocationCallOrder[0]).toBeLessThan(router.replace.mock.invocationCallOrder[0]);
 });
 
 it.each([["nobody is signed in", null], ["a traveler is signed in", { role: "traveler" }]])("offers a new link by email when the link is used and %s", async (_name, user) => {

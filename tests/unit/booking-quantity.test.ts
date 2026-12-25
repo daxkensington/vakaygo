@@ -38,6 +38,10 @@ describe("bookingSubtotal", () => {
     const priced = bookingSubtotal({ type: "transfer", priceUnit: "trip", basePrice: 189, guestCount: 3, startDate: "2026-12-01", overrides: { "2026-12-01": 100 }, multiplier: 2.52 });
     expect(priced).toMatchObject({ quantity: 1, subtotal: 252, usesOverride: true });
   });
+  it("rounds a day's own price like the database when a multiplier applies", () => {
+    const priced = bookingSubtotal({ type: "transfer", priceUnit: "trip", basePrice: 1, guestCount: 3, startDate: "2026-12-01", overrides: { "2026-12-01": "129.95" }, multiplier: 1.7 });
+    expect(priced.subtotal).toBe(220.92);
+  });
   it("ignores zero, negative and unreadable overrides", () => {
     for (const bad of [0, -5, "abc", null]) {
       expect(bookingSubtotal({ type: "tour", priceUnit: "person", basePrice: 50, guestCount: 1, startDate: "2026-12-01", overrides: { "2026-12-01": bad } }).subtotal).toBe(50);

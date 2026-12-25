@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { GoogleAnalytics } from "@/components/analytics/google-analytics";
+import { GA_MEASUREMENT_ID } from "@/lib/analytics";
 
 const CONSENT_COOKIE = "vakaygo_analytics_consent";
 const CONSENT_MAX_AGE = 60 * 60 * 24 * 180;
@@ -34,6 +35,21 @@ function savedConsent(): ConsentStatus | null {
   return value === "accepted" || value === "rejected" ? value : null;
 }
 
+/**
+ * Google's script stays in the page once it has loaded and records address
+ * changes by itself, so leaving the tag out of a page is not enough when someone
+ * comes back to a sign-in link, opens the admin area or withdraws consent. This
+ * is Google's own off switch, which it reads right before it records something;
+ * it answers for the address and the choice of that moment.
+ */
+function installGoogleAnalyticsSwitch() {
+  Object.defineProperty(window, `ga-disable-${GA_MEASUREMENT_ID}`, {
+    configurable: true,
+    get: () => savedConsent() !== "accepted" || isAdminAnalyticsPath(window.location.pathname) || carriesSignInLink(window.location.pathname),
+    set: () => undefined,
+  });
+}
+
 export function AnalyticsConsentProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const adminRoute = isAdminAnalyticsPath(pathname);
@@ -55,6 +71,8 @@ export function AnalyticsConsentProvider({ children }: { children: React.ReactNo
       setReady(true);
     });
   }, []);
+
+  useEffect(installGoogleAnalyticsSwitch, []);
 
   // Lets a listing page's phone Book / Ask bar sit above this box instead of under it.
   useEffect(() => {

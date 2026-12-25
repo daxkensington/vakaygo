@@ -72,7 +72,7 @@ describe("payout profile fixes", () => {
     log.mockClear();
     const failure = Object.assign(new Error("Failing row contains (IBAN-SECRET, TAX-SECRET)"), { code: "22001", detail: "IBAN-SECRET" });
     expect(onboardingErrorResponse(failure).status).toBe(503);
-    expect(log).toHaveBeenCalledExactlyOnceWith("Business onboarding request failed", { name: "Error", code: "22001" });
+    expect(log).toHaveBeenCalledExactlyOnceWith("Business onboarding request failed", { kind: "Error", code: "22001" });
     // Answers the owner can act on are not failures.
     expect(onboardingErrorResponse(new Error("VG_ONBOARDING:Finish the listing first")).status).toBe(409);
     expect(onboardingErrorResponse(new OnboardingError("You do not own this listing", 403)).status).toBe(403);

@@ -71,7 +71,10 @@ it("asks for the missing price with the group size on file beside it, then shows
   expect(part("Your price")).toBeNull(); expect(container.textContent).toContain("One thing left");
   const onFile = part("What travelers can book")!;
   expect(onFile.textContent).toContain("$80.00 per person, and you receive $68.00"); expect(onFile.textContent).toContain("Up to 8 guests a day");
-  expect(onFile.textContent).toContain("Every day is open unless you block it");
+  expect(onFile.textContent).toContain("The next 90 days are open unless you block them");
+  // The whole refund rule, not only its first line.
+  expect(onFile.textContent).toContain("50% refund from 5 days to more than 24 hours before start.");
+  expect(onFile.textContent).not.toContain("Different groups"); // a price per person
   expect(onFile.querySelector("a")?.getAttribute("href")).toBe(`/operator/listings/${listingId}/calendar`);
 });
 
@@ -82,11 +85,75 @@ it("lets the owner correct a price that came with the listing", async () => {
   await click(Array.from(part("What travelers can book")!.querySelectorAll("button")).find(button => button.textContent === "Change price or guests")!);
   const form = part("What travelers can book")!;
   expect(control(form, "Price").value).toBe("350"); expect(control(form, "Per").value).toBe("trip"); expect(control(form, "Cancellation policy").value).toBe("moderate");
+  expect(form.textContent).toContain("50% refund from 5 days to more than 24 hours before start. No refund at 24 hours or less before start.");
   await type(control(form, "Price"), "420"); await type(control(form, "Most guests"), "6");
   onWrite = () => { listing = { ...editable, priceAmount: "420.00", priceUnit: "trip", maxGuests: 6 }; };
   await submit(form);
   expect(writes[0].body).toEqual({ priceAmount: 420, priceUnit: "trip", maxGuests: 6, cancellationPolicy: "moderate" });
   expect(part("What travelers can book")!.querySelector("form")).toBeNull(); expect(part("What travelers can book")!.textContent).toContain("$420.00 per trip");
+});
+
+it("says that a price for the whole trip does not keep other groups off that day", async () => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true }; Object.assign(status, { business: company, listingGaps: noGaps });
+  listing = { ...editable, type: "excursion", priceAmount: "350.00", priceUnit: "trip", maxGuests: 10, openDays: 12 };
+  await render();
+  const onFile = part("What travelers can book")!;
+  expect(onFile.textContent).toContain("Up to 10 guests a day. Different groups can book the same day until that number is reached.");
+  expect(onFile.textContent).toContain("12 of the next 90 days are open");
+  await click(onFile.querySelector("button")!);
+  expect(part("What travelers can book")!.textContent).toContain("If you take only one group a day, block the day once it is booked.");
+  await type(control(part("What travelers can book")!, "Per"), "person"); expect(part("What travelers can book")!.textContent).not.toContain("only one group a day");
+});
+
+it("goes on with the saved price when the page cannot be read again, so the old one is never written back", async () => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true }; Object.assign(status, { business: company, listingGaps: noGaps });
+  listing = { ...editable, priceAmount: "350.00", priceUnit: "group", maxGuests: 10 };
+  await render();
+  const change = () => click(Array.from(part("What travelers can book")!.querySelectorAll("button")).find(button => button.textContent === "Change price or guests")!);
+  await change(); await type(control(part("What travelers can book")!, "Price"), "420");
+  onWrite = () => { const save = vi.mocked(fetch).getMockImplementation()!; vi.mocked(fetch).mockImplementation(async (url, init) => { if (!init?.method) throw new TypeError("Failed to fetch"); return save(url, init); }); };
+  await submit(part("What travelers can book")!);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("Failed to fetch"); expect(part("What travelers can book")!.textContent).toContain("$420.00 per group");
+  await change(); await type(control(part("What travelers can book")!, "Most guests"), "6"); await submit(part("What travelers can book")!);
+  expect(writes.map(write => write.body)).toEqual([expect.objectContaining({ priceAmount: 420, maxGuests: 10 }), expect.objectContaining({ priceAmount: 420, maxGuests: 6 })]);
+});
+
+it("keeps a price that was typed but not saved when payout details open the empty calendar", async () => {
+  status.requirements = { ...status.requirements, ...companyDone }; Object.assign(status, { business: company, listingGaps: { ...noGaps, price: true, unit: true, openDates: true } });
+  await render();
+  await type(control(part("Your price")!, "Price in US dollars"), "80");
+  const pay = part("How you get paid")!;
+  await type(control(pay, "Wise email"), "pay@example.invalid"); await type(control(pay, "Tax number"), "TIN-1");
+  onWrite = () => { status.payoutProfile = { status: "pending_review", revoked: false, taxDetailsComplete: true }; status.listingGaps = { ...noGaps, price: true, unit: true }; };
+  await submit(pay);
+  expect(control(part("Your price")!, "Price in US dollars").value).toBe("80");
+});
+
+it("shows the other cars and the round trip beside a transfer price that is already on file, per passenger when it is", async () => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true }; Object.assign(status, { business: company, listingGaps: noGaps });
+  listing = { ...editable, type: "transfer", priceAmount: "50.00", priceUnit: "trip", maxGuests: 4 };
+  await render();
+  expect(part("What travelers can book")!.textContent).toContain("This is your price for a sedan, one way. Travelers can also choose an SUV ($70.00), a minivan ($85.00) or a luxury car ($110.00). A round trip costs 1.8 times as much.");
+  await act(async () => root.unmount()); root = createRoot(container);
+  listing = { ...listing, priceUnit: "person" };
+  await render();
+  expect(part("What travelers can book")!.textContent).toContain("This is your price for each passenger in a sedan, one way. Travelers can also choose an SUV ($70.00), a minivan ($85.00) or a luxury car ($110.00), also for each passenger.");
+  await act(async () => root.unmount()); root = createRoot(container);
+  listing = { ...listing, type: "transport", priceUnit: "day" };
+  await render(); expect(part("What travelers can book")!.textContent).toContain("Travelers can only book one day at a time for now.");
+});
+
+it("promises a restaurant table requests, not paid bookings", async () => {
+  listing = { ...editable, type: "dining", priceUnit: "meal", maxGuests: 40 };
+  await render();
+  const price = part("Your price")!; await type(control(price, "Price"), "25");
+  expect(price.textContent).toContain("They send you a table request, which costs nothing: not for them, and not for you.");
+  expect(price.textContent).not.toMatch(/keeps|receive|the day is full/); expect(labels(price).at(-1)).toBe("Largest group you can seat");
+  onWrite = () => { status.requirements.listing = true; status.listingGaps = noGaps; listing = { ...listing, priceAmount: "25.00" }; };
+  await submit(price);
+  const onFile = part("What travelers can book")!;
+  expect(onFile.textContent).toContain("This is what travelers will see. Is it right?"); expect(onFile.textContent).toContain("$25.00 per meal as your usual price");
+  expect(onFile.textContent).toContain("Travelers send you a table request, for up to 40 guests."); expect(onFile.textContent).not.toMatch(/receive|refund/i);
 });
 
 it("tells a transfer business what its one price turns into", async () => {
@@ -161,6 +228,14 @@ it("sends bank details and 'no tax number' in the shape the server accepts", asy
   const boxes = pay.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'); await click(boxes[0]); await click(boxes[1]);
   await submit(pay);
   expect(validatePayoutProfileInput(writes[0].body)).toMatchObject({ payoutMethod: "bank_wire", bankCountry: "GD", bankSwiftBic: "RBTTGDGD", bankAccountNumber: "00012345", taxId: null });
+});
+
+it("says at the company's country already that payouts to US taxpayers are not possible yet", async () => {
+  await render();
+  const form = part("Your company")!; expect(form.textContent).not.toContain("United States yet");
+  await type(control(form, "Country or territory"), "US");
+  expect(form.querySelector('[role="alert"]')?.textContent).toContain("cannot pay out to businesses that pay tax in the United States yet"); expect(form.querySelector("button")!.disabled).toBe(false);
+  await type(control(form, "Country or territory"), "GD"); expect(form.querySelector('[role="alert"]')).toBeNull();
 });
 
 it("tells a US taxpayer up front instead of letting the form fail", async () => {

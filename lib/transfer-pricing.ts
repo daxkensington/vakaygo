@@ -1,3 +1,5 @@
+import { multiplyPrice } from "@/lib/booking-quantity";
+
 export const TRANSFER_ROUND_TRIP_MULTIPLIER = 1.8;
 
 export const TRANSFER_VEHICLE_TYPES = {
@@ -20,5 +22,5 @@ export function transferVehicleFor(passengers: number, chosen: TransferVehicleTy
 }
 
 export function calculateTransferUnitPrice(basePrice: number, vehicleType: TransferVehicleType, roundTrip: boolean) {
-  return Math.round(basePrice * TRANSFER_VEHICLE_TYPES[vehicleType].multiplier * (roundTrip ? TRANSFER_ROUND_TRIP_MULTIPLIER : 1) * 100) / 100;
+  return multiplyPrice(basePrice, TRANSFER_VEHICLE_TYPES[vehicleType].multiplier * (roundTrip ? TRANSFER_ROUND_TRIP_MULTIPLIER : 1));
 }

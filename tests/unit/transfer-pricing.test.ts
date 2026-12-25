@@ -21,6 +21,18 @@ describe("transfer pricing", () => {
     expect(calculateTransferUnitPrice(100, vehicle, true)).toBe(roundTrip);
   });
 
+  it("agrees with the database's exact decimals to the cent for every price up to $500", () => {
+    // round(price * multiplier, 2) in the database, in whole numbers: cents times hundredths, half up.
+    const exact = (cents: number, hundredths: number) => Math.floor((cents * hundredths + 50) / 100) / 100;
+    const factors = { sedan: [100, 180], suv: [140, 252], minivan: [170, 306], luxury: [220, 396] } as const;
+    const wrong: string[] = [];
+    for (let cents = 100; cents <= 50_000; cents++) for (const vehicle of Object.keys(factors) as TransferVehicleType[]) for (const roundTrip of [false, true]) {
+      if (calculateTransferUnitPrice(cents / 100, vehicle, roundTrip) !== exact(cents, factors[vehicle][roundTrip ? 1 : 0])) wrong.push(`${cents / 100} ${vehicle} ${roundTrip}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(calculateTransferUnitPrice(129.95, "minivan", false)).toBe(220.92);
+  });
+
   it("accepts only known vehicle types", () => {
     for (const vehicle of ["sedan", "suv", "minivan", "luxury"] satisfies TransferVehicleType[]) {
       expect(isTransferVehicleType(vehicle)).toBe(true);

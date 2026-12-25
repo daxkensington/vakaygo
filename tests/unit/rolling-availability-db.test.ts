@@ -2,8 +2,10 @@
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/neon-http";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { listings } from "@/drizzle/schema";
+vi.mock("@/server/admin-auth", () => ({ requireOperator: async () => ({ ok: true, userId: "owner", role: "operator" }), assertListingOwnership: async () => ({ ok: true }) }));
+import { GET, POST } from "@/app/api/availability/route";
 import { extendClaimedAvailability, spotsFollowGroupSize } from "@/server/listing-availability";
 
 const enabled = process.env.VAKAYGO_AVAILABILITY_DB_TESTS === "true";
@@ -64,6 +66,30 @@ describe.skipIf(!enabled)("rolling availability against isolated PostgreSQL", ()
     expect(await db`SELECT count(*)::int AS count FROM availability WHERE listing_id=${listingId}`).toEqual([{ count: 88 }]);
   });
 
+  it("keeps opening new days when one is blocked further ahead", async () => {
+    // The last days of the window are not there yet, and the owner closed for a day half a year from now.
+    await db`DELETE FROM availability WHERE listing_id=${listingId} AND date::date>current_date+80`;
+    await db`INSERT INTO availability(listing_id,date,spots,spots_remaining,is_blocked) VALUES(${listingId},(current_date+180)::timestamp,4,4,true)`;
+    await extendClaimedAvailability();
+    expect(await db`SELECT count(*)::int AS count FROM availability WHERE listing_id=${listingId} AND date::date BETWEEN current_date+81 AND current_date+89 AND is_blocked=false`).toEqual([{ count: 9 }]);
+    expect(await db`SELECT 1 FROM availability WHERE listing_id=${listingId} AND date::date BETWEEN current_date+90 AND current_date+179`).toEqual([]);
+    // Inside the window a gap the owner left before a later day stays closed, as before.
+    expect(await db`SELECT 1 FROM availability WHERE listing_id=${listingId} AND date::date=current_date+1`).toEqual([]);
+    await db`DELETE FROM availability WHERE listing_id=${listingId} AND date::date>current_date+100`;
+  });
+
+  it("gives the owner back every day as it was saved while the listing cannot be booked, blocked days included", async () => {
+    const [{ day, month }] = await db`SELECT (current_date+40)::text AS day, to_char(current_date+40,'YYYY-MM') AS month` as { day: string; month: string }[];
+    const read = async () => (await (await GET(new Request(`https://vakaygo.com/api/availability?listingId=${listingId}&month=${month}&mode=manage`))).json()).availability.find((row: { date: string }) => row.date === day);
+    const save = async (entry: Record<string, unknown>) => (await POST(new Request("https://vakaygo.com/api/availability", { method: "POST", body: JSON.stringify({ listingId, dates: [{ date: day, ...entry }] }) }))).status;
+    expect((await GET(new Request(`https://vakaygo.com/api/availability?listingId=${listingId}&month=${month}`))).status).toBe(409);
+    expect(await read()).toMatchObject({ spots: 4, spotsRemaining: 4, isBlocked: false });
+    expect(await save({ spots: 4, isBlocked: true })).toBe(200);
+    expect(await read()).toEqual({ date: day, spots: 4, spotsRemaining: 4, priceOverride: null, isBlocked: true });
+    expect(await save({ spots: 4, priceOverride: "75", isBlocked: false })).toBe(200);
+    expect(await read()).toMatchObject({ priceOverride: "75.00", isBlocked: false });
+  });
+
   it("moves days with the automatic number to a new group size and leaves the owner's own numbers, the past and stays alone", async () => {
     const connection = drizzle(neon(process.env.DATABASE_URL!));
     await db`INSERT INTO listings(id,operator_id,island_id,type,title,slug,status,price_amount,price_currency,price_unit,cancellation_policy)
@@ -83,5 +109,9 @@ describe.skipIf(!enabled)("rolling availability against isolated PostgreSQL", ()
     await save(7); expect(await spots()).toEqual([[1, 1], [7, 7], [7, 7], [7, 7]]);
     await db`UPDATE listings SET type='stay' WHERE id=${sizeId}`;
     await save(2); expect(await spots()).toEqual([[1, 1], [7, 7], [7, 7], [7, 7]]);
+    // For a tour only 10 can be a guess: a day set to 1 is the owner's own number.
+    await db`UPDATE listings SET type='tour',max_guests=NULL WHERE id=${sizeId}`;
+    await db`UPDATE availability SET spots=CASE WHEN date::date=current_date THEN 1 ELSE 10 END WHERE listing_id=${sizeId} AND date::date>=current_date`;
+    await save(6); expect((await spots()).map(row => row[0])).toEqual([1, 1, 6, 6]);
   });
 });

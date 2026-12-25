@@ -36,7 +36,7 @@ export async function ensureDefaultAvailability(listingId: string): Promise<numb
 
 /**
  * Open days carry a number of spots taken from the group size when they were
- * opened, or a guess (1 for a car, 10 for a tour) when there was none yet.
+ * opened, or a guess when there was none yet: 1 or 10 for a car, 10 for the rest.
  * When the owner sets or changes the group size, the days that still have that
  * automatic number follow it; a day the owner gave its own number keeps it.
  * Without this a taxi for four people kept "1 left" on every day.
@@ -52,10 +52,17 @@ export function spotsFollowGroupSize(db: NeonHttpDatabase, listingId: string, gr
     eq(availability.listingId, listingId),
     gte(availability.date, sqlText`current_date`),
     sqlText`exists (select 1 from ${listings} where ${unchanged} and ${listings.type} <> 'stay' and ${listings.maxGuests} is distinct from ${groupSize}
-      and case when ${listings.maxGuests} is null then ${availability.spots} in (1, 10) else ${availability.spots} = ${listings.maxGuests} end)`,
+      and case when ${listings.maxGuests} is null then ${availability.spots} = 10 or (${availability.spots} = 1 and ${listings.type} in ('transport', 'transfer'))
+        else ${availability.spots} = ${listings.maxGuests} end)`,
   ));
 }
 
+/**
+ * Keep the next 90 days open for every claimed listing: adds the days after the
+ * last one it has inside that window. A day set further ahead (a seasonal
+ * closure, a booking from an imported calendar) does not hold back the days
+ * before it.
+ */
 export async function extendClaimedAvailability(): Promise<{ candidates: number; opened: number }> {
   if (!process.env.DATABASE_URL) return { candidates: 0, opened: 0 };
   const sql = neon(process.env.DATABASE_URL);
@@ -64,7 +71,7 @@ export async function extendClaimedAvailability(): Promise<{ candidates: number;
     tx.query(`WITH target AS (
        SELECT l.id,
               GREATEST(1, coalesce(l.max_guests, CASE WHEN l.type IN ('stay','transport','transfer') THEN 1 ELSE 10 END)) AS spots,
-              GREATEST(current_date, coalesce(max(a.date)::date + 1, current_date)) AS start_date
+              GREATEST(current_date, coalesce(max(a.date) FILTER (WHERE a.date < current_date + $1::int)::date + 1, current_date)) AS start_date
          FROM listing_onboarding n
          JOIN listings l ON l.id=n.listing_id
          LEFT JOIN availability a ON a.listing_id=l.id

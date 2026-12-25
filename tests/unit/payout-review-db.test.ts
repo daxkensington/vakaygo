@@ -9,6 +9,8 @@ vi.mock("next/server", async original => ({ ...await original<typeof import("nex
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/server/admin-auth", () => ({ requireAdmin: async () => ({ ok: true, userId: state.adminId }), requireUser: vi.fn() }));
 vi.mock("@/server/mail-client", () => ({ sendEmail: state.send }));
+// Every step below also holds while an open payment link cannot be closed.
+vi.mock("@/server/booking-checkout-safety", async original => ({ ...await original<typeof import("@/server/booking-checkout-safety")>(), expireListingPendingCheckouts: async () => { throw new Error("synthetic provider timeout"); } }));
 vi.mock("@/server/stripe", () => ({ createConnectAccount: vi.fn(), createAccountLink: vi.fn(), getAccountStatus: vi.fn(), retrieveCheckoutSession: vi.fn(), expireCheckoutSession: vi.fn() }));
 import { GET, PATCH } from "@/app/api/admin/payout-profiles/route";
 import { getOnboardingStatus } from "@/server/business-onboarding";

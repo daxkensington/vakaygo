@@ -22,6 +22,7 @@ export async function GET() {
         status: listings.status,
         priceAmount: listings.priceAmount,
         priceUnit: listings.priceUnit,
+        maxGuests: listings.maxGuests,
         avgRating: listings.avgRating,
         reviewCount: listings.reviewCount,
         islandName: islands.name,

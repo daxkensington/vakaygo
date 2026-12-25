@@ -411,7 +411,8 @@ export async function upsertOperatorPayoutProfile(operatorId: string, rawInput: 
   // A listing without any open dates cannot be booked. A calendar the owner has touched is left as it is.
   await ensureDefaultAvailability(input.listingId).catch((error) => logger.error("Default open dates were not added", error));
 
-  await expireListingPendingCheckouts(input.listingId);
+  // The details are saved. An open payment link that cannot be closed right now is retried by /api/cron/checkout-safety.
+  await expireListingPendingCheckouts(input.listingId).catch((error) => logger.error("Payment links still need closing", { listingId: input.listingId, error }));
   await revalidateListing(input.listingId);
 
   const listings = await getOperatorPayoutListings(operatorId);

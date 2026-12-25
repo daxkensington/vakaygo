@@ -149,7 +149,8 @@ export async function PATCH(request: Request) {
           `UPDATE listing_onboarding SET activated_at = NULL, updated_at = now() WHERE listing_id = $1`,
           [listingId]
         );
-        await expireListingPendingCheckouts(listingId);
+        // The decision is saved. An open payment link that cannot be closed right now is retried by /api/cron/checkout-safety.
+        await expireListingPendingCheckouts(listingId).catch((error) => logger.error("Payment links still need closing", { listingId, error }));
       } else {
         try {
           const [activation] = await sql.query(

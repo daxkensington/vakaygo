@@ -2,7 +2,7 @@
 
 import Script from "next/script";
 import { useSyncExternalStore } from "react";
-import { flushAnalyticsEvents } from "@/lib/analytics";
+import { flushAnalyticsEvents, GA_MEASUREMENT_ID as gaId } from "@/lib/analytics";
 
 const subscribeToHost = () => () => {};
 const isProductionHost = () => ["vakaygo.com", "www.vakaygo.com"].includes(window.location.hostname);
@@ -11,7 +11,6 @@ const analyticsReady = () => queueMicrotask(flushAnalyticsEvents);
 
 export function GoogleAnalytics() {
   const productionHost = useSyncExternalStore(subscribeToHost, isProductionHost, serverSnapshot);
-  const gaId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || "G-HFRKQCBWR5";
   if (!gaId || !productionHost) return null;
 
   return (

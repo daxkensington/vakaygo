@@ -73,10 +73,10 @@ it.each([
   expect(response.status).toBe(400); expect((await response.json()).error).toContain(message); expect(state.writes).toHaveLength(0);
 });
 
-it("still saves a listing that has no price, group size or policy yet", async () => {
+it("saves an emptied price, group size and policy as empty, so the old price does not stay on sale", async () => {
   expect((await save({ title: "Draft", priceAmount: null, maxGuests: null, cancellationPolicy: null })).status).toBe(200);
-  expect(state.writes[0].values).toMatchObject({ title: "Draft", maxGuests: null, cancellationPolicy: null });
-  expect(state.writes[0].values).not.toHaveProperty("priceAmount");
+  expect(state.writes[0].values).toMatchObject({ title: "Draft", priceAmount: null, maxGuests: null, cancellationPolicy: null });
+  expect((await save({ title: "Only the name" })).status).toBe(200); expect(state.writes.pop()!.values).not.toHaveProperty("priceAmount");
   expect((await save({ priceAmount: "0" })).status).toBe(200); expect(state.writes[1].values.priceAmount).toBe("0");
   expect(state.batches).toEqual([]);
 });

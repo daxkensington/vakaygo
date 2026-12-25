@@ -68,6 +68,8 @@ function SetupLinkContent() {
           return;
         }
         if ((data.reason === "used" || data.reason === "expired") && await signedInAsOperator()) {
+          // They may have signed in from another tab; without this the next page still thinks nobody is signed in.
+          await refresh();
           router.replace(returnPath || "/operator");
           return;
         }

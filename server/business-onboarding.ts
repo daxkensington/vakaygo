@@ -36,7 +36,7 @@ export function onboardingErrorResponse(error: unknown) {
   if (code === "23514" || code === "23502") return NextResponse.json({ error: "One of the values you entered is not accepted. Check the currency and details, then try again." }, { status: 400 });
   const expected = message.match(/VG_ONBOARDING:([^\n]+)/)?.[1];
   // Only what kind of failure it was: a database error can quote the row, which holds bank and tax details.
-  if (!expected) logger.error("Business onboarding request failed", { name: error instanceof Error ? error.name : typeof error, code });
+  if (!expected) logger.error("Business onboarding request failed", { kind: error instanceof Error ? error.name : typeof error, code });
   return NextResponse.json({ error: expected || "Business onboarding is temporarily unavailable" }, { status: expected ? 409 : 503 });
 }
 export async function requireCurrentOperator() {
@@ -281,7 +281,8 @@ export async function saveOnboarding(listingId: string, operatorId: string, inpu
     WHERE n.listing_id=$1 AND n.operator_id=$2 AND EXISTS(SELECT 1 FROM listings l WHERE l.id=n.listing_id AND l.operator_id=$2)
     RETURNING listing_id`, [listingId, operatorId, legalName, country, address, representative, OPERATOR_TERMS_VERSION]);
   if (!rows.length) throw new OnboardingError("Ownership changed; reload onboarding", 409);
-  await expireListingPendingCheckouts(listingId);
+  // The details are saved. An open payment link that cannot be closed right now is retried by /api/cron/checkout-safety.
+  await expireListingPendingCheckouts(listingId).catch((error) => logger.error("Payment links still need closing", { listingId, error }));
   await revalidateListing(listingId);
   return getOnboardingStatus(listingId, operatorId);
 }

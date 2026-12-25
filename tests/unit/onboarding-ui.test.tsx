@@ -144,6 +144,20 @@ it("tells the owner of a listing they created that it is in review instead of se
   expect(Array.from(container.querySelectorAll(`a[href="/operator/claim/${listingId}"]`)).map(item => item.textContent)).toContain("Verify the business claim");
 });
 
+it("reads Stripe again after company details are saved, so the button it points at works", async () => {
+  const open = { ...status, eligible: true, requirements: { ...status.requirements, payments: true, activation: true }, business: { ...status.business, country: "CA" }, allowedPaymentCountries: ["CA"] };
+  let saved = false;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") { saved = true; return new Response(JSON.stringify(open)); }
+    return new Response(JSON.stringify(saved ? { ...open, eligible: false, requirements: { ...open.requirements, activation: false, payments: url.includes("refresh=1") } } : open));
+  });
+  await renderPage();
+  await act(async () => { container.querySelector("#company-details form, form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(saved).toBe(true);
+  expect(container.textContent).toContain("New bookings are paused until you press");
+  expect(button("Check and finalize setup").disabled).toBe(false);
+});
+
 it("points a business that never accepted the terms at the company form first", async () => {
   const stalled = { ...status, stripe: { connected: false }, requirements: { ...status.requirements, representative: false, terms: false, listing: false } };
   fetchMock.mockImplementation(async () => new Response(JSON.stringify(stalled)));

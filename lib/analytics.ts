@@ -1,3 +1,6 @@
+/** The Google Analytics property. Its script records nothing while `window["ga-disable-<this id>"]` is true. */
+export const GA_MEASUREMENT_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || "G-HFRKQCBWR5";
+
 type GtagEvent = {
   action: string;
   category: string;
