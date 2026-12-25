@@ -473,6 +473,22 @@ export const listings = pgTable(
   ]
 );
 
+// ─── LISTING IMPORT QUEUE ───────────────────────────────────────
+// Businesses found on Google that are not listed yet. A daily job adds a few at
+// a time so the lookups stay inside Google's free monthly allowance. Only the
+// place ID and our own choices are kept here; details are read when it is added.
+export const listingImportCandidates = pgTable("listing_import_candidates", {
+  placeId: varchar("place_id", { length: 256 }).primaryKey(),
+  islandId: integer("island_id").notNull().references(() => islands.id),
+  type: listingTypeEnum("type").notNull(),
+  position: integer("position").notNull(),
+  status: varchar("status", { length: 16 }).notNull().default("waiting"),
+  skipReason: varchar("skip_reason", { length: 32 }),
+  listingId: uuid("listing_id").references(() => listings.id, { onDelete: "set null" }),
+  attemptedAt: timestamp("attempted_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("listing_import_candidates_queue_idx").on(t.status, t.position)]);
+
 // ─── LISTING TAGS (many-to-many) ────────────────────────────────
 export const listingTags = pgTable(
   "listing_tags",

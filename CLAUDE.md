@@ -112,6 +112,7 @@ When adding a new type, update: schema enum, all UI type configs (listing-card, 
 | refresh-photos | Sundays 3am UTC | Refresh expired Google Places photo refs |
 | enrich-listings | Wednesdays 4am UTC | Pull Google Places data for listings missing info |
 | check-closures | Daily 4:20am UTC | Ask Google whether unclaimed listings are still open; hide permanent closures (stays in the free monthly lookups) |
+| add-listings | Daily 4:40am UTC | Add up to 24 open, well-rated businesses from `listing_import_candidates`, at most 700 a month so Google stays free. Off switch: flag `daily_listing_import_enabled` |
 | abandoned-bookings | Every 2h | Unpaid card bookings: one recovery email at 2h, cancelled at 48h (or start date) — `lib/abandoned-bookings.ts` |
 | weekly-report | Mondays 8am UTC | Send operator weekly reports |
 | price-alerts | Daily 9am UTC | Notify travelers of price drops |
