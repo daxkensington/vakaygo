@@ -168,6 +168,15 @@ export const NOTICE_EMAILED_SQL = `UPDATE listing_inquiries SET business_notice_
 export const SMS_QUEUE_SQL = `UPDATE listing_inquiries SET business_notice_status='queued'
   WHERE id=$1::uuid AND business_notice_status IS NULL RETURNING id`;
 
+/**
+ * Notices that certainly never left and may work now: Twilio had the country
+ * switched off (21408), or the number was not understood at the time. Each goes
+ * back to the queue at most once in 20 hours, and passes every gate again.
+ */
+export const SMS_RETRY_BLOCKED_SQL = `UPDATE listing_inquiries q SET business_notice_status='queued'
+  WHERE q.business_notice_status IN ('failed:twilio_21408','skipped:phone_not_international')
+    AND q.business_notice_at<now()-interval '20 hours' AND q.business_answered_at IS NULL AND ${OPEN_Q}`;
+
 /** $1 batch size. */
 export const SMS_QUEUED_SQL = `SELECT q.id FROM listing_inquiries q
   WHERE q.business_notice_status='queued' AND q.business_answered_at IS NULL AND ${OPEN_Q}

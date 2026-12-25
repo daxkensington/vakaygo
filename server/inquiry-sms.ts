@@ -6,7 +6,7 @@ import { INQUIRY_SMS_BATCH, INQUIRY_SMS_FLAG, buildInquirySms, checkInquirySmsWi
 import {
   FLAG_SQL, NOTICE_EMAILED_SQL, SMS_CLAIM_SQL, SMS_COUNT_STALE_CLAIMS_SQL, SMS_EXPIRE_QUEUED_SQL, SMS_FINISH_SQL, SMS_LOAD_SQL,
   SMS_MARK_STALE_UNCERTAIN_SQL, SMS_PHONE_SUPPRESSED_SQL,
-  SMS_QUEUED_SQL, SMS_QUEUE_SQL, SMS_RELEASE_PHONE_SQL, SMS_REQUEUE_SQL, SMS_RESERVE_PHONE_SQL, SMS_SENT_PHONE_SQL, SMS_SUPPRESS_PHONE_SQL,
+  SMS_QUEUED_SQL, SMS_QUEUE_SQL, SMS_RELEASE_PHONE_SQL, SMS_REQUEUE_SQL, SMS_RESERVE_PHONE_SQL, SMS_RETRY_BLOCKED_SQL, SMS_SENT_PHONE_SQL, SMS_SUPPRESS_PHONE_SQL,
 } from "@/lib/inquiry-automation-sql";
 import { issueInquiryAnswerUrl } from "@/server/inquiry-answer";
 import { consumeUsageBudget } from "@/server/usage-budget";
@@ -21,7 +21,11 @@ import { consumeUsageBudget } from "@/server/usage-budget";
  *   sending     claimed by one worker; the cron records an uncertain outcome after 45 minutes
  *   sent        a notice went out (`business_notice_channel` says sms or email)
  *   skipped:*   a gate refused it for good (reason after the colon)
- *   failed:*    Twilio refused it, or the outcome is unknown; never retried
+ *   failed:*    Twilio refused it, or the outcome is unknown; not retried
+ *
+ * Two outcomes go back to `queued` once a day while the inquiry is open, because
+ * nothing was sent and the cause can be fixed: `failed:twilio_21408` (country
+ * switched off at Twilio) and `skipped:phone_not_international`.
  *
  * Only `queued` rows are ever picked up, so nothing here can text a business
  * about an inquiry that predates the feature, and nothing is sent twice.
@@ -95,7 +99,7 @@ async function alertTextRefused(country: string, code: number): Promise<void> {
   try {
     const { sendOpsAlert } = await import("@/server/ops-alert");
     await sendOpsAlert({
-      key: `inquiry_sms_refused:${code}:${country}`.toLowerCase(), dedupeHours: 24,
+      key: `inquiry_sms_refused:${code}:${country}`.toLowerCase(), dedupeHours: code === 21408 ? 72 : 24,
       title: "VakayGo: Twilio refused a text to a business",
       lines: [
         `Country ${country}, Twilio code ${code}.`,
@@ -103,7 +107,8 @@ async function alertTextRefused(country: string, code: number): Promise<void> {
           ? "This country is switched off in Twilio's SMS geo permissions. Turn it on in the Twilio console (Messaging, Settings, Geo permissions)."
           : code === 21211 || code === 21614 ? "The listed number cannot receive texts. Nothing to do."
           : "Look the code up in Twilio's error list.",
-        "The inquiry still reached the team inbox with its WhatsApp button. This text is not retried.",
+        "The inquiry still reached the team inbox with its WhatsApp button.",
+        code === 21408 ? "The text is tried again once a day while the inquiry is open." : "This text is not retried.",
       ],
     });
   } catch { /* an alert never changes the outcome */ }
@@ -219,6 +224,7 @@ export async function notifyBusinessOfInquiry(inquiryId: string, options: { emai
 export async function runInquirySmsQueue(options: { dryRun?: boolean } & InquirySmsDeps = {}): Promise<{ enabled: boolean; due: number; staleClaims: number; markedUncertain: number; sent: number; skipped: number; failed: number; waiting: number }> {
   const query = options.query ?? defaultQuery;
   const result = { enabled: await flagEnabled(query), due: 0, staleClaims: 0, markedUncertain: 0, sent: 0, skipped: 0, failed: 0, waiting: 0 };
+  if (result.enabled && !options.dryRun) await query(SMS_RETRY_BLOCKED_SQL, []).catch(error => logger.warn("Blocked inquiry texts not requeued", { error }));
   const rows = rowsOf(await query(SMS_QUEUED_SQL, [INQUIRY_SMS_BATCH]));
   result.due = rows.length;
   if (options.dryRun || !result.enabled) {

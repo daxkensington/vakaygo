@@ -15,7 +15,7 @@ import { inquirySmsGate, notifyBusinessOfInquiry, processInquirySms, runInquiryS
 import {
   FLAG_SQL, NOTICE_EMAILED_SQL, SMS_CLAIM_SQL, SMS_COUNT_STALE_CLAIMS_SQL, SMS_EXPIRE_QUEUED_SQL, SMS_FINISH_SQL, SMS_LOAD_SQL,
   SMS_MARK_STALE_UNCERTAIN_SQL, SMS_PHONE_SUPPRESSED_SQL, SMS_QUEUED_SQL,
-  SMS_QUEUE_SQL, SMS_RELEASE_PHONE_SQL, SMS_REQUEUE_SQL, SMS_RESERVE_PHONE_SQL, SMS_SENT_PHONE_SQL, SMS_SUPPRESS_PHONE_SQL,
+  SMS_QUEUE_SQL, SMS_RELEASE_PHONE_SQL, SMS_REQUEUE_SQL, SMS_RESERVE_PHONE_SQL, SMS_RETRY_BLOCKED_SQL, SMS_SENT_PHONE_SQL, SMS_SUPPRESS_PHONE_SQL,
 } from "@/lib/inquiry-automation-sql";
 
 const inquiryId = "22222222-2222-4222-8222-222222222222";
@@ -210,7 +210,7 @@ describe("sending one text", () => {
     expect(ops.sendOpsAlert).toHaveBeenCalledTimes(1);
     const alert = ops.sendOpsAlert.mock.calls[0][0] as unknown as { key: string; dedupeHours: number; lines: string[] };
     expect(alert.key).toMatch(/^inquiry_sms_refused:21408:[a-z]{2}$/);
-    expect(alert.dedupeHours).toBe(24);
+    expect(alert.dedupeHours).toBe(72);
     expect(alert.lines.join(" ")).toContain("Geo permissions");
     expect(JSON.stringify(alert)).not.toContain("7845550100");
   });
@@ -297,5 +297,25 @@ describe("queue cron", () => {
     expect(h.ran(SMS_EXPIRE_QUEUED_SQL)).toHaveLength(1);
     expect(h.send).toHaveBeenCalledOnce();
     expect(logger.error).toHaveBeenCalledWith("Inquiry text failed", expect.any(Error));
+  });
+});
+
+describe("texts that were blocked", () => {
+  it("go back to the queue before it is read, only when the job may send", async () => {
+    const live = harness();
+    await runInquirySmsQueue(live.deps);
+    const order = live.calls.map(call => call[0]);
+    expect(order.indexOf(SMS_RETRY_BLOCKED_SQL)).toBeGreaterThan(-1);
+    expect(order.indexOf(SMS_RETRY_BLOCKED_SQL)).toBeLessThan(order.indexOf(SMS_QUEUED_SQL));
+    const dry = harness();
+    await runInquirySmsQueue({ ...dry.deps, dryRun: true });
+    const off = harness({ flag: false });
+    await runInquirySmsQueue(off.deps);
+    expect([...dry.ran(SMS_RETRY_BLOCKED_SQL), ...off.ran(SMS_RETRY_BLOCKED_SQL)]).toEqual([]);
+  });
+
+  it("never include a text that may have been delivered or was refused by the recipient", () => {
+    expect(SMS_RETRY_BLOCKED_SQL).toContain("IN ('failed:twilio_21408','skipped:phone_not_international')");
+    expect(SMS_RETRY_BLOCKED_SQL).not.toMatch(/uncertain|opted_out|'sent'|LIKE/);
   });
 });

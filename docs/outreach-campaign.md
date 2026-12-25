@@ -319,7 +319,8 @@ on) or "Not available".
 
 Delivery needs `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_PHONE_NUMBER`,
 SMS geo permissions enabled in the Twilio console for each destination country
-above (a disabled country is recorded as `failed:twilio_21408`), and a sender number
+above (a disabled country is recorded as `failed:twilio_21408` and tried again once a
+day while the inquiry is open, as is `skipped:phone_not_international`), and a sender number
 that can send international SMS.
 
 ### The traveler follow-up

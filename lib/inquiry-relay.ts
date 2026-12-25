@@ -34,6 +34,20 @@ export function openInquirySql(alias: "q"): string {
 const NANP = new Set(["US", "CA", "PR", "VI", "BS", "BB", "AG", "AI", "VG", "KY", "DM", "DO", "GD", "JM", "MS", "KN", "LC", "VC", "TT", "TC", "SX", "BM"]);
 
 /**
+ * Local formats that belong to one destination only, so its country code is
+ * certain: the exact length and first digits of that national plan. Curaçao and
+ * Bonaire numbers already start with the 9 or 7 that tells them apart in +599.
+ */
+const LOCAL_FORMATS: Record<string, { pattern: RegExp; toInternational: (digits: string) => string }> = {
+  AW: { pattern: /^[2-9][0-9]{6}$/, toInternational: digits => `297${digits}` },
+  BZ: { pattern: /^[2-8][0-9]{6}$/, toInternational: digits => `501${digits}` },
+  BQ: { pattern: /^7[0-9]{6}$/, toInternational: digits => `599${digits}` },
+  CW: { pattern: /^9[0-9]{7}$/, toInternational: digits => `599${digits}` },
+  MQ: { pattern: /^0(?:596|696|697)[0-9]{6}$/, toInternational: digits => `596${digits.slice(1)}` },
+  GP: { pattern: /^0(?:590|690|691)[0-9]{6}$/, toInternational: digits => `590${digits.slice(1)}` },
+};
+
+/**
  * Digits in international form (no "+"), or null when the country code cannot
  * be known. A guessed prefix would message a stranger, so anything ambiguous
  * returns null and the alert shows the number as written instead.
@@ -45,7 +59,10 @@ export function internationalPhoneDigits(phone: string | null | undefined, islan
   if (raw.startsWith("+")) return digits.length >= 8 && digits.length <= 15 ? digits : null;
   if (raw.startsWith("00")) return digits.length >= 10 && digits.length <= 17 ? digits.slice(2) : null;
   const country = DESTINATION_COUNTRY_CODES[String(islandSlug ?? "").trim().toLowerCase()];
-  if (!country || !NANP.has(country)) return null;
+  if (!country) return null;
+  const local = LOCAL_FORMATS[country];
+  if (local) return local.pattern.test(digits) ? local.toInternational(digits) : null;
+  if (!NANP.has(country)) return null;
   if (digits.length === 10 && /^[2-9]/.test(digits)) return `1${digits}`;
   if (digits.length === 11 && digits.startsWith("1") && /^[2-9]/.test(digits.slice(1))) return digits;
   return null;
