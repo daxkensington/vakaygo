@@ -38,6 +38,8 @@ export function AnalyticsConsentProvider({ children }: { children: React.ReactNo
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<ConsentStatus>("pending");
   const interacted = useRef(false);
+  const box = useRef<HTMLElement>(null);
+  const shown = visible && (!adminRoute || expanded);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -48,6 +50,18 @@ export function AnalyticsConsentProvider({ children }: { children: React.ReactNo
       setReady(true);
     });
   }, []);
+
+  // Lets a listing page's phone Book / Ask bar sit above this box instead of under it.
+  useEffect(() => {
+    const element = box.current;
+    if (!shown || !element || typeof ResizeObserver === "undefined") return;
+    const style = document.documentElement.style;
+    const observer = new ResizeObserver(() => {
+      if (element.offsetHeight) style.setProperty("--privacy-box-height", `${element.offsetHeight + 4}px`);
+    });
+    observer.observe(element);
+    return () => { observer.disconnect(); style.removeProperty("--privacy-box-height"); };
+  }, [shown]);
 
   function save(next: Exclude<ConsentStatus, "pending">) {
     interacted.current = true;
@@ -71,11 +85,12 @@ export function AnalyticsConsentProvider({ children }: { children: React.ReactNo
   return (
     <ConsentContext.Provider value={{ status, ready, accept, reject, openSettings }}>
       {children}
-      {visible && (!adminRoute || expanded) && (
-        <section id="cookie-preferences" aria-label="Cookie preferences" className="fixed inset-x-3 bottom-3 z-[110] mx-auto max-w-2xl rounded-2xl border border-cream-200 bg-white p-5 text-navy-700 shadow-2xl sm:p-6">
-          <h2 className="text-xl font-bold">Your privacy choices</h2>
-          <p className="mt-2 text-sm leading-relaxed text-navy-500">
-            Necessary cookies keep sign-in and security features working. With your permission, we also use Google Analytics and Vercel Analytics to understand how VakayGo is used. Rejecting optional analytics will not limit the directory or your account.
+      {shown && (
+        <section ref={box} id="cookie-preferences" aria-label="Cookie preferences" className="fixed inset-x-3 bottom-3 z-[110] mx-auto max-w-2xl rounded-2xl border border-cream-200 bg-white p-3.5 text-navy-700 shadow-2xl sm:p-6">
+          <h2 className="text-sm font-bold sm:text-xl">Your privacy choices</h2>
+          <p className="mt-1 text-xs leading-snug text-navy-500 sm:mt-2 sm:text-sm sm:leading-relaxed">
+            Necessary cookies keep sign-in and security working. With your permission, we also use Google Analytics and Vercel Analytics to see how VakayGo is used. Rejecting them limits nothing.{" "}
+            <Link href="/privacy#cookies" className="font-semibold text-gold-700 underline">Read the privacy policy</Link>
           </p>
           {expanded && (
             <div className="mt-4 rounded-xl bg-cream-50 p-4">
@@ -87,12 +102,11 @@ export function AnalyticsConsentProvider({ children }: { children: React.ReactNo
               <button type="button" onClick={() => save(draft === "accepted" ? "accepted" : "rejected")} className="mt-3 rounded-xl bg-navy-700 px-4 py-2 text-sm font-semibold text-white">Save preferences</button>
             </div>
           )}
-          <div className="mt-5 flex flex-wrap gap-2">
-            <button type="button" onClick={reject} className="rounded-xl border border-cream-300 px-4 py-2.5 text-sm font-semibold hover:bg-cream-50">Reject analytics</button>
-            <button type="button" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded} className="rounded-xl border border-cream-300 px-4 py-2.5 text-sm font-semibold hover:bg-cream-50">Manage</button>
-            <button type="button" onClick={accept} className="rounded-xl bg-gold-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-gold-800">Accept analytics</button>
+          <div className="mt-2.5 flex flex-wrap gap-1.5 sm:mt-5 sm:gap-2">
+            <button type="button" onClick={reject} className="rounded-xl border border-cream-300 px-2.5 py-2.5 text-xs font-semibold sm:px-4 sm:text-sm hover:bg-cream-50">Reject analytics</button>
+            <button type="button" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded} className="rounded-xl border border-cream-300 px-2.5 py-2.5 text-xs font-semibold sm:px-4 sm:text-sm hover:bg-cream-50">Manage</button>
+            <button type="button" onClick={accept} className="rounded-xl bg-gold-700 px-2.5 py-2.5 text-xs font-semibold sm:px-4 sm:text-sm text-white hover:bg-gold-800">Accept analytics</button>
           </div>
-          <Link href="/privacy#cookies" className="mt-3 inline-block text-xs font-semibold text-gold-700 underline">Read the privacy policy</Link>
           <script dangerouslySetInnerHTML={{ __html: `(function(){if(/(?:^|;\\s*)vakaygo_analytics_consent=(accepted|rejected)(?:;|$)/.test(document.cookie)){document.currentScript.parentElement.style.display='none';}})();` }} />
         </section>
       )}

@@ -88,7 +88,7 @@ export function ListingInquiry({
   }
 
   return (
-    <section id={sectionId} aria-label={`Ask about ${listingTitle}`} className="rounded-2xl border border-cream-200 bg-white p-6 shadow-[var(--shadow-card)]">
+    <section id={sectionId} aria-label={`Ask about ${listingTitle}`} className="scroll-mt-24 rounded-2xl border border-cream-200 bg-white p-6 shadow-[var(--shadow-card)]">
       <p className="text-xs font-bold uppercase tracking-wider text-gold-700">No account needed</p>
       <h2 className="mt-2 text-xl font-bold text-navy-800">Ask about availability</h2>
       {submitted ? (

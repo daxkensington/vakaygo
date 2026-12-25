@@ -86,6 +86,8 @@ const nextConfig: NextConfig = {
   // two URLs for the same page.
   async redirects() {
     return [
+      { source: "/login", destination: "/auth/signin", permanent: true },
+      { source: "/signup", destination: "/auth/signup", permanent: true },
       // The ISR explore routes are an implementation detail — anyone who
       // lands on the path form gets the public query-string URL.
       { source: "/explore/f", destination: "/explore", permanent: true },
