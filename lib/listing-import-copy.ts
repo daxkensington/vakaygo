@@ -52,6 +52,11 @@ function component(result: Record<string, unknown>, ...types: string[]): string 
   return null;
 }
 
+/** Google sometimes returns a road ("rd"), a stray word or a local-script name as the town. Better no town than a wrong one. */
+export function usableTown(town: string | null): string | null {
+  return town && /^\p{Lu}[\p{Script=Latin}\p{M}\s'’./-]{2,39}$/u.test(town) && !/ (rd|street|st|avenue|ave|highway|hwy)\.?$/i.test(town) ? town : null;
+}
+
 export function buildImportedListing(input: { type: ImportType; placeId: string; island: string; result: unknown; now: Date }): { listing: ImportedListing } | { skip: SkipReason } {
   const result = recordValue(input.result);
   if (textValue(result.business_status) !== "OPERATIONAL") return { skip: "not_open" };
@@ -68,7 +73,7 @@ export function buildImportedListing(input: { type: ImportType; placeId: string;
 
   const googleTypes = textList(result.types) ?? [];
   const kind = businessKind(input.type, title, googleTypes);
-  const town = component(result, "locality", "postal_town", "sublocality", "administrative_area_level_3");
+  const town = usableTown(component(result, "locality", "postal_town", "sublocality", "administrative_area_level_3"));
   const where = town && !input.island.toLowerCase().includes(town.toLowerCase()) ? `${town}, ${input.island}` : input.island;
   const address = textValue(result.formatted_address) ?? null;
   const summary = textValue(recordValue(result.editorial_summary).overview)?.trim();

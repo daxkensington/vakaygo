@@ -8,7 +8,7 @@ vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 vi.mock("@/lib/revalidate-listing", () => ({ revalidateListing: state.revalidate }));
 
 import { GET } from "@/app/api/cron/add-listings/route";
-import { IMPORTS_PER_MONTH, IMPORTS_PER_RUN, buildImportedListing, businessKind, importSlug } from "@/lib/listing-import-copy";
+import { IMPORTS_PER_MONTH, IMPORTS_PER_RUN, buildImportedListing, businessKind, importSlug, usableTown } from "@/lib/listing-import-copy";
 
 const request = (secret = "fixture-cron") => new Request("http://localhost/api/cron/add-listings", { headers: { authorization: `Bearer ${secret}` } });
 const place = (extra: Record<string, unknown> = {}) => ({
@@ -130,6 +130,14 @@ describe("listing copy", () => {
   it("does not repeat a town that is already in the destination's name", () => {
     const built = buildImportedListing({ type: "dining", placeId: "p", island: "Medellín & Guatapé", result: place({ address_components: [{ long_name: "Medellín", types: ["locality"] }] }), now: new Date() });
     expect("listing" in built && built.listing.headline).toBe("Café in Medellín & Guatapé");
+  });
+
+  it("drops a town that is a road, a stray word or not in Latin script", () => {
+    for (const bad of ["rd", "beach", "Main St", "garnnete nixonCalibishie", "Colombette ,Soufriere, St.Lucia", "Μύκονος", "12", null]) expect(usableTown(bad)).toBeNull();
+    for (const good of ["Oía", "Old Road", "St. George’s", "Port d'Alcúdia", "Mykonos / Chora", "Bolands - Antigua"]) expect(usableTown(good)).toBe(good);
+    const built = build({ address_components: [{ long_name: "rd", types: ["locality"] }] });
+    expect("listing" in built && built.listing.headline).toBe("Café in St. Lucia");
+    expect("listing" in built && built.listing.parish).toBeNull();
   });
 
   it("skips malformed results", () => {
