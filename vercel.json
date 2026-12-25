@@ -41,6 +41,10 @@
       "schedule": "20 4 * * *"
     },
     {
+      "path": "/api/cron/add-listings",
+      "schedule": "40 4 * * *"
+    },
+    {
       "path": "/api/cron/booking-mail",
       "schedule": "*/30 * * * *"
     },
