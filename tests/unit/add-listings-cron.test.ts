@@ -8,7 +8,7 @@ vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 vi.mock("@/lib/revalidate-listing", () => ({ revalidateListing: state.revalidate }));
 
 import { GET } from "@/app/api/cron/add-listings/route";
-import { IMPORTS_PER_MONTH, IMPORTS_PER_RUN, buildImportedListing, businessKind, importSlug, usableTown } from "@/lib/listing-import-copy";
+import { IMPORTS_PER_MONTH, IMPORTS_PER_RUN, buildImportedListing, businessKind, importSlug, plainLetters, usableTown } from "@/lib/listing-import-copy";
 
 const request = (secret = "fixture-cron") => new Request("http://localhost/api/cron/add-listings", { headers: { authorization: `Bearer ${secret}` } });
 const place = (extra: Record<string, unknown> = {}) => ({
@@ -140,8 +140,19 @@ describe("listing copy", () => {
     expect("listing" in built && built.listing.parish).toBeNull();
   });
 
+  it("turns decorative letters into plain ones before naming the page", () => {
+    const bold = [..."Tour"].map((c) => String.fromCodePoint(c.codePointAt(0)! + (c === "T" ? 0x1D5D4 - 65 : 0x1D5EE - 97))).join("");
+    expect(bold).not.toBe("Tour");
+    const built = build({ name: `${bold} por Medell\u00edn` });
+    if ("skip" in built) throw new Error("skipped");
+    expect(built.listing).toMatchObject({ title: "Tour por Medell\u00edn", slug: "tour-por-medellin" });
+    expect(plainLetters("\uFF23af\u00e9 \u2112una")).toBe("Caf\u00e9 Luna");
+    for (const untouched of ["Ca\u2019n Manolo\u2122", "\u00bd Moon", "Ta\u00edno N\u00ba 2", "\u039f\u03af\u03b1"]) expect(plainLetters(untouched)).toBe(untouched);
+  });
+
   it("skips malformed results", () => {
     expect(build({ name: "★★★" })).toEqual({ skip: "incomplete" });
+    expect(build({ name: "Ταβέρνα 2" })).toEqual({ skip: "incomplete" });
     expect(build({ geometry: {} })).toEqual({ skip: "incomplete" });
     expect(buildImportedListing({ type: "dining", placeId: "p", island: "X", result: null, now: new Date() })).toEqual({ skip: "not_open" });
   });

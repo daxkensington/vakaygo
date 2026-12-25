@@ -88,8 +88,20 @@ export function extractBusinessEmailsFromHtml(html: string, websiteUrl?: string 
   }
 
   const candidates = new Map<string, number>();
+  const onSiteDomain = (domain: string) => !!siteDomain
+    && (domain === siteDomain || domain.endsWith(`.${siteDomain}`) || siteDomain.endsWith(`.${domain}`));
 
-  const recordCandidate = (raw: string, bonus: number) => {
+  // What a visitor can read. Scripts, styles, comments, hidden page details (the author's login)
+  // and form samples also hold addresses, but those belong to whoever made the font, the theme,
+  // the page or the form. Structured data and descriptions stay: there a business describes itself.
+  const readable = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, " ")
+    .replace(/<meta\b(?![^>]*\bdescription\b)[^>]*>/gi, " ")
+    .replace(/<script\b(?![^>]*application\/ld\+json)[^>]*>[\s\S]*?<\/script\s*>/gi, " ")
+    .replace(/\splaceholder\s*=\s*(?:"[^"]*"|'[^']*')/gi, " ");
+
+  const recordCandidate = (raw: string, bonus: number, onlyOnSiteDomain = false) => {
     let decoded = raw;
     try {
       decoded = decodeURIComponent(raw);
@@ -109,9 +121,10 @@ export function extractBusinessEmailsFromHtml(html: string, websiteUrl?: string 
     if (!isValidBusinessEmail(cleaned)) return;
 
     const [local, domain] = cleaned.split("@");
+    if (onlyOnSiteDomain && !onSiteDomain(domain)) return;
     let score = bonus;
 
-    if (siteDomain && (domain === siteDomain || domain.endsWith(`.${siteDomain}`) || siteDomain.endsWith(`.${domain}`))) {
+    if (onSiteDomain(domain)) {
       score += 50;
     }
 
@@ -129,28 +142,34 @@ export function extractBusinessEmailsFromHtml(html: string, websiteUrl?: string 
   // 1. Cloudflare email-protection (data-cfemail and /cdn-cgi/l/email-protection#...)
   const cfRegex = /(?:data-cfemail=["']|\/cdn-cgi\/l\/email-protection#)([0-9a-fA-F]{10,200})/g;
   let match: RegExpExecArray | null;
-  while ((match = cfRegex.exec(html)) !== null) {
+  while ((match = cfRegex.exec(readable)) !== null) {
     const cfDecoded = decodeCfEmail(match[1]);
     if (cfDecoded) recordCandidate(cfDecoded, 45);
   }
 
   // 2. High-signal mailto: links
   const mailtoRegex = /mailto:([^\s"'<>?#]+)/gi;
-  while ((match = mailtoRegex.exec(html)) !== null) {
+  while ((match = mailtoRegex.exec(readable)) !== null) {
     recordCandidate(match[1], 40);
   }
 
   // 3. Obfuscated [at] / (at) addresses
   const obfRegex = /\b([a-zA-Z0-9._%+-]{1,64})\s*(?:\[at\]|\(at\))\s*([a-zA-Z0-9.-]{1,190})\s*(?:\[dot\]|\(dot\)|\.)\s*([a-zA-Z]{2,24})\b/gi;
-  while ((match = obfRegex.exec(html)) !== null) {
+  while ((match = obfRegex.exec(readable)) !== null) {
     recordCandidate(`${match[1]}@${match[2]}.${match[3]}`, 30);
   }
 
-  // 4. Plain email addresses in text/attributes
-  const normalizedHtml = html.replace(/&#64;/g, "@").replace(/&#46;/g, ".").replace(/\\u0040/gi, "@");
-  const emailRegex = /\b([a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,190}\.[a-zA-Z]{2,24})\b/g;
-  while ((match = emailRegex.exec(normalizedHtml)) !== null) {
-    recordCandidate(match[1], 10);
+  // 4. Plain email addresses: anywhere a visitor can read them, and in code (many site
+  // builders keep the page text there) only when they are on the site's own domain.
+  for (const [text, onlyOnSiteDomain] of [[readable, false], [html, true]] as const) {
+    // Undo script escapes first: "\\ninfo@hotel.com" holds info@, not ninfo@.
+    const normalized = text.replace(/&#64;/g, "@").replace(/&#46;/g, ".")
+      .replace(/\\+u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)))
+      .replace(/\\+[nrt]/g, " ");
+    const emailRegex = /\b([a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,190}\.[a-zA-Z]{2,24})\b/g;
+    while ((match = emailRegex.exec(normalized)) !== null) {
+      recordCandidate(match[1], 10, onlyOnSiteDomain);
+    }
   }
 
   return Array.from(candidates.entries())
