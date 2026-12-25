@@ -1,0 +1,21 @@
+/** Payout currencies offered on the payout forms; the server accepts the same codes (server/payout-profiles.ts). */
+export const PAYOUT_CURRENCY_OPTIONS: readonly { code: string; label: string }[] = [
+  { code: "USD", label: "USD — US Dollar" },
+  { code: "EUR", label: "EUR — Euro (Mediterranean & French Caribbean)" },
+  { code: "GBP", label: "GBP — British Pound" },
+  { code: "CAD", label: "CAD — Canadian Dollar" },
+  { code: "MXN", label: "MXN — Mexican Peso" },
+  { code: "COP", label: "COP — Colombian Peso" },
+  { code: "CRC", label: "CRC — Costa Rican Colón" },
+  { code: "BZD", label: "BZD — Belize Dollar" },
+  { code: "XCD", label: "XCD — Eastern Caribbean Dollar" },
+  { code: "BBD", label: "BBD — Barbadian Dollar" },
+  { code: "JMD", label: "JMD — Jamaican Dollar" },
+  { code: "KYD", label: "KYD — Cayman Islands Dollar" },
+  { code: "TTD", label: "TTD — Trinidad & Tobago Dollar" },
+  { code: "DOP", label: "DOP — Dominican Peso" },
+  { code: "BSD", label: "BSD — Bahamian Dollar" },
+  { code: "AWG", label: "AWG — Aruban Florin" },
+  { code: "XCG", label: "XCG — Caribbean Guilder (Curaçao, Sint Maarten)" },
+  { code: "ANG", label: "ANG — Netherlands Antillean Guilder" },
+];

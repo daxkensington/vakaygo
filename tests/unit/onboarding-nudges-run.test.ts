@@ -96,7 +96,7 @@ it("sends the agreement reminder with a one-time sign-in button when the databas
     expect(mail.signsIn).toBe(true);
     const url = new URL(mail.actionUrl);
     expect(url.origin + url.pathname).toBe("https://vakaygo.com/auth/setup-link");
-    expect(url.searchParams.get("next")).toBe(`/operator/onboarding/${listingId}`);
+    expect(url.searchParams.get("next")).toBe(`/operator/setup/${listingId}`);
     expect(url.searchParams.get("token")).toMatch(/^99999999-9999-4999-8999-999999999999\.\d+\.[A-Za-z0-9_-]+$/);
   } finally { vi.useRealTimers(); }
 });
@@ -109,7 +109,7 @@ it("sends the plain page link when the one-use marker is not in the database yet
     await vi.advanceTimersByTimeAsync(SEND_SPACING_MS * 4);
     await run;
     const mail = state.send.mock.calls[0][0];
-    expect(mail.actionUrl).toBe(`https://vakaygo.com/operator/onboarding/${listingId}`);
+    expect(mail.actionUrl).toBe(`https://vakaygo.com/operator/setup/${listingId}`);
     expect(mail.signsIn).toBe(false);
   } finally { vi.useRealTimers(); }
 });

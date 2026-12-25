@@ -15,7 +15,7 @@ it("welcomes an approved claim with the three remaining steps and a link to that
   expect(message.subject).toBe(`Faro ${hostile} is now yours on VakayGo`);
   expect(message.html).not.toContain(hostile);
   expect(message.html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;Tours");
-  expect(message.html).toContain(`href="https://vakaygo.com/operator/onboarding/${listingId}"`);
+  expect(message.html).toContain(`href="https://vakaygo.com/operator/setup/${listingId}"`);
   expect(message.html).toContain("Start onboarding");
   expect(message.html).toContain("We opened the next 90 days for bookings");
   expect(message.html).toContain("Confirm your company details and accept the operator terms");

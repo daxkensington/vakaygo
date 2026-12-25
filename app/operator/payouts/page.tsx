@@ -2,6 +2,7 @@
 
 import { operatorFetch as fetch } from "@/lib/operator-session";
 import { COUNTRIES } from "@/lib/countries";
+import { PAYOUT_CURRENCY_OPTIONS } from "@/lib/payout-options";
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -463,24 +464,7 @@ export default function OperatorPayoutsPage() {
                   onChange={(e) => setPayoutCurrency(e.target.value)}
                   className="w-full rounded-xl border border-cream-300 px-3 py-2 text-sm text-navy-700"
                 >
-                  <option value="USD">USD — US Dollar</option>
-                  <option value="EUR">EUR — Euro (Mediterranean &amp; French Caribbean)</option>
-                  <option value="GBP">GBP — British Pound</option>
-                  <option value="CAD">CAD — Canadian Dollar</option>
-                  <option value="MXN">MXN — Mexican Peso</option>
-                  <option value="COP">COP — Colombian Peso</option>
-                  <option value="CRC">CRC — Costa Rican Colón</option>
-                  <option value="BZD">BZD — Belize Dollar</option>
-                  <option value="XCD">XCD — Eastern Caribbean Dollar</option>
-                  <option value="BBD">BBD — Barbadian Dollar</option>
-                  <option value="JMD">JMD — Jamaican Dollar</option>
-                  <option value="KYD">KYD — Cayman Islands Dollar</option>
-                  <option value="TTD">TTD — Trinidad &amp; Tobago Dollar</option>
-                  <option value="DOP">DOP — Dominican Peso</option>
-                  <option value="BSD">BSD — Bahamian Dollar</option>
-                  <option value="AWG">AWG — Aruban Florin</option>
-                  <option value="XCG">XCG — Caribbean Guilder (Curaçao, Sint Maarten)</option>
-                  <option value="ANG">ANG — Netherlands Antillean Guilder</option>
+                  {PAYOUT_CURRENCY_OPTIONS.map(({ code, label }) => <option key={code} value={code}>{label}</option>)}
                 </select>
               </div>
             </div>

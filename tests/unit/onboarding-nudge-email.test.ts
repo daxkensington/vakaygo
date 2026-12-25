@@ -48,8 +48,8 @@ it("renders the operator reminder as text-safe HTML with the action, the checkli
   expect(message.subject).toBe("Set your price and open dates — Lady " + hostile);
   expect(message.html).not.toContain(hostile);
   expect(message.html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;Tours");
-  expect(message.html).toContain('href="https://vakaygo.com/operator/listings/11111111-1111-4111-8111-111111111111"');
-  expect(message.html).toContain("Set price and availability");
+  expect(message.html).toContain('href="https://vakaygo.com/operator/setup/11111111-1111-4111-8111-111111111111"');
+  expect(message.html).toContain("Finish your listing");
   expect(message.html).toContain("4 of 6 steps done");
   expect(message.html).toContain("&#10003; Business claim verified");
   expect(message.html).toContain("&#9675; Price, capacity, policy and open dates");

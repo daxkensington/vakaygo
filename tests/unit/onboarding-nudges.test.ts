@@ -111,12 +111,12 @@ describe("snapshotFromOnboardingRow", () => {
 describe("describeNextStep", () => {
   const id = "25e24d36-50be-49e0-8847-28d9e1f0f131";
   it("links every stage to the page where the operator fixes it", () => {
-    expect(describeNextStep({ kind: "stage", stage: "business_details" }, { listingId: id, stripeConnected: false })?.href).toBe(`/operator/onboarding/${id}`);
-    expect(describeNextStep({ kind: "stage", stage: "listing_setup" }, { listingId: id, stripeConnected: false })?.href).toBe(`/operator/listings/${id}`);
-    expect(describeNextStep({ kind: "stage", stage: "payout_setup" }, { listingId: id, stripeConnected: false })?.href).toBe(`/operator/payouts?listingId=${id}`);
+    expect(describeNextStep({ kind: "stage", stage: "business_details" }, { listingId: id, stripeConnected: false })?.href).toBe(`/operator/setup/${id}`);
+    expect(describeNextStep({ kind: "stage", stage: "listing_setup" }, { listingId: id, stripeConnected: false })?.href).toBe(`/operator/setup/${id}`);
+    expect(describeNextStep({ kind: "stage", stage: "payout_setup" }, { listingId: id, stripeConnected: false })?.href).toBe(`/operator/setup/${id}`);
     expect(describeNextStep({ kind: "stage", stage: "payout_setup" }, { listingId: id, stripeConnected: true })?.href).toBe(`/operator/onboarding/${id}`);
     expect(describeNextStep({ kind: "stage", stage: "payout_rejected" }, { listingId: id, stripeConnected: false })?.href).toBe(`/operator/payouts?listingId=${id}`);
-    expect(describeNextStep({ kind: "stage", stage: "activate" }, { listingId: id, stripeConnected: false })?.href).toBe(`/operator/onboarding/${id}`);
+    expect(describeNextStep({ kind: "stage", stage: "activate" }, { listingId: id, stripeConnected: false })?.href).toBe(`/operator/setup/${id}`);
   });
   it("has nothing to say when the operator cannot act", () => {
     expect(describeNextStep({ kind: "waiting", on: "payout_review" }, { listingId: id, stripeConnected: false })).toBeNull();
@@ -133,7 +133,7 @@ describe("describeNextStep", () => {
     expect(updated?.detail).toContain("on October 27, 2026");
     expect(updated?.detail).toContain("Your company details are saved");
     expect(updated?.detail).not.toMatch(/legal name|registered address/);
-    expect(updated?.href).toBe(`/operator/onboarding/${id}`);
+    expect(updated?.href).toBe(`/operator/setup/${id}`);
     // Details saved, agreement never accepted: no claim that anything was "updated".
     const first = describeNextStep(step, { listingId: id, stripeConnected: false, agreement: agreementContext(done, null, "2026-10-27") });
     expect(first?.title).toBe("Accept the operator agreement");
@@ -155,7 +155,7 @@ describe("describeNextStep", () => {
     expect(agreementVersionDate(null)).toBeNull();
   });
   it("escapes the listing id inside links", () => {
-    expect(describeNextStep({ kind: "stage", stage: "payout_setup" }, { listingId: "a b&c", stripeConnected: false })?.href).toBe("/operator/payouts?listingId=a%20b%26c");
+    expect(describeNextStep({ kind: "stage", stage: "payout_setup" }, { listingId: "a b&c", stripeConnected: false })?.href).toBe("/operator/setup/a%20b%26c");
   });
   it("sends a business whose only gap is open dates to the calendar, and names the other gaps otherwise", () => {
     const step = { kind: "stage" as const, stage: "listing_setup" as const };
@@ -163,7 +163,7 @@ describe("describeNextStep", () => {
     expect(datesOnly?.title).toBe("Open your dates");
     expect(datesOnly?.href).toBe(`/operator/listings/${id}/calendar`);
     const priceAndDates = describeNextStep(step, { listingId: id, stripeConnected: false, listingGaps: { price: true, capacity: false, policy: false, openDates: true } });
-    expect(priceAndDates?.href).toBe(`/operator/listings/${id}`);
+    expect(priceAndDates?.href).toBe(`/operator/setup/${id}`);
     expect(priceAndDates?.detail).toContain("Still missing: a price and open dates.");
     const capacityOnly = describeNextStep(step, { listingId: id, stripeConnected: false, listingGaps: { price: false, capacity: true, policy: false, openDates: false } });
     expect(capacityOnly?.detail).toContain("Still missing: guest capacity.");

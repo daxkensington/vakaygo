@@ -1,0 +1,175 @@
+import React, { act, Suspense } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+vi.mock("next/link", () => ({ default: ({ children, ...props }: React.ComponentProps<"a">) => React.createElement("a", props, children) }));
+import FinishSetupPage from "@/app/operator/setup/[listingId]/page";
+import { ALLOWED_PAYOUT_CURRENCIES, validatePayoutProfileInput } from "@/server/payout-profiles";
+import { PAYOUT_CURRENCY_OPTIONS } from "@/lib/payout-options";
+import { OPERATOR_TERMS_VERSION } from "@/lib/operator-terms";
+
+const listingId = "20000000-0000-4000-8000-000000000001";
+const noGaps = { price: false, capacity: false, policy: false, openDates: false, unit: false };
+const base = {
+  listingId, canManage: true, eligible: false, bookingsEnabled: true, reason: "onboarding_incomplete",
+  listing: { title: "Synthetic Tours", slug: "synthetic-tours", islandSlug: "grenada", status: "active" },
+  requirements: { claim: true, business: false, representative: false, terms: false, listing: false, payments: false, activation: false },
+  business: { legalName: "", country: "", address: "", representativeName: "" }, termsVersion: OPERATOR_TERMS_VERSION, acceptedTermsVersion: null,
+  allowedPaymentCountries: ["CA"], stripe: { connected: false }, listingGaps: { ...noGaps, price: true, unit: true },
+};
+const company = { legalName: "Synthetic Tours Ltd", country: "GD", address: "1 Example Road", representativeName: "Sam Example" };
+const companyDone = { business: true, representative: true, terms: true };
+const editable = { type: "tour", priceAmount: null, priceUnit: null, maxGuests: 8, cancellationPolicy: "moderate" };
+type State = typeof base & { payoutProfile?: { status: string; revoked: boolean; taxDetailsComplete: boolean } };
+let status: State; let listing: typeof editable | Record<string, unknown>;
+let onWrite: (url: string, body: Record<string, unknown>) => Response | void;
+let writes: { url: string; method: string; body: Record<string, unknown> }[];
+let container: HTMLDivElement; let root: Root;
+beforeEach(() => {
+  vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  status = structuredClone(base); listing = { ...editable }; writes = []; onWrite = () => undefined;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method && init.method !== "GET") {
+      const body = JSON.parse(String(init.body)); writes.push({ url, method: init.method, body });
+      return onWrite(url, body) || Response.json({ success: true });
+    }
+    return Response.json(url.includes("/onboarding/") ? status : { listing });
+  }));
+  container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+const render = async () => { const params = Promise.resolve({ listingId }); await act(async () => root.render(<Suspense fallback=""><FinishSetupPage params={params} /></Suspense>)); };
+const part = (name: string) => container.querySelector<HTMLElement>(`section[aria-label="${name}"]`);
+const control = (scope: Element, text: string) => Array.from(scope.querySelectorAll("label")).find(item => item.textContent?.startsWith(text))!.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input,select,textarea")!;
+const type = async (element: HTMLElement, value: string) => act(async () => {
+  const proto = element instanceof HTMLSelectElement ? HTMLSelectElement : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+  Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(element, value);
+  element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+});
+const click = async (element: HTMLElement) => act(async () => element.click());
+const submit = async (scope: Element) => act(async () => { scope.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+const labels = (scope: Element) => Array.from(scope.querySelectorAll("label")).map(item => item.textContent);
+
+it("asks only for a price when only the price is missing, then closes that part", async () => {
+  status.requirements = { ...status.requirements, ...companyDone }; status.business = company;
+  await render();
+  expect(container.textContent).toContain("Two things left");
+  const price = part("Your price")!;
+  expect(labels(price)).toHaveLength(2);
+  expect(part("Your company")).toBeNull();
+  expect(price.textContent).toContain("VakayGo keeps 15% of each booking. Listing is free.");
+  await type(control(price, "Price in US dollars"), "80");
+  // The same commission the terms and the listing page state.
+  expect(price.textContent).toContain("so you receive $68.00 per person");
+  onWrite = () => { status.requirements.listing = true; status.listingGaps = noGaps; };
+  await submit(price);
+  // Capacity and policy are already set, so they are never sent back.
+  expect(writes).toEqual([{ url: `/api/listings/${listingId}/update`, method: "PATCH", body: { priceAmount: 80, priceUnit: "person" } }]);
+  expect(part("Your price")).toBeNull(); expect(container.textContent).toContain("One thing left");
+});
+
+it("asks for the group size alone and leaves the saved price untouched", async () => {
+  status.listingGaps = { ...noGaps, capacity: true }; listing = { ...editable, priceAmount: "85.00", priceUnit: "person", maxGuests: null };
+  await render();
+  const size = part("Your group size")!;
+  expect(labels(size)).toEqual(["Most guests you can take at once"]);
+  await type(control(size, "Most guests"), "12"); await submit(size);
+  expect(writes[0].body).toEqual({ maxGuests: 12 });
+});
+
+it("asks a business that accepted earlier terms only to accept the new version", async () => {
+  status.requirements = { ...status.requirements, business: true, representative: true, listing: true }; status.business = company;
+  Object.assign(status, { acceptedTermsVersion: "2026-09-06", listingGaps: noGaps });
+  await render();
+  const terms = part("The operator terms")!;
+  expect(terms.textContent).toContain("updated after you accepted them"); expect(labels(terms)).toHaveLength(2);
+  const boxes = terms.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  expect([boxes[0].checked, boxes[1].checked]).toEqual([true, false]);
+  await click(boxes[1]); await submit(terms);
+  expect(writes[0]).toEqual({ url: `/api/operator/onboarding/${listingId}`, method: "PATCH", body: { business: company, authorityAccepted: true, termsAccepted: true, termsVersion: OPERATOR_TERMS_VERSION } });
+});
+
+it("clears the acceptance when the terms changed while the page was open", async () => {
+  status.requirements = { ...status.requirements, business: true, representative: true }; status.business = company;
+  await render();
+  await click(part("The operator terms")!.querySelectorAll("input")[1]);
+  onWrite = () => { status.termsVersion = "2027-02-01"; return Response.json({ error: "Confirm your authority and accept the current operator terms" }, { status: 400 }); };
+  await submit(part("The operator terms")!);
+  const terms = part("The operator terms")!;
+  expect(terms.querySelector('[role="alert"]')?.textContent).toContain("accept the current operator terms");
+  expect(terms.textContent).toContain("version 2027-02-01"); expect(terms.querySelectorAll("input")[1].checked).toBe(false);
+});
+
+it("sends payout details the server accepts, with the company's name and country filled in", async () => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true }; Object.assign(status, { business: company, listingGaps: noGaps });
+  await render();
+  const pay = part("How you get paid")!;
+  expect(control(pay, "Name on the account").value).toBe("Synthetic Tours Ltd"); expect(control(pay, "Country where").value).toBe("GD");
+  await type(control(pay, "Wise email"), "pay@example.invalid"); await type(control(pay, "Tax number"), "TIN-1");
+  await click(pay.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]);
+  onWrite = () => { status.payoutProfile = { status: "pending_review", revoked: false, taxDetailsComplete: true }; };
+  await submit(pay);
+  expect(writes[0]).toMatchObject({ url: "/api/operator/payout-profile", method: "PUT" });
+  expect(validatePayoutProfileInput(writes[0].body)).toMatchObject({ payoutMethod: "wise", wiseRecipientEmail: "pay@example.invalid", bankAccountHolder: "Synthetic Tours Ltd", taxCountry: "GD", taxId: "TIN-1" });
+  expect(container.textContent).toContain("That is everything we need from you.");
+  expect(container.textContent).toContain("Your listing opens for bookings when they are approved.");
+});
+
+it("sends bank details and 'no tax number' in the shape the server accepts", async () => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true }; Object.assign(status, { business: company, listingGaps: noGaps });
+  await render();
+  const pay = part("How you get paid")!;
+  await type(control(pay, "Pay me by"), "bank_wire");
+  await type(control(pay, "Bank name"), "Example Bank"); await type(control(pay, "SWIFT"), "rbttgdgd"); await type(control(pay, "Account number"), "0001 2345");
+  const boxes = pay.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'); await click(boxes[0]); await click(boxes[1]);
+  await submit(pay);
+  expect(validatePayoutProfileInput(writes[0].body)).toMatchObject({ payoutMethod: "bank_wire", bankCountry: "GD", bankSwiftBic: "RBTTGDGD", bankAccountNumber: "00012345", taxId: null });
+});
+
+it("tells a US taxpayer up front instead of letting the form fail", async () => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true }; Object.assign(status, { business: { ...company, country: "US" }, listingGaps: noGaps });
+  await render();
+  const pay = part("How you get paid")!;
+  expect(pay.textContent).toContain("cannot pay out to businesses that pay tax in the United States yet");
+  expect(pay.querySelector("button")!.disabled).toBe(true); await submit(pay); expect(writes).toEqual([]);
+});
+
+it("keeps what was typed in one part when another part is saved", async () => {
+  await render();
+  await type(control(part("How you get paid")!, "Wise email"), "pay@example.invalid");
+  await type(control(part("Your price")!, "Price in US dollars"), "80");
+  onWrite = () => { status.requirements.listing = true; status.listingGaps = noGaps; };
+  await submit(part("Your price")!);
+  expect(control(part("How you get paid")!, "Wise email").value).toBe("pay@example.invalid");
+});
+
+it("sends rejected payouts and Stripe countries to the pages that handle them", async () => {
+  status.payoutProfile = { status: "rejected", revoked: false, taxDetailsComplete: true };
+  await render(); expect(part("How you get paid")!.querySelector("a")?.getAttribute("href")).toBe(`/operator/payouts?listingId=${listingId}`);
+  await act(async () => root.unmount()); root = createRoot(container);
+  delete status.payoutProfile; status.business = { ...company, country: "CA" };
+  await render(); expect(part("How you get paid")!.querySelector("a")?.getAttribute("href")).toBe(`/operator/onboarding/${listingId}#payments`);
+});
+
+it("opens the listing only when the business presses the button, and never claims it is live while it is not", async () => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true, payments: true }; Object.assign(status, { business: company, listingGaps: noGaps });
+  await render(); expect(writes).toEqual([]); expect(container.textContent).not.toContain("is live");
+  onWrite = () => { status.requirements.activation = true; status.eligible = true; };
+  await submit(part("Open for bookings")!);
+  expect(writes).toEqual([{ url: `/api/operator/onboarding/${listingId}`, method: "POST", body: { action: "activate" } }]);
+  expect(container.textContent).toContain("Your listing is live"); expect(container.querySelector('a[href="/grenada/synthetic-tours"]')).not.toBeNull();
+});
+
+it("shows no forms for an unclaimed, paused or refused listing", async () => {
+  status.requirements.claim = false;
+  await render(); expect(container.querySelector("form")).toBeNull(); expect(container.querySelector(`a[href="/operator/claim/${listingId}"]`)).not.toBeNull();
+  await act(async () => root.unmount()); root = createRoot(container);
+  status.requirements.claim = true; status.reason = "suspended";
+  await render(); expect(container.querySelector("form")).toBeNull(); expect(container.textContent).toContain("on hold");
+  await act(async () => root.unmount()); root = createRoot(container);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "You do not own this listing" }, { status: 403 })));
+  await render(); expect(container.querySelector("form")).toBeNull(); expect(container.textContent).toContain("You do not own this listing");
+});
+
+it("offers exactly the currencies the server accepts", () => {
+  expect(PAYOUT_CURRENCY_OPTIONS.map(option => option.code).sort()).toEqual([...ALLOWED_PAYOUT_CURRENCIES].sort());
+});
