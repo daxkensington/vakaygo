@@ -6,11 +6,11 @@ import { logger } from "@/lib/logger";
 export const dynamic = "force-dynamic";
 
 const MESSAGES = {
-  invalid: "This setup link is not valid. Sign in to continue.",
-  expired: "This setup link has expired. Sign in to continue.",
-  used: "This setup link has already been used. Sign in to continue.",
+  invalid: "This link is not valid.",
+  expired: "This link has expired.",
+  used: "This link has already been used. It works once.",
   use_password: "This account uses two-factor authentication. Sign in with your password and code.",
-  unavailable: "Setup links are not available right now. Sign in to continue.",
+  unavailable: "Setup links are not available right now.",
 } as const;
 
 /**

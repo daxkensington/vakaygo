@@ -4,6 +4,8 @@ import { requireAdmin } from "@/server/admin-auth";
 import { expireListingPendingCheckouts } from "@/server/booking-checkout-safety";
 import { revalidateListing } from "@/lib/revalidate-listing";
 import { maskAccountNumber } from "@/server/payout-profiles";
+import { getListingBookingEligibility } from "@/server/business-onboarding";
+import { payoutDecisionMail, sendPayoutMailLater } from "@/server/payout-mail";
 import { logger } from "@/lib/logger";
 import { OPERATOR_TERMS_VERSION } from "@/lib/operator-terms";
 
@@ -19,7 +21,7 @@ export async function GET() {
               p.bank_swift_bic, p.bank_routing_or_branch, p.intermediary_bank_swift,
               p.minimum_payout_usd, p.tax_country, p.tax_id, p.business_registration_number,
               p.tax_details_confirmed_at, (p.w8ben_certified AND p.w8ben_signed_at IS NOT NULL) AS us_form_on_file,
-              p.status, p.admin_notes, p.reviewed_at, p.revoked_at, p.updated_at,
+              p.status, p.admin_notes, p.reviewed_at, p.revoked_at, p.updated_at, p.updated_at::text AS version,
               l.title AS listing_title, i.name AS island_name,
               u.email AS operator_email, u.name AS operator_name,
               n.business_legal_name, n.business_country
@@ -78,6 +80,7 @@ export async function GET() {
         reviewedAt: p.reviewed_at,
         revokedAt: p.revoked_at,
         updatedAt: p.updated_at,
+        version: p.version,
       })),
       pendingPayouts: pendingPayouts.map((py) => ({
         id: py.id,
@@ -110,7 +113,9 @@ export async function PATCH(request: Request) {
     if (body?.action === "review_profile") {
       const profileId = typeof body.profileId === "string" ? body.profileId.trim() : "";
       const decision = typeof body.decision === "string" ? body.decision.trim() : "";
-      const adminNotes = typeof body.adminNotes === "string" ? body.adminNotes.trim().slice(0, 1000) : null;
+      const adminNotes = (typeof body.adminNotes === "string" && body.adminNotes.trim().slice(0, 1000)) || null;
+      // Which saved details the reviewer was looking at. Details changed since then must not be decided unseen.
+      const version = typeof body.version === "string" ? body.version : "";
 
       if (!profileId || !["verified", "rejected", "revoked"].includes(decision)) {
         return NextResponse.json({ error: "Valid profileId and decision (verified, rejected, revoked) required" }, { status: 400 });
@@ -124,13 +129,16 @@ export async function PATCH(request: Request) {
                 reviewed_at = now(),
                 admin_notes = $4,
                 updated_at = now()
-          WHERE id = $1
+          WHERE id = $1 AND updated_at::text = $5
       RETURNING id, listing_id, operator_id, status`,
-        [profileId, decision, auth.userId, adminNotes]
+        [profileId, decision, auth.userId, adminNotes, version]
       );
 
       if (!updated) {
-        return NextResponse.json({ error: "Payout profile not found" }, { status: 404 });
+        const [exists] = await sql.query("SELECT id FROM operator_payout_profiles WHERE id = $1", [profileId]);
+        return exists
+          ? NextResponse.json({ error: "These payout details changed after you opened this page. Check them again before you decide." }, { status: 409 })
+          : NextResponse.json({ error: "Payout profile not found" }, { status: 404 });
       }
 
       const listingId = updated.listing_id as string;
@@ -141,7 +149,8 @@ export async function PATCH(request: Request) {
           `UPDATE listing_onboarding SET activated_at = NULL, updated_at = now() WHERE listing_id = $1`,
           [listingId]
         );
-        await expireListingPendingCheckouts(listingId);
+        // The decision is saved. An open payment link that cannot be closed right now is retried by /api/cron/checkout-safety.
+        await expireListingPendingCheckouts(listingId).catch((error) => logger.error("Payment links still need closing", { listingId, error }));
       } else {
         try {
           const [activation] = await sql.query(
@@ -163,30 +172,23 @@ export async function PATCH(request: Request) {
         [auth.userId, `payout_profile_${decision}`, profileId, JSON.stringify({ listingId, decision, adminNotes })]
       );
 
-      if (decision === "verified") {
-        const [opInfo] = await sql.query(
-          `SELECT u.email, u.name, l.title
+      sendPayoutMailLater(async () => {
+        const [owner] = await sql.query(
+          `SELECT u.email, u.name, l.title, l.slug, i.slug AS island_slug
              FROM listings l
              JOIN users u ON u.id = l.operator_id
-            WHERE l.id = $1`,
-          [listingId]
+             JOIN islands i ON i.id = l.island_id
+            WHERE l.id = $1 AND l.operator_id = $2`,
+          [listingId, updated.operator_id]
         );
-        if (opInfo?.email && String(opInfo.email).toLowerCase() !== "unclaimed@vakaygo.com") {
-          import("@/server/mail-client")
-            .then(({ sendEmail }) =>
-              sendEmail({
-                from: "VakayGo <hello@vakaygo.com>",
-                to: String(opInfo.email),
-                replyTo: "support@vakaygo.com",
-                subject: `Your VakayGo payout profile for "${opInfo.title}" is verified!`,
-                html: `<p>Hi ${opInfo.name || "there"},</p>
-<p>Your payout profile for <strong>${opInfo.title}</strong> has been verified by our compliance team.</p>
-<p>Review the current activation status and booking availability at <a href="https://vakaygo.com/operator/onboarding/${listingId}">your onboarding page</a>. Payout verification alone does not enable bookings.</p>`,
-              })
-            )
-            .catch(() => {});
-        }
-      }
+        if (!owner?.email) return null;
+        // Only what the booking rules themselves say is told as "open".
+        const bookable = listingActivated === true && (await getListingBookingEligibility(listingId)).eligible;
+        return payoutDecisionMail({
+          to: String(owner.email), name: owner.name as string | null, title: String(owner.title), listingId,
+          publicPath: `/${owner.island_slug}/${owner.slug}`, decision: decision as "verified" | "rejected" | "revoked", bookable, note: adminNotes,
+        });
+      });
 
       return NextResponse.json({ success: true, profile: updated, listingActivated, ...(activationWarning ? { warning: activationWarning } : {}) });
     }

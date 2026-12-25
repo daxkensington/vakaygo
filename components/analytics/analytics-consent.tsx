@@ -5,12 +5,18 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { GoogleAnalytics } from "@/components/analytics/google-analytics";
+import { GA_MEASUREMENT_ID } from "@/lib/analytics";
 
 const CONSENT_COOKIE = "vakaygo_analytics_consent";
 const CONSENT_MAX_AGE = 60 * 60 * 24 * 180;
 
 export function isAdminAnalyticsPath(pathname: string | null | undefined): boolean {
   return pathname === "/admin" || Boolean(pathname?.startsWith("/admin/"));
+}
+
+/** Pages whose address carries a one-time sign-in link. Analytics records the full address, so it stays off here. */
+export function carriesSignInLink(pathname: string | null | undefined): boolean {
+  return /^\/auth\/(?:continue|setup-link|verify-email)(?:\/|$)/.test(pathname || "");
 }
 
 type ConsentStatus = "pending" | "accepted" | "rejected";
@@ -27,6 +33,21 @@ const ConsentContext = createContext<ConsentContextValue | null>(null);
 function savedConsent(): ConsentStatus | null {
   const value = document.cookie.split("; ").find((part) => part.startsWith(`${CONSENT_COOKIE}=`))?.split("=")[1];
   return value === "accepted" || value === "rejected" ? value : null;
+}
+
+/**
+ * Google's script stays in the page once it has loaded and records address
+ * changes by itself, so leaving the tag out of a page is not enough when someone
+ * comes back to a sign-in link, opens the admin area or withdraws consent. This
+ * is Google's own off switch, which it reads right before it records something;
+ * it answers for the address and the choice of that moment.
+ */
+function installGoogleAnalyticsSwitch() {
+  Object.defineProperty(window, `ga-disable-${GA_MEASUREMENT_ID}`, {
+    configurable: true,
+    get: () => savedConsent() !== "accepted" || isAdminAnalyticsPath(window.location.pathname) || carriesSignInLink(window.location.pathname),
+    set: () => undefined,
+  });
 }
 
 export function AnalyticsConsentProvider({ children }: { children: React.ReactNode }) {
@@ -50,6 +71,8 @@ export function AnalyticsConsentProvider({ children }: { children: React.ReactNo
       setReady(true);
     });
   }, []);
+
+  useEffect(installGoogleAnalyticsSwitch, []);
 
   // Lets a listing page's phone Book / Ask bar sit above this box instead of under it.
   useEffect(() => {
@@ -86,7 +109,7 @@ export function AnalyticsConsentProvider({ children }: { children: React.ReactNo
     <ConsentContext.Provider value={{ status, ready, accept, reject, openSettings }}>
       {children}
       {shown && (
-        <section ref={box} id="cookie-preferences" aria-label="Cookie preferences" className="fixed inset-x-3 bottom-3 z-[110] mx-auto max-w-2xl rounded-2xl border border-cream-200 bg-white p-3.5 text-navy-700 shadow-2xl sm:p-6">
+        <section ref={box} id="cookie-preferences" aria-label="Cookie preferences" className="fixed inset-x-3 bottom-3 z-[110] mx-auto max-h-[calc(100dvh_-_1.5rem)] max-w-2xl overflow-y-auto rounded-2xl border border-cream-200 bg-white p-3.5 text-navy-700 shadow-2xl sm:p-6">
           <h2 className="text-sm font-bold sm:text-xl">Your privacy choices</h2>
           <p className="mt-1 text-xs leading-snug text-navy-500 sm:mt-2 sm:text-sm sm:leading-relaxed">
             Necessary cookies keep sign-in and security working. With your permission, we also use Google Analytics and Vercel Analytics to see how VakayGo is used. Rejecting them limits nothing.{" "}
@@ -123,7 +146,7 @@ function useAnalyticsConsent() {
 export function AnalyticsGate({ isVercel = process.env.VERCEL === "1" }: { isVercel?: boolean } = {}) {
   const pathname = usePathname();
   const { ready, status } = useAnalyticsConsent();
-  if (!ready || status !== "accepted" || isAdminAnalyticsPath(pathname)) return null;
+  if (!ready || status !== "accepted" || isAdminAnalyticsPath(pathname) || carriesSignInLink(pathname)) return null;
   return <>{isVercel && <Analytics />}<GoogleAnalytics /></>;
 }
 

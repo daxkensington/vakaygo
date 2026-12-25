@@ -77,8 +77,23 @@ it("sends the claim listing with an email sign-in link", async () => {
   }));
 });
 
+it("asks someone sent here for an email link only for the email address, with the other ways one press away", async () => {
+  navigation.query = "method=email&next=/operator/setup/20000000-0000-4000-8000-000000000009";
+  fetchMock.mockImplementation(async () => Response.json({ ok: true }));
+  await act(async () => root.render(<SignInPage />));
+  expect(container.querySelector("#signin-password")).toBeNull(); expect(container.textContent).not.toContain("Continue with Google");
+  const email = container.querySelector<HTMLInputElement>("#signin-email")!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(email, "owner@example.invalid"); email.dispatchEvent(new Event("input", { bubbles: true })); });
+  await submit();
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith("/api/auth/magic-link", expect.objectContaining({ method: "POST" }));
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ email: "owner@example.invalid", next: "/operator/setup/20000000-0000-4000-8000-000000000009" });
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("Check your email");
+  await act(async () => Array.from(container.querySelectorAll("button")).find(button => button.textContent?.includes("Other ways to sign in"))!.click());
+  expect(container.querySelector("#signin-password")).not.toBeNull(); expect(container.textContent).toContain("Continue with Google");
+});
+
 it("keeps inbox recovery visible when password sign-in rejects an unverified account", async () => {
-  navigation.query = "method=email";
+  navigation.query = "";
   fetchMock.mockImplementation(async () => new Response(JSON.stringify({ error: "Verify your email before signing in" }), { status: 403 }));
   await act(async () => root.render(<SignInPage />)); await submit();
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Verify your email");

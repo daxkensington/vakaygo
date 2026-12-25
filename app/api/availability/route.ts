@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
-import { availability, bookings } from "@/drizzle/schema";
+import { availability, bookings, listings } from "@/drizzle/schema";
 import { eq, and, gte, lt, inArray, sql } from "drizzle-orm";
 
 import { logger } from "@/lib/logger";
@@ -53,6 +53,10 @@ export async function GET(request: Request) {
 
     const db = getDb();
 
+    // One booking takes the whole place for the night, however many guests come (the same rule as the database).
+    const [kind] = await db.select({ type: listings.type }).from(listings).where(eq(listings.id, listingId)).limit(1);
+    const wholePlace = kind?.type === "stay";
+
     // Fetch availability records for the month
     const availabilityRows = await db
       .select({
@@ -98,19 +102,31 @@ export async function GET(request: Request) {
       }
     }
 
+    if (managing) {
+      // The owner's own view: the days as they are stored. A day that is not in it is not open yet, and a blocked
+      // day keeps its number. The stored number never goes down, so what is booked is taken off here.
+      const days = availabilityRows.map(row => {
+        const date = row.date.toISOString().slice(0, 10);
+        const booked = bookingsByDate[date] || 0;
+        return { ...row, date, spotsRemaining: !row.spots ? null : wholePlace ? (booked ? 0 : 1) : Math.max(0, row.spots - booked) };
+      });
+      return NextResponse.json({ availability: days, bookings: bookingsByDate, month, bookingEligible: false },
+        { headers: { "Cache-Control": "private, no-store" } });
+    }
+
     // Format availability
     const availabilityMap = [];
     for (let day = startDate; day < endDate; day = new Date(day.getTime() + 86400000)) {
       const date = day.toISOString().slice(0, 10);
       const rows = availabilityRows.filter(row => row.date.toISOString().slice(0, 10) === date);
       const isBlocked = rows.length === 0 || rows.some(row => row.isBlocked || !row.spots || row.spots <= 0);
-      const spots = isBlocked ? 0 : Math.min(...rows.map(row => row.spots!));
+      const spots = isBlocked ? 0 : wholePlace ? 1 : Math.min(...rows.map(row => row.spots!));
       availabilityMap.push({ date, spots, spotsRemaining: Math.max(0, spots - (bookingsByDate[date] || 0)),
         priceOverride: rows[0]?.priceOverride ?? null, isBlocked });
     }
 
     return NextResponse.json({
-      availability: managing ? availabilityRows.map(row => ({ ...row, date: row.date.toISOString().slice(0, 10) })) : availabilityMap,
+      availability: availabilityMap,
       bookings: bookingsByDate,
       month,
       bookingEligible: eligibility?.eligible === true,

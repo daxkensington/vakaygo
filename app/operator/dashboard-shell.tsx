@@ -106,7 +106,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           sidebarOpen ? "translate-x-0 visible" : "-translate-x-full invisible lg:visible"
         }`}
       >
-        <div className="h-full flex flex-col">
+        <div className="h-full flex flex-col overflow-y-auto pb-[var(--privacy-box-room)]">
           {/* Logo */}
           <div className="p-6 flex items-center justify-between">
             <Link href="/" className="text-2xl font-bold text-navy-700">

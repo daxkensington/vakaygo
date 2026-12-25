@@ -857,6 +857,7 @@ export function ListingDetailClient({
                     listingTitle={listing.title}
                     priceAmount={listing.priceAmount}
                     priceUnit={listing.priceUnit}
+                    maxGuests={listing.maxGuests}
                     typeData={listing.typeData}
                     unclaimed={!listing.claimVerified}
                   />

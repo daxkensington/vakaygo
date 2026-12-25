@@ -69,6 +69,7 @@ type PayoutListing = {
     businessRegistrationNumber: string | null;
     taxDetailsConfirmedAt: string | null;
     status: string;
+    adminNotes?: string | null;
   } | null;
 };
 
@@ -237,6 +238,7 @@ export default function OperatorPayoutsPage() {
     setSavingProfile(true);
     setProfileError("");
     setProfileNotice("");
+    const wasApproved = selectedListing.payoutProfile?.status === "verified";
     try {
       const res = await fetch("/api/operator/payout-profile", {
         method: "PUT",
@@ -264,7 +266,9 @@ export default function OperatorPayoutsPage() {
       if (!res.ok) {
         throw new Error(json.error || "Unable to save payout profile.");
       }
-      setProfileNotice("Payout and tax details saved. We verify them within two business days.");
+      setProfileNotice(wasApproved
+        ? "Payout and tax details saved. New bookings are paused until we have checked the change, usually within two business days."
+        : "Payout and tax details saved. We check them, usually within two business days.");
       setAccountNumber("");
       const refreshed = await fetch("/api/operator/payouts");
       if (refreshed.ok) {
@@ -414,6 +418,12 @@ export default function OperatorPayoutsPage() {
             {profileError && (
               <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-700">
                 {profileError}
+              </div>
+            )}
+            {selectedListing?.payoutProfile?.status === "rejected" && (
+              <div role="alert" className="rounded-xl bg-gold-50 border border-gold-200 p-3 text-sm text-navy-700">
+                We could not approve these details. Check them and send them again.
+                {selectedListing.payoutProfile.adminNotes && <> <strong>Our team wrote:</strong> {selectedListing.payoutProfile.adminNotes}</>}
               </div>
             )}
 
@@ -626,6 +636,10 @@ export default function OperatorPayoutsPage() {
                 </span>
               </label>
             </div>
+
+            {selectedListing?.payoutProfile?.status === "verified" && (
+              <p className="text-sm text-navy-600">These details are approved. Saving a change pauses new bookings until we have checked it, usually within two business days.</p>
+            )}
 
             <div className="flex items-center justify-between pt-2">
               <span className="text-xs text-navy-400">

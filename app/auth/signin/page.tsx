@@ -42,6 +42,8 @@ function SignInContent() {
   const claimFromNext = claimIdFromPath(returnPath);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // Someone sent here to sign in by email gets only that; Google and the password are one press away.
+  const [byEmail, setByEmail] = useState(emailRecovery);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   // A rejected password is also what an unverified account gets; offer the way out right there.
@@ -148,7 +150,7 @@ function SignInContent() {
   const signupHref = signupUrl.pathname + signupUrl.search;
 
   return (
-    <main className="min-h-screen bg-cream-50 flex items-center justify-center px-6">
+    <main className="min-h-[calc(100dvh_-_var(--privacy-box-room))] bg-cream-50 flex items-center justify-center px-6 py-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <Link href="/" className="text-3xl font-bold text-navy-700">
@@ -161,7 +163,7 @@ function SignInContent() {
             Welcome back
           </h1>
           <p className="text-navy-400 mt-2">
-            {emailRecovery ? "Verify your inbox with an email sign-in link" : "Sign in to your account to continue"}
+            {byEmail ? "We'll email you a link that signs you in. No password needed." : "Sign in to your account to continue"}
           </p>
         </div>
 
@@ -184,7 +186,7 @@ function SignInContent() {
           )}
 
           {/* Google OAuth */}
-          <button type="button" onClick={() => {
+          {!byEmail && <><button type="button" onClick={() => {
             const url = new URL("/api/auth/google", window.location.origin);
             if (operatorSignup) url.searchParams.set("role", "operator");
             if (claimFromNext) url.searchParams.set("claim", claimFromNext);
@@ -206,9 +208,9 @@ function SignInContent() {
             <div className="flex-1 h-px bg-cream-200" />
             <span className="text-sm text-navy-300">or continue with email</span>
             <div className="flex-1 h-px bg-cream-200" />
-          </div>
+          </div></>}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={byEmail ? (event) => { event.preventDefault(); void handleMagicLink(); } : handleSubmit} className="space-y-4">
             <div>
               <label htmlFor="signin-email" className="block text-sm font-medium text-navy-600 mb-1.5">
                 Email
@@ -224,7 +226,7 @@ function SignInContent() {
               />
             </div>
 
-            <div>
+            {!byEmail && <div>
               <label htmlFor="signin-password" className="block text-sm font-medium text-navy-600 mb-1.5">
                 Password
               </label>
@@ -248,7 +250,7 @@ function SignInContent() {
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
-            </div>
+            </div>}
 
             {requires2fa && (
               <div>
@@ -274,7 +276,14 @@ function SignInContent() {
               </div>
             )}
 
-            <button
+            {byEmail ? <button
+              type="submit"
+              disabled={magicLoading || magicCooldown > 0}
+              className="w-full bg-gold-700 hover:bg-gold-800 disabled:opacity-60 text-white py-3 rounded-xl font-semibold transition-colors flex items-center justify-center gap-2"
+            >
+              {magicLoading ? <Loader2 size={18} className="animate-spin" aria-label="Sending" />
+                : magicCooldown > 0 ? `Try again in ${magicCooldown}s` : magicSent ? "Send another sign-in link" : "Email me a sign-in link"}
+            </button> : <button
               type="submit"
               disabled={loading || (requires2fa && totpCode.length !== 6)}
               className="w-full bg-gold-700 hover:bg-gold-800 disabled:opacity-60 text-white py-3 rounded-xl font-semibold transition-colors flex items-center justify-center gap-2"
@@ -286,10 +295,23 @@ function SignInContent() {
               ) : (
                 "Sign In"
               )}
-            </button>
+            </button>}
           </form>
 
-          {!requires2fa && (
+          {byEmail && (
+            <div className="mt-4 text-center">
+              {magicSent && (
+                <p role="status" className="mb-3 text-sm text-teal-700 bg-teal-50 rounded-xl px-4 py-3">
+                  Check your email. If an account exists, a one-time sign-in link is on its way.
+                </p>
+              )}
+              <button type="button" onClick={() => { setByEmail(false); setError(""); }} className="text-sm text-gold-700 font-semibold hover:text-gold-600">
+                Other ways to sign in
+              </button>
+            </div>
+          )}
+
+          {!byEmail && !requires2fa && (
             <div className="mt-4 text-center">
               <p className="mb-3 text-sm text-navy-500">Email not verified, or cannot use your password? Enter your email above and request a sign-in link to verify your inbox.</p>
               {magicSent && (

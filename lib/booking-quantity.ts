@@ -29,6 +29,15 @@ export function bookingQuantity(input: { type: string; priceUnit: string | null 
 
 const cents = (value: number) => Math.round(value * 100) / 100;
 
+/**
+ * A price times a factor with two decimals, in whole cents. The database rounds
+ * exact decimals; `129.95 * 1.7` in binary lands just under the half cent, which
+ * made the two disagree by a cent and every such booking was refused.
+ */
+export function multiplyPrice(price: number, factor: number): number {
+  return Math.round(Math.round(price * 100) * Math.round(factor * 100) / 100) / 100;
+}
+
 /** The dates a booking is priced on: each night of a stay, otherwise the start date. YYYY-MM-DD. */
 export function pricedDates(type: string, startDate: string, endDate?: string | null): string[] {
   const start = startDate.slice(0, 10);
@@ -70,7 +79,7 @@ export function bookingSubtotal(input: {
   const priceOn = (date: string) => {
     const raw = input.overrides?.[date];
     const value = raw === null || raw === undefined ? NaN : Number(raw);
-    return Number.isFinite(value) && value > 0 ? { price: cents(value * multiplier), override: true } : { price: input.basePrice, override: false };
+    return Number.isFinite(value) && value > 0 ? { price: multiplyPrice(value, multiplier), override: true } : { price: input.basePrice, override: false };
   };
   if (input.type === "stay") {
     const nights = dates.map(priceOn);

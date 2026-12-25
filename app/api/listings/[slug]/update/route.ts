@@ -8,6 +8,12 @@ import { requireOperator } from "@/server/admin-auth";
 import { logger } from "@/lib/logger";
 import { revalidateListing } from "@/lib/revalidate-listing";
 import { isBookablePriceUnit } from "@/lib/listing-price-units";
+import { spotsFollowGroupSize } from "@/server/listing-availability";
+
+const POLICIES = ["flexible", "moderate", "strict", "non_refundable"];
+/** The price column holds at most 99,999,999.99. */
+const MAX_PRICE = 99_999_999.99;
+const MAX_GUESTS = 10_000;
 
 export async function PATCH(
   request: Request,
@@ -47,7 +53,16 @@ export async function PATCH(
         updateData[field] = body[field] || null;
       }
     }
-    if (body.priceAmount !== undefined) updateData.priceAmount = body.priceAmount?.toString();
+    // An emptied price is saved as empty, like the group size: the old one must not stay on sale while the page says it is missing.
+    if (body.priceAmount === null) updateData.priceAmount = null;
+    else if (body.priceAmount !== undefined) {
+      // 0 means "no price yet"; anything else has to be a price a traveler could pay.
+      const price = typeof body.priceAmount === "number" || typeof body.priceAmount === "string" ? Number(body.priceAmount) : NaN;
+      if (!Number.isFinite(price) || (price !== 0 && (price < 1 || price > MAX_PRICE))) {
+        return NextResponse.json({ error: "Enter a price of at least 1 US dollar, using numbers only." }, { status: 400 });
+      }
+      updateData.priceAmount = String(price);
+    }
     if (body.priceUnit) {
       // Only units bookings can use; a legacy unit already on the listing may be saved back unchanged.
       if (typeof body.priceUnit !== "string" || (!isBookablePriceUnit(body.priceUnit) && body.priceUnit !== listing.priceUnit)) {
@@ -87,19 +102,34 @@ export async function PATCH(
       }
       updateData.status = requested;
     }
-    if (body.cancellationPolicy !== undefined) updateData.cancellationPolicy = body.cancellationPolicy;
+    if (body.cancellationPolicy !== undefined) {
+      if (body.cancellationPolicy !== null && !POLICIES.includes(body.cancellationPolicy)) {
+        return NextResponse.json({ error: "Choose a cancellation policy from the list." }, { status: 400 });
+      }
+      updateData.cancellationPolicy = body.cancellationPolicy;
+    }
     if (body.minStay !== undefined) updateData.minStay = body.minStay;
     if (body.maxStay !== undefined) updateData.maxStay = body.maxStay;
     if (body.advanceNotice !== undefined) updateData.advanceNotice = body.advanceNotice;
-    if (body.maxGuests !== undefined) updateData.maxGuests = body.maxGuests;
+    if (body.maxGuests !== undefined) {
+      if (body.maxGuests !== null && (!Number.isInteger(body.maxGuests) || body.maxGuests < 1 || body.maxGuests > MAX_GUESTS)) {
+        return NextResponse.json({ error: "Enter how many guests you can take: a whole number from 1 to 10,000." }, { status: 400 });
+      }
+      updateData.maxGuests = body.maxGuests;
+    }
 
-    const [updated] = await db.update(listings).set(updateData).where(and(
+    const unchanged = and(
       eq(listings.id, listing.id),
       role === "admin" ? undefined : eq(listings.operatorId, auth.userId),
       eq(listings.status, listing.status),
       // Recheck the authenticated proof at the write, including admin edits.
       sql<boolean>`exists (select 1 from ${users} where ${users.id}=${auth.userId}::uuid and ${users.sessionVersion}=${auth.sessionVersion} and ${users.role}=${role} and ${users.emailVerified}=true)`,
-    )).returning({ id: listings.id });
+    );
+    const save = db.update(listings).set(updateData).where(unchanged).returning({ id: listings.id });
+    // The calendar follows a new group size, in the same transaction and before the old size is overwritten.
+    const [updated] = typeof body.maxGuests === "number"
+      ? (await db.batch([spotsFollowGroupSize(db, listing.id, body.maxGuests, unchanged), save]))[1]
+      : await save;
     if (!updated) return NextResponse.json({ error: "This listing or account changed. Reload it before saving." }, { status: 409 });
     await revalidateListing(listing.id);
 

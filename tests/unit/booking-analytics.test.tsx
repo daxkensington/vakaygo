@@ -87,6 +87,18 @@ describe("specialty booking payment states", () => {
     expect(events("begin_checkout")).toHaveLength(1);
   });
 
+  it("offers no more passengers than the business takes, and moves a bigger group to a car that fits", async () => {
+    await render(<TransferBooking bookingEligible listingId={listingId} listingTitle="Synthetic transfer" priceAmount="100" priceUnit="trip" maxGuests={6} typeData={{}} />);
+    const passengers = container.querySelector<HTMLSelectElement>('select[aria-label="Passengers"]')!;
+    expect(Array.from(passengers.options).map(option => option.value)).toEqual(["1", "2", "3", "4", "5", "6"]);
+    const car = (name: string) => [...container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(button => button.textContent?.includes(name))!;
+    expect(car("Sedan").getAttribute("aria-pressed")).toBe("true");
+    await input('select[aria-label="Passengers"]', "4");
+    expect(car("SUV").getAttribute("aria-pressed")).toBe("true"); expect(car("Sedan").disabled).toBe(true); expect(car("Luxury").disabled).toBe(true);
+    await input('select[aria-label="Passengers"]', "2");
+    expect(car("Sedan").disabled).toBe(false);
+  });
+
   it("marks an unpaid transfer as unconfirmed when Pay Later is chosen", async () => {
     await prepareForm("transfer");
     fetchMock.mockResolvedValueOnce(Response.json({ booking: { id: "transfer-1", bookingNumber: "VG-TRANSFER", status: "pending", totalAmount: "100.00" } }, { status: 201 }));

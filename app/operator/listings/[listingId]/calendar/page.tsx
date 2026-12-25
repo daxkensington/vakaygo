@@ -36,6 +36,7 @@ type ListingInfo = {
   type: string;
   priceAmount: string | null;
   priceUnit: string | null;
+  maxGuests: number | null;
 };
 
 type AvailabilityDay = {
@@ -98,13 +99,17 @@ function formatDateDisplay(dateStr: string) {
   });
 }
 
-// Dates without a record use the same defaults the save would send
-function currentValues(day: AvailabilityDay | undefined) {
+// A day without a record, or without a number, cannot be booked yet. Saving opens it with the listing's group size.
+function currentValues(day: AvailabilityDay | undefined, groupSize: number | null) {
   return {
     isBlocked: day?.isBlocked ?? false,
-    spots: day?.spots ?? null,
+    spots: day?.spots || groupSize,
     priceOverride: day?.priceOverride ?? null,
   };
+}
+
+function notOpenYet(day: AvailabilityDay | undefined) {
+  return !day || (!day.isBlocked && !day.spots);
 }
 
 /* ── Component ── */
@@ -129,6 +134,9 @@ export default function OperatorCalendarPage() {
   const [availMap, setAvailMap] = useState<Record<string, AvailabilityDay>>({});
   const [bookingsMap, setBookingsMap] = useState<Record<string, number>>({});
   const [loadingCal, setLoadingCal] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const latestLoad = useRef(0);
+  const editPanel = useRef<HTMLDivElement>(null);
 
   /* Selection */
   const [selectedDates, setSelectedDates] = useState<Set<string>>(new Set());
@@ -162,12 +170,13 @@ export default function OperatorCalendarPage() {
         if (!res.ok) throw new Error("Failed to fetch listings");
         const data = await res.json();
         const mapped: ListingInfo[] = (data.listings || []).map(
-          (l: Record<string, string | null>) => ({
+          (l: ListingInfo) => ({
             id: l.id,
             title: l.title,
             type: l.type,
             priceAmount: l.priceAmount,
             priceUnit: l.priceUnit,
+            maxGuests: Number(l.maxGuests) > 0 ? Number(l.maxGuests) : null,
           })
         );
         setAllListings(mapped);
@@ -187,27 +196,44 @@ export default function OperatorCalendarPage() {
   }, [listingId]);
 
   /* ── Fetch availability ── */
-  const fetchAvailability = useCallback(async () => {
-    setLoadingCal(true);
-    try {
-      const monthStr = formatMonth(year, month);
-      const res = await fetch(
-        `/api/availability?listingId=${listingId}&month=${monthStr}`
-      );
-      if (!res.ok) throw new Error("Failed to fetch");
-      const data = await res.json();
-      const map: Record<string, AvailabilityDay> = {};
-      for (const a of data.availability) {
-        map[a.date] = a;
-      }
-      setAvailMap(map);
-      setBookingsMap(data.bookings || {});
-    } catch (err) {
-      console.error("Failed to load availability:", err);
-    } finally {
-      setLoadingCal(false);
+  // The month as it is stored right now. mode=manage is the owner's own view, which also works before the listing is live.
+  const readMonth = useCallback(async () => {
+    const monthStr = formatMonth(year, month);
+    const res = await fetch(
+      `/api/availability?listingId=${listingId}&month=${monthStr}&mode=manage`,
+      { cache: "no-store" }
+    );
+    if (!res.ok) throw new Error("Failed to fetch");
+    const data = await res.json();
+    const days: Record<string, AvailabilityDay> = {};
+    for (const a of data.availability) {
+      days[a.date] = a;
     }
+    return { days, bookings: (data.bookings || {}) as Record<string, number> };
   }, [listingId, year, month]);
+
+  const fetchAvailability = useCallback(async () => {
+    const request = ++latestLoad.current;
+    setLoadingCal(true);
+    setLoadFailed(false);
+    try {
+      const { days, bookings } = await readMonth();
+      if (request !== latestLoad.current) return;
+      setAvailMap(days);
+      setBookingsMap(bookings);
+    } catch (err) {
+      if (request !== latestLoad.current) return;
+      console.error("Failed to load availability:", err);
+      // No days are shown rather than days that look open and are not.
+      setAvailMap({});
+      setBookingsMap({});
+      setSelectedDates(new Set());
+      setPanel(null);
+      setLoadFailed(true);
+    } finally {
+      if (request === latestLoad.current) setLoadingCal(false);
+    }
+  }, [readMonth]);
 
   useEffect(() => {
     if (listing) fetchAvailability();
@@ -390,7 +416,7 @@ export default function OperatorCalendarPage() {
     if (arr.length === 0) { setPanel(null); return; }
 
     // Pre-fill fields that are the same on every selected date; leave mixed ones empty
-    const values = arr.map((d) => currentValues(availMap[d]));
+    const values = arr.map((d) => currentValues(availMap[d], listing?.maxGuests ?? null));
     const first = values[0];
     const mixed = {
       isBlocked: values.some((v) => v.isBlocked !== first.isBlocked),
@@ -415,9 +441,11 @@ export default function OperatorCalendarPage() {
     setSaveSuccess(false);
     setSaveError("");
     try {
-      // Only fields the operator changed replace each date's existing values
+      // Only fields the operator changed replace each date's existing values. Those are read again first, so a day
+      // that was blocked in the meantime (another tab, an imported calendar) is not opened by a price change.
+      const { days } = await readMonth();
       const dates = panel.dates.map((d) => {
-        const current = currentValues(availMap[d]);
+        const current = currentValues(days[d], listing?.maxGuests ?? null);
         return {
           date: d,
           spots: panel.touched.spots
@@ -429,6 +457,14 @@ export default function OperatorCalendarPage() {
           isBlocked: panel.touched.isBlocked ? panel.isBlocked : current.isBlocked,
         };
       });
+      if (dates.some((day) => !day.isBlocked && !((day.spots ?? 0) > 0))) {
+        setSaveError(
+          dates.length === 1
+            ? "Enter how many guests you can take that day."
+            : "Enter how many guests you can take on these days."
+        );
+        return;
+      }
       const res = await fetch("/api/availability", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -502,6 +538,8 @@ export default function OperatorCalendarPage() {
   const statusMixed = panel ? panel.mixed.isBlocked && !panel.touched.isBlocked : false;
   const priceMixed = panel ? panel.mixed.priceOverride && !panel.touched.priceOverride : false;
   const spotsMixed = panel ? panel.mixed.spots && !panel.touched.spots : false;
+  const isStay = listing.type === "stay";
+  const notOpenCount = panel ? panel.dates.filter((d) => notOpenYet(availMap[d])).length : 0;
 
   return (
     <div className="max-w-6xl space-y-6">
@@ -577,11 +615,11 @@ export default function OperatorCalendarPage() {
         </div>
       </div>
 
-      {/* Main content: calendar + side panel */}
+      {/* Main content: calendar + side panel. On a phone the panel follows the calendar and the rest comes after it. */}
       <div className="flex gap-6 items-start flex-col lg:flex-row">
         {/* Calendar card */}
-        <div className="flex-1 min-w-0">
-          <div className="bg-white rounded-2xl shadow-[var(--shadow-card)] p-5">
+        <div className="contents lg:block lg:flex-1 lg:min-w-0">
+          <div className="order-1 w-full bg-white rounded-2xl shadow-[var(--shadow-card)] p-5">
             {/* Month navigation */}
             <div className="flex items-center justify-between mb-5">
               <button
@@ -609,18 +647,38 @@ export default function OperatorCalendarPage() {
                 <p className="text-sm font-medium text-navy-700">
                   {selectedDates.size} date{selectedDates.size > 1 ? "s" : ""} selected
                 </p>
+                <div className="flex items-center gap-4">
+                  <button
+                    onClick={() => editPanel.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                    className="text-sm font-semibold text-gold-700 underline lg:hidden"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    onClick={clearSelection}
+                    className="text-xs text-navy-500 hover:text-navy-700 font-medium flex items-center gap-1"
+                  >
+                    <X size={14} />
+                    Clear
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {loadFailed && (
+              <div role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">
+                <p>Your calendar could not be loaded, so no days are shown. Check your connection and try again.</p>
                 <button
-                  onClick={clearSelection}
-                  className="text-xs text-navy-500 hover:text-navy-700 font-medium flex items-center gap-1"
+                  onClick={() => void fetchAvailability()}
+                  className="mt-3 rounded-xl bg-gold-700 px-4 py-2 text-sm font-semibold text-white hover:bg-gold-800"
                 >
-                  <X size={14} />
-                  Clear
+                  Try again
                 </button>
               </div>
             )}
 
             {/* Day-of-week headers */}
-            <div className="grid grid-cols-7 gap-1 mb-1">
+            <div className={loadFailed ? "hidden" : "grid grid-cols-7 gap-1 mb-1"}>
               {DAY_LABELS.map((d) => (
                 <div
                   key={d}
@@ -632,7 +690,7 @@ export default function OperatorCalendarPage() {
             </div>
 
             {/* Calendar grid */}
-            <div className="grid grid-cols-7 gap-1 relative select-none">
+            <div className={loadFailed ? "hidden" : "grid grid-cols-7 gap-1 relative select-none"}>
               {loadingCal && (
                 <div className="absolute inset-0 bg-white/70 flex items-center justify-center z-10 rounded-xl">
                   <Loader2 size={24} className="animate-spin text-gold-700" />
@@ -650,6 +708,7 @@ export default function OperatorCalendarPage() {
                 const isPast = dateStr < todayStr;
                 const isToday = dateStr === todayStr;
                 const isBlocked = avail?.isBlocked;
+                const isClosed = !loadingCal && notOpenYet(avail);
                 const isSelected = selectedDates.has(dateStr);
                 const hasOverride = avail?.priceOverride != null;
 
@@ -666,6 +725,9 @@ export default function OperatorCalendarPage() {
                 } else if (isBlocked) {
                   cellBg = "bg-red-50";
                   textColor = "text-red-400";
+                } else if (isClosed) {
+                  cellBg = "bg-cream-200 hover:bg-cream-100";
+                  textColor = "text-navy-400";
                 }
 
                 let ringClass = "";
@@ -696,10 +758,10 @@ export default function OperatorCalendarPage() {
                       </span>
                     )}
 
-                    {/* Available spots */}
-                    {avail?.spotsRemaining != null && !isPast && !isBlocked && (
+                    {/* Available spots. A stay takes one booking a night, so a night is either free or booked. */}
+                    {avail?.spotsRemaining != null && !isPast && !isBlocked && (!isStay || avail.spotsRemaining === 0) && (
                       <span className="text-[9px] text-teal-500 leading-tight">
-                        {avail.spotsRemaining} left
+                        {isStay ? "Booked" : `${avail.spotsRemaining} left`}
                       </span>
                     )}
 
@@ -725,7 +787,7 @@ export default function OperatorCalendarPage() {
           </div>
 
           {/* Legend */}
-          <div className="bg-white rounded-2xl shadow-[var(--shadow-card)] p-5 mt-4">
+          <div className="order-3 w-full bg-white rounded-2xl shadow-[var(--shadow-card)] p-5 lg:mt-4">
             <h3 className="text-sm font-semibold text-navy-700 mb-3">Legend</h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="flex items-center gap-2">
@@ -752,6 +814,12 @@ export default function OperatorCalendarPage() {
                 </div>
                 <span className="text-xs text-navy-500">Selected</span>
               </div>
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-cream-200 flex items-center justify-center text-xs text-navy-400 font-medium">
+                  15
+                </div>
+                <span className="text-xs text-navy-500">Not open yet</span>
+              </div>
             </div>
             <div className="mt-3 pt-3 border-t border-cream-200">
               <div className="flex flex-wrap gap-4">
@@ -759,7 +827,7 @@ export default function OperatorCalendarPage() {
                   <div className="w-4 h-4 bg-blue-500 rounded-full flex items-center justify-center">
                     <span className="text-[7px] font-bold text-white">3</span>
                   </div>
-                  Has bookings
+                  Guests booked
                 </div>
                 <div className="flex items-center gap-1.5 text-xs text-navy-500">
                   <span className="text-[10px] font-semibold text-gold-700">$XX</span>
@@ -774,7 +842,7 @@ export default function OperatorCalendarPage() {
           </div>
 
           {/* Instructions */}
-          <div className="bg-gold-50 rounded-2xl p-5 mt-4">
+          <div className="order-3 w-full bg-gold-50 rounded-2xl p-5 lg:mt-4">
             <h3 className="text-sm font-semibold text-navy-700 mb-2">
               How to manage availability
             </h3>
@@ -783,12 +851,12 @@ export default function OperatorCalendarPage() {
               <li>Click and drag across dates to select a range</li>
               <li>Hold Shift + click to extend your selection</li>
               <li>Use the side panel to set pricing, spots, or block dates in bulk</li>
-              <li>Dates without availability records use your base price and unlimited spots</li>
+              <li>New dates open by themselves, 90 days ahead, with your normal price and number of guests</li>
             </ul>
           </div>
 
           {/* iCal Sync Section */}
-          <div className="bg-white rounded-2xl shadow-[var(--shadow-card)] mt-4 overflow-hidden">
+          <div className="order-3 w-full bg-white rounded-2xl shadow-[var(--shadow-card)] lg:mt-4 overflow-hidden">
             <button
               onClick={() => setIcalSectionOpen(!icalSectionOpen)}
               className="w-full flex items-center justify-between p-5 hover:bg-cream-50 transition-colors"
@@ -976,7 +1044,7 @@ export default function OperatorCalendarPage() {
         </div>
 
         {/* Side panel */}
-        <div className="w-full lg:w-80 flex-shrink-0 lg:sticky lg:top-24">
+        <div ref={editPanel} className="order-2 w-full scroll-mt-24 lg:order-none lg:w-80 flex-shrink-0 lg:sticky lg:top-24">
           {panel && panel.dates.length > 0 ? (
             <div className="bg-white rounded-2xl shadow-[var(--shadow-elevated)] p-6">
               {/* Panel header */}
@@ -1012,6 +1080,15 @@ export default function OperatorCalendarPage() {
                   </div>
                 )}
               </div>
+
+              {notOpenCount > 0 && !panel.isBlocked && (
+                <p className="mb-5 rounded-xl bg-cream-50 px-4 py-3 text-xs text-navy-500">
+                  {notOpenCount === panel.dates.length
+                    ? notOpenCount === 1 ? "This day is" : "These days are"
+                    : notOpenCount === 1 ? "One of these days is" : `${notOpenCount} of these days are`}{" "}
+                  not open for bookings yet. Saving opens {notOpenCount === 1 ? "it" : "them"}.
+                </p>
+              )}
 
               {/* Available / Blocked toggle */}
               <div className="mb-5">
@@ -1106,7 +1183,7 @@ export default function OperatorCalendarPage() {
                       />
                       <input
                         type="number"
-                        min="0"
+                        min="1"
                         value={panel.spots}
                         onChange={(e) =>
                           setPanel({
@@ -1115,12 +1192,11 @@ export default function OperatorCalendarPage() {
                             touched: { ...panel.touched, spots: true },
                           })
                         }
-                        placeholder="Unlimited"
                         className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-cream-300 text-sm text-navy-700 focus:ring-2 focus:ring-gold-400 focus:border-transparent outline-none transition-all"
                       />
                     </div>
                     <p className="text-[11px] text-navy-400 mt-1">
-                      {spotsMixed ? MIXED_VALUES_HINT : "Leave empty for unlimited capacity"}
+                      {spotsMixed ? MIXED_VALUES_HINT : isStay ? "A stay takes one booking a night, whatever this number is" : "How many guests you can take that day"}
                     </p>
                   </div>
                 </>
@@ -1132,8 +1208,8 @@ export default function OperatorCalendarPage() {
                   <Users size={16} className="text-blue-600 flex-shrink-0" />
                   <div>
                     <p className="text-sm font-medium text-blue-700">
-                      {bookingsMap[panel.dates[0]]} booking
-                      {bookingsMap[panel.dates[0]] > 1 ? "s" : ""}
+                      {bookingsMap[panel.dates[0]]} guest
+                      {bookingsMap[panel.dates[0]] > 1 ? "s" : ""} booked
                     </p>
                     <p className="text-[11px] text-blue-500">on this date</p>
                   </div>
@@ -1178,7 +1254,7 @@ export default function OperatorCalendarPage() {
                 No date selected
               </p>
               <p className="text-xs text-navy-400">
-                Click or drag on the calendar to select dates and manage availability
+                Tap or click a day on the calendar to block it or to change its price or number of guests
               </p>
             </div>
           )}

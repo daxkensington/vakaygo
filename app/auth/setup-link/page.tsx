@@ -13,7 +13,8 @@ import { signInHref } from "@/lib/claim-return";
  * nothing; pressing Continue POSTs the one-time link to /api/auth/setup-link,
  * which signs the business in and returns the setup page to open. A link that
  * is used up, expired or invalid falls back to the normal sign-in, keeping the
- * destination.
+ * destination. Someone who comes back to the email while still signed in goes
+ * straight to the page: it checks the owner itself, so nothing is granted here.
  */
 export default function SetupLinkPage() {
   return (
@@ -27,6 +28,16 @@ export default function SetupLinkPage() {
       <SetupLinkContent />
     </Suspense>
   );
+}
+
+async function signedInAsOperator(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/auth/session", { cache: "no-store" });
+    const data = await response.json();
+    return response.ok && data?.user?.role === "operator";
+  } catch {
+    return false;
+  }
 }
 
 function SetupLinkContent() {
@@ -56,50 +67,59 @@ function SetupLinkContent() {
           router.push(signInHref(null, { error: "use_password", next: returnPath }));
           return;
         }
-        setError(typeof data.error === "string" ? data.error : "This setup link is not valid. Sign in to continue.");
+        if ((data.reason === "used" || data.reason === "expired") && await signedInAsOperator()) {
+          // They may have signed in from another tab; without this the next page still thinks nobody is signed in.
+          await refresh();
+          router.replace(returnPath || "/operator");
+          return;
+        }
+        setError(typeof data.error === "string" ? data.error : "This link is not valid.");
         setRetryable(res.status >= 500 || res.status === 429);
+        setLoading(false);
         return;
       }
       if (data.ok !== true) throw new Error("Incomplete sign-in response");
       await refresh();
-      router.push(safeAuthNext(data.redirect) || "/operator");
+      // The button stays busy until the next page is there: a second press would only report the link as used.
+      // Replaced, so Back does not return to a link that no longer works.
+      router.replace(safeAuthNext(data.redirect) || "/operator");
     } catch {
       setError("Something went wrong. Please try again.");
       setRetryable(true);
-    } finally {
       setLoading(false);
     }
   }
 
   return (
-    <main className="min-h-screen bg-cream-50 flex items-center justify-center px-6">
+    <main className="min-h-[calc(100dvh_-_var(--privacy-box-room))] bg-cream-50 flex items-center justify-center px-6 py-4">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
+        <div className="text-center mb-5 sm:mb-8">
           <Link href="/" className="text-3xl font-bold text-navy-700">
             Vakay<span className="text-gold-700">Go</span>
           </Link>
         </div>
 
-        <div className="bg-white rounded-2xl p-8 shadow-[var(--shadow-card)] text-center">
+        <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-[var(--shadow-card)] text-center">
           <h1 className="text-2xl font-bold text-navy-700" style={{ fontFamily: "var(--font-display)" }}>
             Continue setting up your listing
           </h1>
           <p className="text-navy-400 mt-2 mb-6">
-            Press the button to sign in and go straight to your next setup step. This link works once.
+            Press the button to sign in. This link works once.
           </p>
 
           {error || !token ? (
             <>
               <div role="alert" className="bg-red-50 text-red-600 text-sm px-4 py-3 rounded-xl mb-4">
-                {error || "This setup link is incomplete. Sign in to continue."}
+                {error || "This link is incomplete."}
               </div>
               {retryable && (
                 <button type="button" onClick={handleContinue} disabled={loading} className="mb-4 w-full bg-gold-700 hover:bg-gold-800 disabled:opacity-60 text-white py-3 rounded-xl font-semibold">
                   {loading ? "Signing in…" : "Try again"}
                 </button>
               )}
-              <Link href={signInHref(null, { next: returnPath })} className="text-gold-700 font-semibold hover:text-gold-600">
-                Sign in to continue
+              <p className="mb-4 text-sm text-navy-500">We can email you a new sign-in link, so you don&apos;t need your password.</p>
+              <Link href={signInHref(null, { method: "email", next: returnPath })} className={`block w-full rounded-xl py-3 font-semibold transition-colors ${retryable ? "text-gold-700 hover:text-gold-600" : "bg-gold-700 text-white hover:bg-gold-800"}`}>
+                Email me a new link
               </Link>
             </>
           ) : (

@@ -87,6 +87,32 @@ it("keeps settings open when opened before the stored choice finishes hydrating"
   expect(button("Reject analytics")).toBeDefined();
 });
 
+it("never records an address that signs someone in", async () => {
+  document.cookie = `${cookieName}=accepted; Path=/`;
+  for (const pathname of ["/auth/setup-link", "/auth/continue", "/auth/verify-email"]) {
+    nav.pathname = pathname; await render(true);
+    expect(container.querySelector('[data-testid="ga4"]')).toBeNull();
+    expect(container.querySelector('[data-testid="vercel-analytics"]')).toBeNull();
+  }
+  nav.pathname = "/auth/signin"; await render(true);
+  expect(container.querySelector('[data-testid="ga4"]')).not.toBeNull();
+});
+
+it("switches a loaded Google script off for sign-in links, the admin area and withdrawn consent", async () => {
+  const off = () => (window as unknown as Record<string, boolean>)["ga-disable-G-HFRKQCBWR5"];
+  const open = async (path: string) => { window.history.replaceState(null, "", path); nav.pathname = path.split("?")[0]; await render(); };
+  await open("/privacy"); expect(off()).toBe(true); // nothing was accepted yet
+  await act(async () => button("Accept analytics").click()); expect(off()).toBe(false);
+  // Back to an unused link: off as soon as the address changes, before the page is drawn again.
+  window.history.replaceState(null, "", "/auth/setup-link?token=secret"); expect(off()).toBe(true);
+  await open("/privacy"); expect(off()).toBe(false);
+  await open("/admin/outreach"); expect(off()).toBe(true);
+  await open("/privacy"); await act(async () => button("Cookie settings").click());
+  await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()); await act(async () => button("Save preferences").click());
+  expect(off()).toBe(true);
+  window.history.replaceState(null, "", "/");
+});
+
 it("suppresses the floating consent banner and optional analytics on /admin routes", async () => {
   nav.pathname = "/admin/outreach";
   document.cookie = `${cookieName}=accepted; Path=/`;

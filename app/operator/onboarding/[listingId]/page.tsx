@@ -140,8 +140,12 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
         if (url.protocol !== "https:" || url.hostname !== "connect.stripe.com") throw new Error("The secure onboarding link is unavailable.");
         window.location.href = url.href; return;
       }
-      if (!await load(false, action === "save")) return;
-      setMessage(action === "save" ? "Business information saved." : "Onboarding checks completed. Booking availability is shown below.");
+      const wasOpen = status.requirements.activation === true;
+      // Saving clears the last payment check, and the button below needs a new one.
+      if (!await load(action === "save", action === "save")) return;
+      setMessage(action === "save"
+        ? wasOpen ? "Business information saved. New bookings are paused until you press “Check and finalize setup” below." : "Business information saved."
+        : "Onboarding checks completed. Booking availability is shown below.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "This step could not be completed."); }
     finally { setBusy(false); }
   }

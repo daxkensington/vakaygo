@@ -34,6 +34,7 @@ type AdminPayoutProfile = {
   taxCountry: string | null;
   taxDetailsConfirmed: boolean;
   usFormOnFile: boolean;
+  version: string;
 };
 
 type AdminPendingPayout = {
@@ -71,6 +72,7 @@ export default function AdminRevenuePage() {
   const [profiles, setProfiles] = useState<AdminPayoutProfile[]>([]);
   const [pendingPayouts, setPendingPayouts] = useState<AdminPendingPayout[]>([]);
   const [busyActionId, setBusyActionId] = useState("");
+  const [reviewMessage, setReviewMessage] = useState("");
 
   async function refreshPayoutQueue() {
     try {
@@ -82,6 +84,24 @@ export default function AdminRevenuePage() {
     } catch {
       // Non-blocking secondary panel
     }
+  }
+
+  async function reviewPayoutProfile(profile: AdminPayoutProfile, decision: "verified" | "rejected", adminNotes?: string) {
+    setBusyActionId(profile.id);
+    setReviewMessage("");
+    try {
+      const res = await fetch("/api/admin/payout-profiles", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "review_profile", profileId: profile.id, version: profile.version, decision, adminNotes }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.warning) setReviewMessage(json.error || json.warning || "The decision was not saved. Try again.");
+    } catch {
+      setReviewMessage("The decision was not saved. Try again.");
+    }
+    await refreshPayoutQueue();
+    setBusyActionId("");
   }
 
   useEffect(() => {
@@ -360,6 +380,7 @@ export default function AdminRevenuePage() {
           <h3 className="text-xs font-semibold uppercase tracking-wider text-navy-500 mb-3">
             Operator Payout Profiles ({profiles.length})
           </h3>
+          {reviewMessage && <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{reviewMessage}</p>}
           {profiles.length === 0 ? (
             <p className="text-sm text-navy-400 py-4">No Caribbean payout profiles submitted yet.</p>
           ) : (
@@ -416,20 +437,7 @@ export default function AdminRevenuePage() {
                           <button
                             type="button"
                             disabled={busyActionId === prof.id}
-                            onClick={async () => {
-                              setBusyActionId(prof.id);
-                              await fetch("/api/admin/payout-profiles", {
-                                method: "PATCH",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                  action: "review_profile",
-                                  profileId: prof.id,
-                                  decision: "verified",
-                                }),
-                              });
-                              await refreshPayoutQueue();
-                              setBusyActionId("");
-                            }}
+                            onClick={() => void reviewPayoutProfile(prof, "verified")}
                             className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
                           >
                             <CheckCircle className="h-3.5 w-3.5" />
@@ -440,21 +448,7 @@ export default function AdminRevenuePage() {
                           <button
                             type="button"
                             disabled={busyActionId === prof.id}
-                            onClick={async () => {
-                              setBusyActionId(prof.id);
-                              await fetch("/api/admin/payout-profiles", {
-                                method: "PATCH",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                  action: "review_profile",
-                                  profileId: prof.id,
-                                  decision: "rejected",
-                                  adminNotes: "Additional payout account verification required.",
-                                }),
-                              });
-                              await refreshPayoutQueue();
-                              setBusyActionId("");
-                            }}
+                            onClick={() => void reviewPayoutProfile(prof, "rejected", "Please check that the name, account and country are all correct.")}
                             className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
                           >
                             <XCircle className="h-3.5 w-3.5" />

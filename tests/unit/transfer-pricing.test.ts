@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { bookingInputError } from "@/lib/booking-validation";
-import { calculateTransferUnitPrice, isTransferVehicleType, type TransferVehicleType } from "@/lib/transfer-pricing";
+import { calculateTransferUnitPrice, isTransferVehicleType, TRANSFER_VEHICLE_TYPES, transferVehicleFor, type TransferVehicleType } from "@/lib/transfer-pricing";
 
 const validBooking = {
   listingId: "20000000-0000-4000-8000-000000000001",
@@ -21,6 +21,18 @@ describe("transfer pricing", () => {
     expect(calculateTransferUnitPrice(100, vehicle, true)).toBe(roundTrip);
   });
 
+  it("agrees with the database's exact decimals to the cent for every price up to $500", () => {
+    // round(price * multiplier, 2) in the database, in whole numbers: cents times hundredths, half up.
+    const exact = (cents: number, hundredths: number) => Math.floor((cents * hundredths + 50) / 100) / 100;
+    const factors = { sedan: [100, 180], suv: [140, 252], minivan: [170, 306], luxury: [220, 396] } as const;
+    const wrong: string[] = [];
+    for (let cents = 100; cents <= 50_000; cents++) for (const vehicle of Object.keys(factors) as TransferVehicleType[]) for (const roundTrip of [false, true]) {
+      if (calculateTransferUnitPrice(cents / 100, vehicle, roundTrip) !== exact(cents, factors[vehicle][roundTrip ? 1 : 0])) wrong.push(`${cents / 100} ${vehicle} ${roundTrip}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(calculateTransferUnitPrice(129.95, "minivan", false)).toBe(220.92);
+  });
+
   it("accepts only known vehicle types", () => {
     for (const vehicle of ["sedan", "suv", "minivan", "luxury"] satisfies TransferVehicleType[]) {
       expect(isTransferVehicleType(vehicle)).toBe(true);
@@ -28,6 +40,13 @@ describe("transfer pricing", () => {
     for (const vehicle of ["hovercraft", "toString", "", null, 1]) {
       expect(isTransferVehicleType(vehicle)).toBe(false);
     }
+  });
+
+  it("moves a group to a car with enough seats and keeps the chosen car when everyone fits", () => {
+    expect(transferVehicleFor(3, "sedan")).toBe("sedan"); expect(transferVehicleFor(4, "sedan")).toBe("suv");
+    expect(transferVehicleFor(6, "luxury")).toBe("minivan"); expect(transferVehicleFor(2, "minivan")).toBe("minivan");
+    expect(transferVehicleFor(8, "sedan")).toBeNull();
+    for (const car of Object.values(TRANSFER_VEHICLE_TYPES)) expect(car.capacity).toBe(`1-${car.maxPassengers} passengers`);
   });
 
   it("uses the same multipliers in the database guard", () => {
