@@ -20,6 +20,14 @@ export type ImportedListing = {
 };
 export type SkipReason = "not_open" | "no_photo" | "no_contact" | "incomplete";
 
+/**
+ * Some businesses write their Google name in decorative letters (bold, script, wide).
+ * They read as text but cannot be searched, and they vanish from the page address.
+ */
+export function plainLetters(name: string): string {
+  return name.replace(/[\u{1D400}-\u{1D7FF}\uFF01-\uFF5E\u24B6-\u24E9\u2102\u210A-\u2113\u2115\u2119-\u211D\u2124\u2128\u212C\u212D\u212F-\u2131\u2133\u2134]+/gu, (run) => run.normalize("NFKC"));
+}
+
 export function importSlug(name: string): string {
   return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 120).replace(/-+$/, "");
@@ -60,10 +68,11 @@ export function usableTown(town: string | null): string | null {
 export function buildImportedListing(input: { type: ImportType; placeId: string; island: string; result: unknown; now: Date }): { listing: ImportedListing } | { skip: SkipReason } {
   const result = recordValue(input.result);
   if (textValue(result.business_status) !== "OPERATIONAL") return { skip: "not_open" };
-  const title = textValue(result.name)?.trim().slice(0, 250) ?? "";
+  const title = plainLetters(textValue(result.name) ?? "").trim().slice(0, 250);
   const slug = importSlug(title);
   const location = recordValue(recordValue(result.geometry).location);
-  if (!slug || typeof location.lat !== "number" || typeof location.lng !== "number") return { skip: "incomplete" };
+  // One character means the rest of the name was in another script: no usable page address.
+  if (slug.length < 2 || typeof location.lat !== "number" || typeof location.lng !== "number") return { skip: "incomplete" };
   const website = textValue(result.website);
   const phone = textValue(result.international_phone_number) ?? textValue(result.formatted_phone_number);
   if (!website && !phone) return { skip: "no_contact" };
