@@ -163,6 +163,8 @@ describe("Automated Business Outreach & Website Email Enrichment", () => {
     const html = `
       <html><head>
         <!-- Built by studio@agency-that-built-this.com -->
+        <meta name="twitter:label1" content="Written by"><meta name="twitter:data1" content="web.developer@gmail.com">
+        <meta name="description" content="Daily dives. Write to ask.reefdivers@gmail.com.">
         <style>/* Lobster font, copyright designer@fontmaker.net */ .a { color: red }</style>
         <script>window.theme = { author: "support@thememaker.net", contact: "bookings@reefdivers.com",
           text: "EMAIL:\\ndive@reefdivers.com\\nGrenville", html: "\\u003cb\\u003esales\\u0040reefdivers.com\\u003c/b\\u003e" };</script>
@@ -174,7 +176,7 @@ describe("Automated Business Outreach & Website Email Enrichment", () => {
       </body></html>`;
     const emails = extractBusinessEmailsFromHtml(html, "https://www.reefdivers.com/contact");
     expect(new Set(emails)).toEqual(new Set(["bookings@reefdivers.com", "dive@reefdivers.com", "sales@reefdivers.com", "office@reefdivers.com",
-      "carlton.reef@yahoo.com", "reefdivers.grenada@gmail.com"]));
+      "carlton.reef@yahoo.com", "reefdivers.grenada@gmail.com", "ask.reefdivers@gmail.com"]));
     // Without a website to compare with, only what a visitor can read counts.
     expect(extractBusinessEmailsFromHtml(html)).not.toContain("bookings@reefdivers.com");
   });

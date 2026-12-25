@@ -91,12 +91,13 @@ export function extractBusinessEmailsFromHtml(html: string, websiteUrl?: string 
   const onSiteDomain = (domain: string) => !!siteDomain
     && (domain === siteDomain || domain.endsWith(`.${siteDomain}`) || siteDomain.endsWith(`.${domain}`));
 
-  // What a visitor can read. Scripts, styles, comments and form samples also hold addresses,
-  // but those belong to whoever made the font, the theme or the form. Structured data stays:
-  // that is where a business describes itself.
+  // What a visitor can read. Scripts, styles, comments, hidden page details (the author's login)
+  // and form samples also hold addresses, but those belong to whoever made the font, the theme,
+  // the page or the form. Structured data and descriptions stay: there a business describes itself.
   const readable = html
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, " ")
+    .replace(/<meta\b(?![^>]*\bdescription\b)[^>]*>/gi, " ")
     .replace(/<script\b(?![^>]*application\/ld\+json)[^>]*>[\s\S]*?<\/script\s*>/gi, " ")
     .replace(/\splaceholder\s*=\s*(?:"[^"]*"|'[^']*')/gi, " ");
 
