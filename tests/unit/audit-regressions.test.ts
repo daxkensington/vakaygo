@@ -82,8 +82,8 @@ describe("Wall-clock calendar exports (no UTC 'Z' shift)", () => {
   });
 });
 
-describe("Caribbean Multi-Rail Payout & Form W-8BEN Validation", () => {
-  it("validates PayPal, Wise, and Bank Wire payout rails and W-8BEN certification", () => {
+describe("Caribbean Multi-Rail Payout & Tax Details Validation", () => {
+  it("validates PayPal, Wise, and Bank Wire payout rails and tax details", () => {
     expect(maskAccountNumber("GD1234567890")).toBe("•••• 7890");
 
     const validWise = validatePayoutProfileInput({
@@ -91,13 +91,13 @@ describe("Caribbean Multi-Rail Payout & Form W-8BEN Validation", () => {
       payoutMethod: "wise",
       payoutCurrency: "USD",
       wiseRecipientEmail: "payouts@spiceisle.gd",
-      w8benCertified: true,
-      w8benBeneficialOwner: "Spice Isle Charters Ltd",
-      w8benCountry: "GD",
-      w8benSignedName: "Kerry Joseph",
+      bankAccountHolder: "Spice Isle Charters Ltd",
+      taxCountry: "GD",
+      taxId: "synthetic",
+      taxDetailsConfirmed: true,
     });
     expect(validWise.payoutMethod).toBe("wise");
-    expect(validWise.w8benCountry).toBe("GD");
+    expect(validWise.taxCountry).toBe("GD");
 
     expect(() =>
       validatePayoutProfileInput({
@@ -105,12 +105,12 @@ describe("Caribbean Multi-Rail Payout & Form W-8BEN Validation", () => {
         payoutMethod: "paypal",
         payoutCurrency: "USD",
         paypalEmail: "payouts@spiceisle.gd",
-        w8benCertified: false,
-        w8benBeneficialOwner: "Spice Isle Charters Ltd",
-        w8benCountry: "GD",
-        w8benSignedName: "Kerry Joseph",
+        bankAccountHolder: "Spice Isle Charters Ltd",
+        taxCountry: "GD",
+        taxId: "synthetic",
+        taxDetailsConfirmed: false,
       })
-    ).toThrow(/W-8BEN/);
+    ).toThrow(/Confirm that/);
 
     expect(() =>
       validatePayoutProfileInput({
@@ -119,13 +119,12 @@ describe("Caribbean Multi-Rail Payout & Form W-8BEN Validation", () => {
         payoutCurrency: "USD",
         bankName: "Republic Bank Grenada",
         bankCountry: "GD",
-        bankAccountHolder: "Spice Isle Charters Ltd",
         bankAccountNumber: "12345678",
         bankSwiftBic: "BAD",
-        w8benCertified: true,
-        w8benBeneficialOwner: "Spice Isle Charters Ltd",
-        w8benCountry: "GD",
-        w8benSignedName: "Kerry Joseph",
+        bankAccountHolder: "Spice Isle Charters Ltd",
+        taxCountry: "GD",
+        taxId: "synthetic",
+        taxDetailsConfirmed: true,
       })
     ).toThrow(/SWIFT/);
   });

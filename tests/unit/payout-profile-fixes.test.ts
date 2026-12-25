@@ -12,10 +12,9 @@ const base = {
   bankCountry: "DO",
   bankAccountHolder: "Faro Tours SRL",
   bankSwiftBic: "BPDODOSX",
-  w8benCertified: true,
-  w8benBeneficialOwner: "Faro Tours SRL",
-  w8benCountry: "DO",
-  w8benSignedName: "Synthetic Signer",
+  taxCountry: "DO",
+  taxId: "synthetic",
+  taxDetailsConfirmed: true,
 };
 
 describe("payout profile fixes", () => {
@@ -24,6 +23,23 @@ describe("payout profile fixes", () => {
     expect(validatePayoutProfileInput({ ...base }).bankAccountNumber).toBeNull();
     expect(validatePayoutProfileInput({ ...base, bankAccountNumber: "DO12 3456 7890" }).bankAccountNumber).toBe("DO1234567890");
     expect(() => validatePayoutProfileInput({ ...base, bankAccountNumber: "12" })).toThrow(/Account number/);
+  });
+
+  it("asks for the business's own tax details instead of a US form", () => {
+    expect(validatePayoutProfileInput({ ...base, businessRegistrationNumber: " R-1 " })).toMatchObject({ taxCountry: "DO", taxId: "synthetic", businessRegistrationNumber: "R-1" });
+    expect(() => validatePayoutProfileInput({ ...base, taxId: "" })).toThrow(/tax number/);
+    expect(validatePayoutProfileInput({ ...base, taxId: "", noTaxId: true }).taxId).toBeNull();
+    expect(() => validatePayoutProfileInput({ ...base, taxCountry: "ZZ" })).toThrow(/pays tax/);
+    expect(() => validatePayoutProfileInput({ ...base, taxCountry: "US" })).toThrow(/United States/);
+    expect(() => validatePayoutProfileInput({ ...base, taxDetailsConfirmed: false })).toThrow(/Confirm/);
+    expect(readFileSync("app/operator/payouts/page.tsx", "utf8")).not.toMatch(/w-?8 ?ben/i);
+  });
+
+  it("needs no bank details for Wise, and keeps the account holder's name", () => {
+    const { bankName: _bank, bankCountry: _country, bankSwiftBic: _swift, ...rest } = base;
+    void _bank; void _country; void _swift;
+    expect(validatePayoutProfileInput({ ...rest, payoutMethod: "wise", wiseRecipientEmail: "owner@example.invalid" }))
+      .toMatchObject({ payoutMethod: "wise", bankAccountHolder: "Faro Tours SRL", bankSwiftBic: null });
   });
 
   it("keeps SWIFT and branch/routing separate", () => {

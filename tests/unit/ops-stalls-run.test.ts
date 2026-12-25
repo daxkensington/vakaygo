@@ -62,7 +62,7 @@ const healthy = () => ({ enabled: true, pauseReason: "", healthReady: true, heal
 const expired = () => ({ ...healthy(), healthReady: false, healthReason: "sendcorex_rejected_401_api_key_expired" });
 const payoutRow = (over: Record<string, unknown> = {}) => ({
   title: "Example Tours", place: "St. Lucia", detail: "paypal · USD", waiting_since: hoursAgo(16 * 24),
-  checks: { claimVerified: true, listingSetupValid: true, termsCurrent: true, taxFormSigned: true, taxCountryMatchesBusiness: true, bankCountryMatchesBusiness: null, accountHolderMatchesBusiness: null },
+  checks: { claimVerified: true, listingSetupValid: true, termsCurrent: true, taxDetailsConfirmed: true, taxCountryMatchesBusiness: true, bankCountryMatchesBusiness: null, accountHolderMatchesBusiness: null },
   ...over,
 });
 const writes = () => state.queries.filter(query => !/^\s*(SELECT|WITH)/.test(query.text) || /INSERT INTO/.test(query.text));
@@ -254,7 +254,7 @@ describe("GET /api/cron/ops-alerts", () => {
 
 describe("PUT /api/operator/payout-profile", () => {
   const save = () => savePayoutProfile(new Request("https://vakaygo.com/api/operator/payout-profile", { method: "PUT", body: JSON.stringify({ listingId: "x" }) }));
-  const saved = { listingId: "11111111-1111-4111-8111-111111111111", listingTitle: "Example Tours", islandName: "Grenada", payoutProfile: { payoutMethod: "bank_wire", payoutCurrency: "USD", bankAccountNumberMasked: "•••• 1324", w8benTaxId: "synthetic" } };
+  const saved = { listingId: "11111111-1111-4111-8111-111111111111", listingTitle: "Example Tours", islandName: "Grenada", payoutProfile: { payoutMethod: "bank_wire", payoutCurrency: "USD", bankAccountNumberMasked: "•••• 1324", taxId: "synthetic" } };
 
   it("tells the reviewer straight away, after the business has its answer", async () => {
     state.upsert.mockResolvedValue(saved);

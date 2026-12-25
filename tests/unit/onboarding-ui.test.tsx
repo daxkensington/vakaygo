@@ -102,7 +102,7 @@ it("hides Stripe entirely for an unsupported country without a connected account
 });
 
 it("shows the waiting state while a payout profile is under review", async () => {
-  const pending = { ...status, stripe: { connected: false }, payoutProfile: { method: "bank_wire", currency: "USD", status: "pending_review", w8benCertified: true, revoked: false } };
+  const pending = { ...status, stripe: { connected: false }, payoutProfile: { method: "bank_wire", currency: "USD", status: "pending_review", taxDetailsComplete: true, revoked: false } };
   fetchMock.mockImplementation(async () => new Response(JSON.stringify(pending)));
   await renderPage();
   const next = container.querySelector('[data-testid="next-step"]')!;

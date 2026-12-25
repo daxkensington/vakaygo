@@ -168,7 +168,7 @@ export interface PayoutProfileChecks {
   claimVerified: boolean;
   listingSetupValid: boolean;
   termsCurrent: boolean;
-  taxFormSigned: boolean;
+  taxDetailsConfirmed: boolean;
   taxCountryMatchesBusiness: boolean;
   bankCountryMatchesBusiness: boolean | null;
   accountHolderMatchesBusiness: boolean | null;
@@ -178,7 +178,7 @@ const CHECK_LABELS: Record<keyof PayoutProfileChecks, string> = {
   claimVerified: "business phone verified",
   listingSetupValid: "listing setup complete",
   termsCurrent: "current agreement accepted",
-  taxFormSigned: "tax form signed",
+  taxDetailsConfirmed: "tax details confirmed",
   taxCountryMatchesBusiness: "tax country matches the business",
   bankCountryMatchesBusiness: "bank country matches the business",
   accountHolderMatchesBusiness: "account holder matches the business or its representative",

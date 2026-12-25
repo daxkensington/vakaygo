@@ -63,7 +63,7 @@ describe("snapshotFromOnboardingRow", () => {
     businessLegalName: "Island Tours Ltd", businessCountry: "DO", businessAddress: "Calle El Conde 504, Santo Domingo",
     representativeName: "Ronnie Mancebo", authorityAcceptedAt: "2026-10-21T23:49:09Z", termsVersion: TERMS, termsAcceptedAt: "2026-10-21T23:49:09Z",
     stripeAccountId: null, providerRevokedAt: null, chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: false, cardPaymentsActive: false, transfersActive: false,
-    activatedAt: null, suspendedAt: null, payoutStatus: null, payoutRevokedAt: null, w8benCertified: null, w8benSignedAt: null, ...over,
+    activatedAt: null, suspendedAt: null, payoutStatus: null, payoutRevokedAt: null, taxDetailsConfirmedAt: null, w8benCertified: null, w8benSignedAt: null, ...over,
   });
 
   it("mirrors the production requirements for the bootstrapped businesses", () => {
@@ -76,6 +76,11 @@ describe("snapshotFromOnboardingRow", () => {
     expect(nextOnboardingStep(noDates)).toEqual({ kind: "stage", stage: "listing_setup" });
     // Everything but payouts.
     expect(nextOnboardingStep(snapshotFromOnboardingRow(row(), TERMS))).toEqual({ kind: "stage", stage: "payout_setup" });
+  });
+
+  it("counts a verified direct payout profile with confirmed tax details as payments ready", () => {
+    expect(snapshotFromOnboardingRow(row({ payoutStatus: "verified", taxDetailsConfirmedAt: "2026-12-25T12:00:00Z" }), TERMS).requirements.payments).toBe(true);
+    expect(snapshotFromOnboardingRow(row({ payoutStatus: "verified" }), TERMS).requirements.payments).toBe(false);
   });
 
   it("counts a verified direct payout profile with a signed W-8BEN as payments ready", () => {

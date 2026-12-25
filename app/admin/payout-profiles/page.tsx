@@ -23,11 +23,11 @@ type PayoutProfile = {
   bankAccountNumberMasked: string | null;
   bankSwiftBic: string | null;
   minimumPayoutUsd: number;
-  w8benCertified: boolean;
-  w8benBeneficialOwner: string | null;
-  w8benCountry: string | null;
-  w8benTaxId: string | null;
-  w8benSignedName: string | null;
+  taxCountry: string | null;
+  taxId: string | null;
+  businessRegistrationNumber: string | null;
+  taxDetailsConfirmed: boolean;
+  usFormOnFile: boolean;
   status: "pending_review" | "verified" | "rejected";
   adminNotes: string | null;
   updatedAt: string;
@@ -85,7 +85,7 @@ export default function AdminPayoutProfilesPage() {
         </h1>
       </div>
       <p className="text-navy-400 text-sm mb-6">
-        Review and verify operator PayPal, Wise, and Bank Wire payout rails + IRS Form W-8BEN certifications.
+        Review and verify operator PayPal, Wise, and Bank Wire payout details and the tax details each business gave.
       </p>
 
       {error && <div role="alert" className="bg-red-50 text-red-600 text-sm px-4 py-3 rounded-xl mb-4">{error}</div>}
@@ -107,10 +107,13 @@ export default function AdminPayoutProfilesPage() {
                   </span>
                 </div>
                 <p className="text-navy-500">Operator: {p.operatorName || p.operatorEmail} ({p.operatorEmail}) · Legal: {p.businessLegalName || "—"} ({p.businessCountry || "—"})</p>
+                <p><strong>Account holder:</strong> {p.bankAccountHolder || "—"}</p>
                 <p><strong>Rail:</strong> {p.payoutMethod.toUpperCase()} ({p.payoutCurrency}) · {p.paypalEmail || p.wiseRecipientEmail || `${p.bankName} (${p.bankSwiftBic}) ${p.bankAccountNumberMasked}`}</p>
                 <p className="flex items-center gap-1.5 text-teal-800">
                   <ShieldCheck size={15} />
-                  <span><strong>W-8BEN:</strong> {p.w8benBeneficialOwner} ({p.w8benCountry}) · Signed by {p.w8benSignedName}</span>
+                  <span><strong>Tax:</strong> {p.taxDetailsConfirmed || p.usFormOnFile
+                    ? `Pays tax in ${p.taxCountry || "unknown"} · Tax number: ${p.taxId || (p.taxDetailsConfirmed ? "says it has none" : "not given")} · Registration: ${p.businessRegistrationNumber || "not given"}${p.taxDetailsConfirmed ? "" : " · Approved earlier on the US form"}`
+                    : "Not confirmed"}</span>
                 </p>
               </div>
               <div className="w-full lg:w-72 shrink-0 space-y-2">

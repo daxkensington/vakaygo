@@ -17,7 +17,7 @@ const row = (over: Partial<OnboardingRowLike> = {}): OnboardingRowLike => ({
   businessLegalName: "Island Tours SRL", businessCountry: "DO", businessAddress: "Calle El Conde 504, Santo Domingo",
   representativeName: "Ronnie Mancebo", authorityAcceptedAt: "2026-10-21T23:49:09Z", termsVersion: "2026-09-06", termsAcceptedAt: "2026-10-21T23:49:09Z",
   stripeAccountId: null, providerRevokedAt: null, chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: false, cardPaymentsActive: false, transfersActive: false,
-  activatedAt: null, suspendedAt: null, payoutStatus: null, payoutRevokedAt: null, w8benCertified: null, w8benSignedAt: null, ...over,
+  activatedAt: null, suspendedAt: null, payoutStatus: null, payoutRevokedAt: null, taxDetailsConfirmedAt: null, w8benCertified: null, w8benSignedAt: null, ...over,
 });
 
 describe("price units", () => {

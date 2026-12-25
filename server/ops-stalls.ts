@@ -123,8 +123,8 @@ export const REVIEW_QUEUE_SQL: Record<ReviewKind, string> = {
         'claimVerified',vakaygo_listing_claim_verified(l.id),
         'listingSetupValid',vakaygo_listing_setup_valid(l.id),
         'termsCurrent',coalesce(n.terms_accepted_at IS NOT NULL AND n.terms_version=vakaygo_operator_terms_version(),false),
-        'taxFormSigned',coalesce(p.w8ben_certified AND p.w8ben_signed_at IS NOT NULL,false),
-        'taxCountryMatchesBusiness',coalesce(p.w8ben_country=n.business_country,false),
+        'taxDetailsConfirmed',coalesce(p.tax_details_confirmed_at IS NOT NULL OR (p.w8ben_certified AND p.w8ben_signed_at IS NOT NULL),false),
+        'taxCountryMatchesBusiness',coalesce(coalesce(p.tax_country,p.w8ben_country)=n.business_country,false),
         'bankCountryMatchesBusiness',CASE WHEN p.payout_method='bank_wire' THEN coalesce(p.bank_country=n.business_country,false) END,
         'accountHolderMatchesBusiness',CASE WHEN p.payout_method='bank_wire' THEN coalesce(${NORM("p.bank_account_holder")}<>''
           AND ${NORM("p.bank_account_holder")} IN (${NORM("n.business_legal_name")},${NORM("n.representative_name")}),false) END

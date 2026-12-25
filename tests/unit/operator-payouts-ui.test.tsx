@@ -63,3 +63,23 @@ it("exports each recorded currency and marks missing earnings instead of inventi
   expect(csv).toContain('ZERO,"Synthetic tour",USD,10.00,0.00,0.00');
   expect(csv).not.toContain("Gross USD");
 });
+
+it("saves Wise details with a tax number and no bank fields", async () => {
+  await render({ ...data, listings: [{ listingId: "listing", listingTitle: "Synthetic tour", islandName: "Grenada", businessLegalName: "Synthetic Ltd", businessCountry: "GD", payoutProfile: null }] });
+  const form = container.querySelector("form")!;
+  expect(form.textContent).not.toContain("SWIFT / BIC");
+  expect(form.textContent).not.toMatch(/w-?8/i);
+  const type = async (input: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await type(form.querySelector<HTMLInputElement>('input[type="email"]')!, "owner@example.invalid");
+  await type(form.querySelector<HTMLInputElement>('input[placeholder^="TIN"]')!, "TAX-1");
+  const confirm = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(box => box.required)!;
+  await act(async () => confirm.click());
+  expect(form.checkValidity()).toBe(true);
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify(data)));
+  await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  const put = fetchMock.mock.calls.find(call => call[1]?.method === "PUT")!;
+  expect(JSON.parse(put[1].body)).toMatchObject({ payoutMethod: "wise", wiseRecipientEmail: "owner@example.invalid", bankAccountHolder: "Synthetic Ltd", taxCountry: "GD", taxId: "TAX-1", noTaxId: false, taxDetailsConfirmed: true });
+});
