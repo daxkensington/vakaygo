@@ -220,3 +220,8 @@ img {
 html.no-flag-emoji .flag-emoji {
   display: none;
 }
+
+/* On phones a listing page keeps its own Book / Ask bar at the bottom (PhoneActionBar). */
+@media (max-width: 1023px) {
+  html[data-phone-action] .planner-promo { display: none; }
+}

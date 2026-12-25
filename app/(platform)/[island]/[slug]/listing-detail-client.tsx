@@ -10,6 +10,7 @@ import { Footer } from "@/components/layout/footer";
 import { useCurrentBookingEligibility } from "@/components/listings/booking-eligibility";
 import { ListingInterest } from "@/components/listings/listing-interest";
 import { ListingInquiry } from "@/components/listings/listing-inquiry";
+import { PhoneActionBar } from "@/components/listings/phone-action-bar";
 import { BookingWidget } from "@/components/listings/booking-widget";
 import { DiningReservation } from "@/components/listings/dining-reservation";
 import { TransferBooking } from "@/components/listings/transfer-booking";
@@ -275,9 +276,27 @@ export function ListingDetailClient({
   const showMap =
     mapPair !== null && Number.isFinite(mapLat) && Number.isFinite(mapLng);
 
+  const price = listing.priceAmount ? parseFloat(listing.priceAmount) : 0;
+  const phoneAction = bookingEligible
+    ? {
+        targetId: "booking",
+        label: listing.type === "dining" ? "Reserve a table" : "Check dates",
+        note: price > 0
+          ? `From ${formatCurrency(price, listing.priceCurrency || "USD")}${listing.priceUnit ? ` / ${listing.priceUnit}` : ""}`
+          : "Request a date",
+      }
+    : displayBookingEligible || publicAttraction
+      ? null
+      : !listing.claimVerified
+        ? { targetId: "listing-inquiry-mobile", label: "Ask availability", note: "No account needed" }
+        : listing.operatorId
+          ? { targetId: "contact-operator", label: "Message", note: "Ask this business a question" }
+          : null;
+
   return (
     <>
       <Header />
+      {phoneAction && <PhoneActionBar key={phoneAction.targetId} {...phoneAction} listingId={listing.id} />}
       <main className="pt-20 bg-cream-50 min-h-screen">
         {/* Breadcrumb */}
         <div className="mx-auto max-w-7xl px-6 py-4">
@@ -816,7 +835,7 @@ export function ListingDetailClient({
                 </div>
               </aside>
             ) : listing.type === "dining" ? (
-              <div className="lg:col-span-1">
+              <div id="booking" className="scroll-mt-24 lg:col-span-1">
                 <div className="sticky top-24">
                   <DiningReservation
                     bookingEligible={bookingEligible}
@@ -828,7 +847,7 @@ export function ListingDetailClient({
                 </div>
               </div>
             ) : listing.type === "transfer" ? (
-              <div className="lg:col-span-1">
+              <div id="booking" className="scroll-mt-24 lg:col-span-1">
                 <div className="sticky top-24">
                   <TransferBooking
                     priceCurrency={listing.priceCurrency}
@@ -844,7 +863,9 @@ export function ListingDetailClient({
                 </div>
               </div>
             ) : (
-              <BookingWidget listing={listing} bookingEligible={bookingEligible} unclaimed={!listing.claimVerified} />
+              <div id="booking" className="scroll-mt-24 lg:contents">
+                <BookingWidget listing={listing} bookingEligible={bookingEligible} unclaimed={!listing.claimVerified} />
+              </div>
             )}
           </div>
 
