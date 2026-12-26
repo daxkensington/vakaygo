@@ -43,6 +43,24 @@ async function input(selector: string, value: string) {
 async function click(text: string) { await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent?.includes(text))!.click()); }
 function events(name: string) { return vi.mocked(window.gtag!).mock.calls.filter(call => call[1] === name); }
 const widget = () => <BookingWidget bookingEligible listing={{ id: listingId, type: "tour", priceAmount: "100", priceCurrency: "USD", priceUnit: "person", avgRating: null, reviewCount: 0, isInstantBook: true }} />;
+describe("signing in during checkout", () => {
+  it.each([
+    ["/crete/test-trip#booking", "/auth/signin?next=%2Fcrete%2Ftest-trip%23booking"],
+    ["//example.org/not-local", "/auth/signin"],
+    [undefined, "/auth/signin"],
+  ])("preserves only the safe listing destination %s", async (listingPath, expected) => {
+    auth.user = null;
+    await render(<BookingWidget bookingEligible listingPath={listingPath} listing={{
+      id: listingId, type: "tour", priceAmount: "100", priceCurrency: "USD", priceUnit: "person",
+      avgRating: null, reviewCount: 0, isInstantBook: false,
+    }} />);
+    await click("Continue booking");
+    const signIn = container.querySelector('a[href^="/auth/signin"]');
+    expect(signIn?.getAttribute("href")).toBe(expected);
+    expect(fetchMock.mock.calls.some(([path]) => path === "/api/bookings")).toBe(false);
+    expect(window.gtag).not.toHaveBeenCalled();
+  });
+});
 async function prepareForm(type: "tour" | "dining" | "transfer") {
   await render(type === "tour" ? widget() : type === "dining" ? <DiningReservation bookingEligible listingId={listingId} listingTitle="Synthetic restaurant" operatorId="owner" /> : <TransferBooking bookingEligible listingId={listingId} listingTitle="Synthetic transfer" priceAmount="100" priceUnit="trip" typeData={{}} />);
   await input('input[type="date"]', "2099-12-28");

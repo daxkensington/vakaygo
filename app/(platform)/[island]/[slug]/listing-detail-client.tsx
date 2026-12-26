@@ -865,7 +865,12 @@ export function ListingDetailClient({
               </div>
             ) : (
               <div id="booking" className="scroll-mt-24 lg:contents">
-                <BookingWidget listing={listing} bookingEligible={bookingEligible} unclaimed={!listing.claimVerified} />
+                <BookingWidget
+                  listing={listing}
+                  listingPath={`/${listing.islandSlug}/${listing.slug}#booking`}
+                  bookingEligible={bookingEligible}
+                  unclaimed={!listing.claimVerified}
+                />
               </div>
             )}
           </div>

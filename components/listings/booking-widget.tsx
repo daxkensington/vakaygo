@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { guestCountOptions, localDateInputValue, resolveListingGuestCapacity } from "@/lib/listing-capacity";
 import { useAuth } from "@/lib/auth-context";
+import { safeAuthNext } from "@/lib/auth-return";
 import { analytics } from "@/lib/analytics";
 import { calculateBookingPrice, formatCurrency } from "@/lib/pricing";
 import { bookingSubtotal } from "@/lib/booking-quantity";
@@ -41,6 +42,7 @@ type BookingWidgetProps = {
   /** Listing built from public data — nobody at the business sees bookings. */
   unclaimed?: boolean;
   bookingEligible?: boolean;
+  listingPath?: string;
 };
 
 /** Calendar price overrides (YYYY-MM-DD -> price) for the months the chosen dates fall in. */
@@ -77,8 +79,9 @@ export function BookingWidget(props: BookingWidgetProps) {
   </BookingEligibilityGate>;
 }
 
-function EligibleBookingWidget({ listing, unclaimed = false }: BookingWidgetProps) {
+function EligibleBookingWidget({ listing, listingPath, unclaimed = false }: BookingWidgetProps) {
   const { user, refresh } = useAuth();
+  const returnPath = safeAuthNext(listingPath);
   const { currency, format: formatConverted } = useCurrency();
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -706,7 +709,7 @@ function EligibleBookingWidget({ listing, unclaimed = false }: BookingWidgetProp
               <div className="flex-1 h-px bg-cream-200" />
             </div>
             <Link
-              href="/auth/signin"
+              href={returnPath ? `/auth/signin?next=${encodeURIComponent(returnPath)}` : "/auth/signin"}
               className="block text-center text-sm text-gold-700 font-semibold hover:text-gold-600 mt-3"
             >
               Sign in to your account
@@ -736,8 +739,10 @@ function EligibleBookingWidget({ listing, unclaimed = false }: BookingWidgetProp
                   <Zap size={18} />
                   Book Now
                 </>
-              ) : (
+              ) : requestOnly ? (
                 "Request to Book"
+              ) : (
+                "Continue booking"
               )}
             </button>
             <p className="text-center text-navy-300 text-xs mt-3">
