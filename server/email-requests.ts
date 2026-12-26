@@ -385,7 +385,7 @@ export async function sendSetupPageEmail(params: SetupPageMail & {
         p.onFile ? text(`Your price on file is <strong>${esc(p.onFile)}</strong>. If that's wrong, change it on the same page.`) : "",
         `<p style="text-align:center;margin:24px 0"><a href="${esc(p.actionUrl)}" style="display:inline-block;background:#85591E;color:#FFFFFF;text-decoration:none;padding:14px 28px;border-radius:12px;font-weight:600">Finish setting up</a></p>`,
         signIn,
-        text(p.payoutReview ? "After that we check your payout details, usually within two business days, and your listing opens for bookings." : "After that, one last button on the same page opens your listing for bookings."),
+        text(p.payoutReview ? "We usually review payout details within two business days. Check your setup page to see when bookings are open." : "When all checks pass, you can open bookings on the same page."),
         text(p.feePercent ? `Listing is free. We keep ${p.feePercent}% of each booking.` : "Listing is free, and table requests cost nothing: not for travelers, and not for you."),
         text("Stuck? Just reply to this email and we'll help."),
         `<p style="color:#9A9DB0;font-size:12px;margin:16px 0 0;line-height:1.5">${p.final ? "If nothing changes, this is our last reminder." : `Reminder ${p.nudgeNumber} of ${NUDGE_MAX_PER_STAGE}.`} You can ${link(p.stopUrl, "stop setup reminders")} at any time.</p>`,

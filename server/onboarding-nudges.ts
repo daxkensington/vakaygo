@@ -30,8 +30,10 @@ import { createSetupLinkToken, setupLinkUrl } from "@/server/operator-setup-link
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const NUDGE_FEATURE_FLAG = "operator_onboarding_nudges_enabled";
-/** On: a business that can finish on the setup page gets the email that lists everything left; one that had used up its reminders gets it once (SETUP_PAGE_NEWS). */
+/** Changes the content of reminders already due. */
 export const SETUP_PAGE_MAIL_FLAG = "operator_setup_page_mail_enabled";
+/** Separate permission for the one-time SETUP_PAGE_NEWS exception to the per-step cap. */
+export const SETUP_PAGE_RECONTACT_FLAG = "operator_setup_page_recontact_enabled";
 /** Companies registered here are not paid through the setup page: Canada uses Stripe, the United States is not supported yet. */
 const PAID_ANOTHER_WAY = new Set(["CA", "US"]);
 
@@ -204,13 +206,16 @@ export interface NudgeRunResult {
   team: { items: number; sent: boolean; dueListings: string[] };
 }
 
-/** Run one pass. Safe to call concurrently: the database row is the send claim. `setupPageMail` previews that email in a dry run while its flag is off. */
-export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolean; setupPageMail?: boolean } = {}): Promise<NudgeRunResult> {
+/** Run one pass. Safe to call concurrently: the database row is the send claim. Only dry runs may simulate feature flags. */
+export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolean; setupPageMail?: boolean; previewRecontact?: boolean } = {}): Promise<NudgeRunResult> {
   const now = options.now ?? new Date();
   const dryRun = options.dryRun === true;
   const origin = appOrigin();
-  const [rows, capabilities, setupPageMail] = await Promise.all([
-    candidates(), nudgeCapabilities(), dryRun && options.setupPageMail ? true : flagEnabled(SETUP_PAGE_MAIL_FLAG),
+  const previewSetup = dryRun && options.setupPageMail === true;
+  const [rows, capabilities, setupPageMail, recontact] = await Promise.all([
+    candidates(), nudgeCapabilities(),
+    previewSetup ? true : flagEnabled(SETUP_PAGE_MAIL_FLAG),
+    previewSetup ? options.previewRecontact === true : flagEnabled(SETUP_PAGE_RECONTACT_FLAG),
   ]);
   const result: NudgeRunResult = { dryRun, candidates: rows.length, sent: [], wouldSend: [], skipped: {}, outsideHours: [], failed: [], team: { items: 0, sent: false, dueListings: [] } };
   const skip = (reason: keyof NudgeRunResult["skipped"]) => { result.skipped[reason] = (result.skipped[reason] || 0) + 1; };
@@ -242,7 +247,7 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
     const items = setupPageMail && !PAID_ANOTHER_WAY.has(row.business_country || "") ? setupPageItems(snapshot, listingGaps) : null;
     let decision = decideNudge(input, now);
     let news = false;
-    if (!decision.send && items && step.kind === "stage" && setupPageNewsDue(input, now)) {
+    if (recontact && !decision.send && items && step.kind === "stage" && setupPageNewsDue(input, now)) {
       const nudgeNumber = history.filter(entry => entry.stage === step.stage).length + 1;
       decision = { send: true, stage: step.stage, nudgeNumber, final: nudgeNumber >= NUDGE_MAX_PER_STAGE };
       news = true;

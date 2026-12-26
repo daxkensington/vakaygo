@@ -63,14 +63,14 @@ it("asks for the missing price with the group size on file beside it, then shows
   expect(price.textContent).toContain("VakayGo keeps 15% of each booking. Listing is free.");
   await type(control(price, "Price in US dollars"), "80");
   // The same commission the terms and the listing page state.
-  expect(price.textContent).toContain("so you receive $68.00 per person");
+  expect(price.textContent).toContain("Before promotions, your estimated earnings are $68.00 per person.");
   onWrite = () => { status.requirements.listing = true; status.listingGaps = noGaps; listing = { ...editable, priceAmount: "80.00", priceUnit: "person" }; };
   await submit(price);
   // The policy is already set, so it is never sent back.
   expect(writes).toEqual([{ url: `/api/listings/${listingId}/update`, method: "PATCH", body: { priceAmount: 80, priceUnit: "person", maxGuests: 8 } }]);
   expect(part("Your price")).toBeNull(); expect(container.textContent).toContain("One thing left");
   const onFile = part("What travelers can book")!;
-  expect(onFile.textContent).toContain("$80.00 per person, and you receive $68.00"); expect(onFile.textContent).toContain("Up to 8 guests a day");
+  expect(onFile.textContent).toContain("$80.00 per person · Estimated earnings of $68.00 before promotions"); expect(onFile.textContent).toContain("Up to 8 guests a day");
   expect(onFile.textContent).toContain("The next 90 days are open unless you block them");
   // The whole refund rule, not only its first line.
   expect(onFile.textContent).toContain("50% refund from 5 days to more than 24 hours before start.");
@@ -124,8 +124,11 @@ it("keeps a price that was typed but not saved when payout details open the empt
   await type(control(part("Your price")!, "Price in US dollars"), "80");
   const pay = part("How you get paid")!;
   await type(control(pay, "Wise email"), "pay@example.invalid"); await type(control(pay, "Tax number"), "TIN-1");
+  await click(pay.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]);
   onWrite = () => { status.payoutProfile = { status: "pending_review", revoked: false, taxDetailsComplete: true }; status.listingGaps = { ...noGaps, price: true, unit: true }; };
   await submit(pay);
+  expect(writes).toHaveLength(1);
+  expect(part("How you get paid")).toBeNull();
   expect(control(part("Your price")!, "Price in US dollars").value).toBe("80");
 });
 
@@ -216,18 +219,59 @@ it("sends payout details the server accepts, with the company's name and country
   expect(writes[0]).toMatchObject({ url: "/api/operator/payout-profile", method: "PUT" });
   expect(validatePayoutProfileInput(writes[0].body)).toMatchObject({ payoutMethod: "wise", wiseRecipientEmail: "pay@example.invalid", bankAccountHolder: "Synthetic Tours Ltd", taxCountry: "GD", taxId: "TIN-1" });
   expect(container.textContent).toContain("That is everything we need from you.");
-  expect(container.textContent).toContain("Your listing opens for bookings when they are approved.");
+  expect(container.textContent).toContain("Once approved, check here to see if bookings are open.");
 });
 
 it("sends bank details and 'no tax number' in the shape the server accepts", async () => {
   status.requirements = { ...status.requirements, ...companyDone, listing: true }; Object.assign(status, { business: company, listingGaps: noGaps });
   await render();
   const pay = part("How you get paid")!;
-  await type(control(pay, "Pay me by"), "bank_wire");
+  await click(pay.querySelector<HTMLInputElement>('input[value="bank_wire"]')!);
   await type(control(pay, "Bank name"), "Example Bank"); await type(control(pay, "SWIFT"), "rbttgdgd"); await type(control(pay, "Account number"), "0001 2345");
   const boxes = pay.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'); await click(boxes[0]); await click(boxes[1]);
   await submit(pay);
   expect(validatePayoutProfileInput(writes[0].body)).toMatchObject({ payoutMethod: "bank_wire", bankCountry: "GD", bankSwiftBic: "RBTTGDGD", bankAccountNumber: "00012345", taxId: null });
+});
+
+it("takes a payout-only owner to the choices and keeps each provider's email separate", async () => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true };
+  Object.assign(status, { business: company, listingGaps: noGaps });
+  await render();
+  const pay = part("How you get paid")!;
+  expect(container.querySelector('a[href="#payout-details"]')).not.toBeNull();
+  expect(pay.querySelector("#payout-details")).not.toBeNull();
+  expect(pay.textContent).toContain("weekly payout review. Transfers are sent separately.");
+  expect(pay.textContent).not.toContain("We pay out weekly");
+  expect(pay.querySelectorAll('input[type="radio"]')).toHaveLength(3);
+  await type(control(pay, "Wise email"), "wise@example.invalid");
+  await type(control(pay, "Tax number"), "TIN-1");
+  const confirm = pay.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1];
+  await click(confirm);
+  const choose = (method: string) => click(pay.querySelector<HTMLInputElement>(`input[value="${method}"]`)!);
+  await choose("paypal");
+  expect(control(pay, "PayPal email").value).toBe("");
+  expect(confirm.checked).toBe(false);
+  await submit(pay);
+  expect(writes).toEqual([]);
+  await type(control(pay, "PayPal email"), "paypal@example.invalid");
+  await choose("wise");
+  expect(control(pay, "Wise email").value).toBe("wise@example.invalid");
+  await choose("paypal");
+  expect(control(pay, "PayPal email").value).toBe("paypal@example.invalid");
+  expect(decodeURIComponent(pay.querySelector("a")!.getAttribute("href")!)).toBe(`mailto:support@vakaygo.com?subject=Payout setup help for listing ${listingId}`);
+  await click(confirm); await submit(pay);
+  expect(validatePayoutProfileInput(writes[0].body)).toMatchObject({ payoutMethod: "paypal", paypalEmail: "paypal@example.invalid", wiseRecipientEmail: null });
+});
+
+it.each([[false, true], [true, false]])("keeps activation closed if launch (%s) or payment readiness (%s) is missing", async (launch, payments) => {
+  status.requirements = { ...status.requirements, ...companyDone, listing: true, payments };
+  Object.assign(status, { bookingsEnabled: launch, business: company, listingGaps: noGaps,
+    payoutProfile: { status: "verified", revoked: false, taxDetailsComplete: true } });
+  await render();
+  expect(container.textContent).toContain("Bookings are still closed");
+  expect(part("Open for bookings")).toBeNull();
+  expect(container.querySelector('a[href="#payout-details"]')).toBeNull();
+  expect(writes).toEqual([]);
 });
 
 it("says at the company's country already that payouts to US taxpayers are not possible yet", async () => {

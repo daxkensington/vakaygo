@@ -281,7 +281,7 @@ export function describeNextStep(step: OnboardingNextStep, ctx: NextStepContext)
           }
         : {
             title: "Tell us how you want to be paid",
-            detail: "Choose PayPal, Wise or a bank transfer and add your tax number. We verify payout details within two business days.",
+            detail: "Choose PayPal, Wise or a bank transfer. Add your tax number if your business has one. We usually review payout details within two business days.",
             actionLabel: "Set up payouts",
             href: finishSetupPath(id),
           };
@@ -294,9 +294,9 @@ export function describeNextStep(step: OnboardingNextStep, ctx: NextStepContext)
       };
     case "activate":
       return {
-        title: "You are one click from going live",
-        detail: "Every check has passed. Finalize setup and travelers can start booking.",
-        actionLabel: "Finalize setup",
+        title: "Check whether bookings can open",
+        detail: "Review your price and available dates. When all checks pass, you can open bookings on your setup page.",
+        actionLabel: "Check booking status",
         href: finishSetupPath(id),
       };
   }

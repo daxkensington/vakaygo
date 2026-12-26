@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   taken: [] as string[],
   updateFails: false,
   setupPageMail: false,
+  recontact: false,
   sendSetupPage: vi.fn<(params: SetupPageMail & { listingTitle: string; actionUrl: string; signInUrl: string; signsIn: boolean; nudgeNumber: number; final: boolean }) => Promise<{ data: { id: string } }>>(async () => ({ data: { id: "synthetic-mail" } })),
   send: vi.fn<(params: { actionUrl: string; signsIn?: boolean; next: { title: string }; nudgeNumber: number; final: boolean }) => Promise<{ data: { id: string } }>>(async () => ({ data: { id: "synthetic-mail" } })),
 }));
@@ -17,7 +18,11 @@ vi.mock("@neondatabase/serverless", () => ({
   neon: () => ({
     query: async (text: string, values: unknown[] = []) => {
       if (text.includes("pg_get_constraintdef")) { if (state.capabilities === "error") throw new Error("offline"); return [state.capabilities]; }
-      if (text.includes("FROM feature_flags")) return values[0] === "operator_setup_page_mail_enabled" && state.setupPageMail ? [{ enabled: true }] : [];
+      if (text.includes("FROM feature_flags")) {
+        if (values[0] === "operator_setup_page_mail_enabled" && state.setupPageMail) return [{ enabled: true }];
+        if (values[0] === "operator_setup_page_recontact_enabled" && state.recontact) return [{ enabled: true }];
+        return [];
+      }
       if (text.includes("FROM listing_onboarding n")) return state.candidates;
       if (text.includes("FROM operator_payout_profiles p")) return [];
       if (text.includes("INSERT INTO operator_onboarding_nudges")) { if (state.taken.includes(String(values[0]))) return []; state.inserted.push(values); return [{ id: "99999999-9999-4999-8999-999999999999" }]; }
@@ -65,6 +70,7 @@ const reaccept = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.stubEnv("DATABASE_URL", "postgres://synthetic.invalid/db");
   vi.stubEnv("APP_URL", "https://vakaygo.com");
+  state.recontact = false;
   state.candidates = [reaccept()]; state.capabilities = { agreement_stage: true, setup_links: true }; state.inserted = []; state.deleted = 0; state.taken = []; state.updateFails = false; state.setupPageMail = false; state.send.mockClear(); state.sendSetupPage.mockClear();
 });
 
@@ -138,13 +144,21 @@ const send = async (at: Date) => {
   try { const run = runOnboardingNudges({ now: at }); await vi.advanceTimersByTimeAsync(SEND_SPACING_MS * 4); return await run; } finally { vi.useRealTimers(); }
 };
 
-it("leaves a business that used up its reminders alone while the setup-page email is off", async () => {
+it.each([
+  { setupPageMail: false, recontact: false },
+  { setupPageMail: true, recontact: false },
+  { setupPageMail: false, recontact: true },
+])("respects the cap unless both flags are on (format $setupPageMail, recontact $recontact)", async ({ setupPageMail, recontact }) => {
+  state.setupPageMail = setupPageMail;
+  state.recontact = recontact;
   state.candidates = [quietSpa()];
   expect((await send(newsDay)).skipped).toEqual({ max_reached: 1 });
+  expect(state.send).not.toHaveBeenCalled();
   expect(state.sendSetupPage).not.toHaveBeenCalled(); expect(state.inserted).toEqual([]);
 });
 
 it("tells a quiet business once that everything left is on one page", async () => {
+  state.recontact = true;
   state.setupPageMail = true; state.candidates = [quietSpa()];
   expect((await send(new Date("2026-12-28T14:15:00Z"))).skipped).toEqual({ max_reached: 1 });
   const result = await send(newsDay);
@@ -177,6 +191,7 @@ it("gives a business that has only just claimed its 48 hours, and never tells it
 });
 
 it("mentions the other listing only when its details are asked for again, and a restaurant's free table requests", async () => {
+  state.recontact = true;
   state.setupPageMail = true;
   state.candidates = [quietSpa({ other_listing_open: true, listing_valid: false, has_price: false, payout_status: "pending_review", listing_type: "dining" })];
   await send(newsDay);
@@ -185,12 +200,14 @@ it("mentions the other listing only when its details are asked for again, and a 
 });
 
 it("promises no sign-in to an account that cannot use such a link", async () => {
+  state.recontact = true;
   state.setupPageMail = true; state.candidates = [quietSpa({ can_use_link: false })];
   await send(newsDay);
   expect(state.sendSetupPage.mock.calls[0][0]).toMatchObject({ signsIn: false, actionUrl: `https://vakaygo.com/operator/setup/${listingId}` });
 });
 
 it("does not mail a second listing of an owner whom an overlapping run has just written to", async () => {
+  state.recontact = true;
   state.setupPageMail = true; state.taken = [listingId];
   state.candidates = [quietSpa(), quietSpa({ listing_id: "35e24d36-50be-49e0-8847-28d9e1f0f131", title: "Priya's second spa" })];
   expect((await send(newsDay)).sent).toEqual([]);
@@ -198,12 +215,14 @@ it("does not mail a second listing of an owner whom an overlapping run has just 
 });
 
 it("keeps the row of a mail that went out when only its id could not be saved", async () => {
+  state.recontact = true;
   state.setupPageMail = true; state.updateFails = true; state.candidates = [quietSpa()];
   expect(await send(newsDay)).toMatchObject({ sent: [expect.objectContaining({ listingId })], failed: [] });
   expect(state.deleted).toBe(0);
 });
 
 it("keeps the other emails for a business the setup page cannot finish", async () => {
+  state.recontact = true;
   state.setupPageMail = true;
   for (const over of [{ business_country: "US" }, { business_country: "CA" }, { has_open_dates: false }, { payout_status: "rejected" }]) {
     state.candidates = [quietSpa(over)]; await send(newsDay);
@@ -212,16 +231,33 @@ it("keeps the other emails for a business the setup page cannot finish", async (
 });
 
 it("writes to businesses on working days only", async () => {
+  state.recontact = true;
   state.setupPageMail = true; state.candidates = [quietSpa()];
   for (const day of ["2027-01-01T14:15:00Z", "2027-01-02T14:15:00Z", "2027-01-03T14:15:00Z"]) expect(await send(new Date(day))).toMatchObject({ sent: [], outsideHours: [expect.objectContaining({ listingId })] });
   expect((await send(new Date("2027-01-04T14:15:00Z"))).sent).toHaveLength(1);
 });
 
-it("previews the setup-page email while it is off, and never sends it that way", async () => {
+it.each([false, true])("keeps the setup-only preview capped even with live recontact set to %s", async enabled => {
+  state.setupPageMail = enabled;
+  state.recontact = enabled;
   state.candidates = [quietSpa()];
   const preview = await runOnboardingNudges({ now: newsDay, dryRun: true, setupPageMail: true });
+  expect(preview).toMatchObject({ wouldSend: [], skipped: { max_reached: 1 } });
+  expect(state.inserted).toEqual([]);
+});
+
+it("previews recontact explicitly while both flags are off, and never sends it that way", async () => {
+  state.candidates = [quietSpa()];
+  const preview = await runOnboardingNudges({ now: newsDay, dryRun: true, setupPageMail: true, previewRecontact: true });
   expect(preview.wouldSend).toEqual([expect.objectContaining({ localTime: "09:15", setupPage: { items: ["how you'd like to be paid"], onFile: "$110 per person, up to 2 guests", feePercent: 15, payoutReview: true, hadReminders: true, saidLast: true, otherListingOpen: false } })]);
   vi.useFakeTimers();
-  try { const run = runOnboardingNudges({ now: newsDay, setupPageMail: true }); await vi.advanceTimersByTimeAsync(SEND_SPACING_MS * 4); expect((await run).sent).toEqual([]); } finally { vi.useRealTimers(); }
+  try {
+    for (const enabled of [false, true]) {
+      state.setupPageMail = enabled;
+      const run = runOnboardingNudges({ now: newsDay, setupPageMail: true, previewRecontact: true });
+      await vi.advanceTimersByTimeAsync(SEND_SPACING_MS * 4);
+      expect((await run).sent).toEqual([]);
+    }
+  } finally { vi.useRealTimers(); }
   expect(state.inserted).toEqual([]);
 });
