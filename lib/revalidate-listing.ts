@@ -36,6 +36,8 @@ export async function revalidateListing(listingId: string): Promise<void> {
     if (!row) return;
     revalidatePath(`/${row.islandSlug}/${row.slug}`);
     revalidatePath(`/${row.islandSlug}`);
+    // Revalidate the route behind the /things-to-do-in-:island rewrite.
+    revalidatePath(`/things-to-do-in/${row.islandSlug}`);
   } catch (err) {
     logger.warn("revalidateListing failed", { listingId, err: err instanceof Error ? err.message : String(err) });
   }

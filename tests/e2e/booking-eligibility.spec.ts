@@ -10,7 +10,7 @@ for (const reason of ["unclaimed", "onboarding_incomplete", "suspended"]) {
     await page.goto("/audit-island/audit-tour");
     await expect(page.getByRole("heading", { name: "Audit tour", exact: true })).toBeVisible();
     await expect(page.getByRole("complementary", { name: "Listing interest" })).toContainText("Bookings are currently unavailable");
-    await expect(page.getByRole("button", { name: /^(Book Now|Request to Book|Reserve a Table|Request a Table|Pay Now|Continue & Book)$/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^(Book Now|Request to Book|Continue booking|Reserve a Table|Request a Table|Pay Now|Continue & Book)$/ })).toHaveCount(0);
     await expect(page.locator('input[type="date"]')).toHaveCount(0);
     await expect(page.getByText("Instant Book", { exact: true })).toHaveCount(0);
     await expect.poll(async () => {

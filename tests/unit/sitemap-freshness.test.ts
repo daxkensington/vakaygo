@@ -46,7 +46,7 @@ it("invalidates catalogue metadata after an edit and emits current listing paths
   expect(before.some(item => item.url === "https://vakaygo.com/old-island/moved-listing")).toBe(true);
   state.islandSlug = "new-island";
   await revalidateListing("synthetic-listing");
-  expect(state.revalidate.mock.calls.map(call => call[0])).toEqual(["/sitemap.xml", "/grenada/experiences/[[...segments]]", "/new-island/moved-listing", "/new-island"]);
+  expect(state.revalidate.mock.calls.map(call => call[0])).toEqual(["/sitemap.xml", "/grenada/experiences/[[...segments]]", "/new-island/moved-listing", "/new-island", "/things-to-do-in/new-island"]);
   const after = await sitemap();
   expect(after.some(item => item.url === "https://vakaygo.com/new-island/moved-listing")).toBe(true);
   expect(after.some(item => item.url === "https://vakaygo.com/old-island/moved-listing")).toBe(false);

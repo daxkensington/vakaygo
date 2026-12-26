@@ -43,7 +43,7 @@ describe("booking controls require current eligibility", () => {
     </>);
     expect(container.querySelectorAll('[aria-label="Booking availability"]')).toHaveLength(3);
     expect(container.querySelector("form, input, select")).toBeNull();
-    expect(container.textContent).not.toMatch(/Book Now|Request to Book|Reserve a Table|Book Transfer|Pay Now/);
+    expect(container.textContent).not.toMatch(/Book Now|Request to Book|Continue booking|Reserve a Table|Book Transfer|Pay Now/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

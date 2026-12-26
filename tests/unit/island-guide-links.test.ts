@@ -3,8 +3,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fixture from "../fixtures/published-island-guide-links-20261019.json";
 
-vi.mock("next/link", () => ({ default: "a" }));
+vi.mock("next/link", () => ({
+  default: ({ prefetch, ...props }: React.ComponentProps<"a"> & { prefetch?: boolean }) => {
+    void prefetch;
+    return React.createElement("a", props);
+  },
+}));
 vi.mock("next/image", () => ({ default: () => null }));
+const bookingOptions = vi.hoisted(() => vi.fn());
+vi.mock("@/server/destination-booking-options", () => ({ getDestinationBookingOptions: bookingOptions }));
 vi.mock("@/components/layout/header", () => ({ Header: () => null }));
 vi.mock("@/components/layout/footer", () => ({ Footer: () => null }));
 vi.mock("@/components/ui/breadcrumbs", () => ({ Breadcrumbs: () => null }));
@@ -17,10 +24,37 @@ vi.mock("@/server/seo-queries", () => ({
 }));
 
 import IslandPage from "../../app/(platform)/[island]/page";
+import ThingsToDoPage from "../../app/(marketing)/things-to-do-in/[island]/page";
 
 // Vitest uses the classic runtime for the project's preserved TSX.
-beforeAll(() => vi.stubGlobal("React", React));
+beforeAll(() => {
+  vi.stubGlobal("React", React);
+  bookingOptions.mockResolvedValue([]);
+});
 afterAll(() => vi.unstubAllGlobals());
+
+describe.each([
+  { name: "destination hub", Page: IslandPage },
+  { name: "things to do", Page: ThingsToDoPage },
+])("destination booking discovery on $name", ({ Page }) => {
+  const props = { params: Promise.resolve({ island: "crete" }) };
+  it("omits the section when there is no bookable inventory", async () => {
+    expect(renderToStaticMarkup(await Page(props))).not.toContain("booking-options");
+  });
+  it("links to the correct destination without promising a booking mode or dates", async () => {
+    bookingOptions.mockResolvedValueOnce([
+      { islandSlug: "crete", title: "Snorkeling", slug: "snorkeling" },
+      { islandSlug: "crete", title: "Transfer", slug: "transfer" },
+    ]);
+    const container = document.createElement("div");
+    container.innerHTML = renderToStaticMarkup(await Page(props));
+    expect(bookingOptions).toHaveBeenLastCalledWith(1);
+    const links = container.querySelectorAll('section[aria-labelledby="booking-options"] a');
+    expect(Array.from(links, link => link.getAttribute("href"))).toEqual(["/crete/snorkeling", "/crete/transfer"]);
+    expect(links[0].textContent?.trim()).toBe("SnorkelingCheck dates");
+    expect(links[1].textContent?.trim()).toBe("TransferCheck dates");
+  });
+});
 
 describe("published island editorial guide links", () => {
   it("retains the independently captured 32 unique same-island corrections and two working targets", () => {
