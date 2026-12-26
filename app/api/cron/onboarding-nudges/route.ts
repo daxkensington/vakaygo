@@ -13,7 +13,8 @@ export const maxDuration = 120;
  *
  *   ?dryRun=1  — compute who would be emailed right now; writes and sends nothing.
  *     &at=2026-12-29T14:15:00Z  — … at that moment instead
- *     &setupPage=1              — … as if the setup-page email were switched on
+ *     &setupPage=1              — … preview the setup-page email within the usual cap
+ *     &setupPage=1&recontact=1  — … also preview the one-time exception for capped owners
  *
  * Kill switch: feature flag `operator_onboarding_nudges_enabled` (/admin/feature-flags).
  * Protected by CRON_SECRET.
@@ -30,7 +31,11 @@ export async function GET(request: Request) {
     if (!await nudgesEnabled()) {
       return NextResponse.json({ ok: true, enabled: false, reason: `${NUDGE_FEATURE_FLAG} is off`, dryRun });
     }
-    const result = await runOnboardingNudges({ dryRun, now: at, setupPageMail: params.get("setupPage") === "1" });
+    const result = await runOnboardingNudges({
+      dryRun, now: at,
+      setupPageMail: params.get("setupPage") === "1",
+      previewRecontact: params.get("recontact") === "1",
+    });
     return NextResponse.json({ ok: true, enabled: true, ...result, timestamp: new Date().toISOString() });
   } catch (error) {
     logger.error("Onboarding nudges cron error", error);

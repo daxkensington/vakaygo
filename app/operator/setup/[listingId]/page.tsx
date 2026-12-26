@@ -40,6 +40,11 @@ type Status = {
 type Listing = { type: string; priceAmount: string | null; priceUnit: string | null; maxGuests: number | null; cancellationPolicy: string | null; openDays?: number | null };
 type SavedListing = Partial<Pick<Listing, "priceAmount" | "priceUnit" | "maxGuests" | "cancellationPolicy">>;
 type PayoutMethod = "paypal" | "wise" | "bank_wire";
+const payoutChoices = [
+  { value: "wise", name: "Wise", detail: "Wise email" },
+  { value: "paypal", name: "PayPal", detail: "PayPal email" },
+  { value: "bank_wire", name: "Bank transfer", detail: "Account and SWIFT / BIC" },
+] as const;
 
 const SUPPORT = "support@vakaygo.com";
 const field = "mt-1 min-h-[50px] w-full rounded-xl border border-cream-300 bg-white p-3 text-base font-normal text-navy-700 disabled:bg-cream-100";
@@ -133,7 +138,7 @@ function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingI
       <label className={label}>Price in US dollars<input required type="number" inputMode="decimal" min="1" max="99999999" step="0.01" value={price} onChange={event => setPrice(event.target.value)} className={field} /></label>
       <label className={label}>Per<select required value={unit} onChange={event => setUnit(event.target.value)} className={field}>{options.map(value => <option key={value} value={value}>{priceUnitLabel(value)}</option>)}</select></label>
     </div>
-    {commission !== undefined && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">VakayGo keeps {Math.round(commission * 100)}% of each booking{Number(price) > 0 ? <>, so you receive <strong className="text-navy-700">{money(Number(price) * (1 - commission))}</strong> per {unit}</> : null}. Listing is free.</p>}
+    {commission !== undefined && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">VakayGo keeps {Math.round(commission * 100)}% of each booking. Listing is free.{Number(price) > 0 && <> Before promotions, your estimated earnings are <strong className="text-navy-700">{money(Number(price) * (1 - commission))}</strong> per {unit}.</>}</p>}
     {dining && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">Travelers see this as your usual price. They send you a table request, which costs nothing: not for them, and not for you.</p>}
     {listing.type === "transfer" && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">{transferPrices(Number(price), unit)}</p>}
     {listing.type === "transport" && unit === "day" && <p className="text-sm text-navy-500">{ONE_DAY_RENTAL}</p>}
@@ -163,7 +168,7 @@ function ListingOnFile({ id, listing, waiting, onChange }: { id: string; listing
       <span>{waiting ? `Your listing is with our team for review. ${seen}:` : `${seen}. Is it right?`}</span>
     </h2>
     <ul className="mt-2 list-disc space-y-1 pl-12">
-      <li><strong>{money(price)} per {listing.priceUnit}</strong>{dining ? " as your usual price" : commission !== undefined && <>, and you receive {money(price * (1 - commission))}</>}</li>
+      <li><strong>{money(price)} per {listing.priceUnit}</strong>{dining ? " as your usual price" : commission !== undefined && <> · Estimated earnings of {money(price * (1 - commission))} before promotions</>}</li>
       {listing.type === "transfer" && <li>{transferPrices(price, listing.priceUnit)}</li>}
       {listing.type === "transport" && listing.priceUnit === "day" && <li>{ONE_DAY_RENTAL}</li>}
       {dining
@@ -221,7 +226,7 @@ function PayoutForm({ listingId, business, onSaved }: { listingId: string; busin
   const [holder, setHolder] = useState<string | null>(null);
   const [taxCountry, setTaxCountry] = useState<string | null>(null);
   const [bankCountry, setBankCountry] = useState<string | null>(null);
-  const [email, setEmail] = useState("");
+  const [emails, setEmails] = useState({ paypal: "", wise: "" });
   const [bankName, setBankName] = useState("");
   const [swift, setSwift] = useState("");
   const [account, setAccount] = useState("");
@@ -236,22 +241,31 @@ function PayoutForm({ listingId, business, onSaved }: { listingId: string; busin
   const bank = method === "bank_wire";
   const unitedStates = paysTaxIn === "US";
   const countries = <><option value="">Select country or territory</option>{COUNTRIES.map(({ code, name: country }) => <option key={code} value={code}>{country}</option>)}</>;
-  return <form className="space-y-4" onSubmit={event => {
+  return <form id="payout-details" tabIndex={-1} className="scroll-mt-24 space-y-4" onSubmit={event => {
     event.preventDefault();
-    if (unitedStates) return;
+    if (unitedStates || !confirmed) return;
     void save(() => send("/api/operator/payout-profile", "PUT", {
       listingId, payoutMethod: method, payoutCurrency: currency, bankAccountHolder: name,
-      paypalEmail: method === "paypal" ? email : null, wiseRecipientEmail: method === "wise" ? email : null,
+      paypalEmail: method === "paypal" ? emails.paypal : null, wiseRecipientEmail: method === "wise" ? emails.wise : null,
       bankName: bank ? bankName : null, bankCountry: bank ? bankIn : null, bankAccountNumber: bank ? account : null,
       bankSwiftBic: bank ? swift : null, bankRoutingOrBranch: bank ? branch || null : null,
       taxCountry: paysTaxIn, taxId: noTaxId ? null : taxId, noTaxId, taxDetailsConfirmed: confirmed,
     }));
   }}>
+    <fieldset disabled={saving}>
+      <legend className={label}>Pay me by</legend>
+      <div className="mt-2 grid gap-2 sm:grid-cols-3">
+        {payoutChoices.map(choice => <label key={choice.value} className={`flex cursor-pointer items-center gap-2 rounded-xl border p-3 text-sm text-navy-700 ${method === choice.value ? "border-teal-600 bg-teal-50" : "border-cream-300"}`}>
+          <input type="radio" name="payout-method" className="size-4 shrink-0 accent-teal-700" value={choice.value} checked={method === choice.value}
+            onChange={() => { setMethod(choice.value); setConfirmed(false); }} />
+          <span><strong>{choice.name}</strong><span className="ml-2 text-xs text-navy-500 sm:ml-0 sm:block">{choice.detail}</span></span>
+        </label>)}
+      </div>
+    </fieldset>
     <div className="grid gap-4 sm:grid-cols-2">
-      <label className={label}>Pay me by<select value={method} onChange={event => setMethod(event.target.value as PayoutMethod)} className={field}><option value="wise">Wise</option><option value="paypal">PayPal</option><option value="bank_wire">Bank transfer</option></select></label>
       <label className={label}>Currency<select value={currency} onChange={event => setCurrency(event.target.value)} className={field}>{PAYOUT_CURRENCY_OPTIONS.map(option => <option key={option.code} value={option.code}>{option.label}</option>)}</select></label>
       <label className={label}>Name on the account<input required minLength={2} maxLength={256} value={name} onChange={event => setHolder(event.target.value)} className={field} /></label>
-      {!bank && <label className={label}>{method === "paypal" ? "PayPal email" : "Wise email"}<input required type="email" maxLength={320} value={email} onChange={event => setEmail(event.target.value)} className={field} /></label>}
+      {!bank && <label key={method} className={label}>{method === "paypal" ? "PayPal email" : "Wise email"}<input required type="email" maxLength={320} value={emails[method]} onChange={event => setEmails({ ...emails, [method]: event.target.value })} className={field} /></label>}
       {bank && <>
         <label className={label}>Bank name<input required minLength={2} maxLength={256} value={bankName} onChange={event => setBankName(event.target.value)} className={field} /></label>
         <label className={label}>Bank country<select required value={bankIn} onChange={event => setBankCountry(event.target.value)} className={field}>{countries}</select></label>
@@ -265,8 +279,9 @@ function PayoutForm({ listingId, business, onSaved }: { listingId: string; busin
     <label className={tick}><input type="checkbox" checked={noTaxId} onChange={event => setNoTaxId(event.target.checked)} className="mt-1" />This business does not have a tax number.</label>
     <label className={tick}><input type="checkbox" required checked={confirmed} onChange={event => setConfirmed(event.target.checked)} className="mt-1" />These details are correct, the payout account belongs to this business, and this business is responsible for its own taxes.</label>
     {unitedStates && <UnitedStatesNotice />}
-    <p className="text-sm text-navy-500">We keep these details private and never show them on your listing.</p>
+    <p className="text-sm text-navy-500">We keep these details private and never show them on your listing. Our team usually reviews them within two business days.</p>
     <SaveRow saving={saving} error={error} disabled={unitedStates} text="Save payout details" />
+    <p className="text-sm text-navy-600"><a className={textLink} href={`mailto:${SUPPORT}?subject=${encodeURIComponent("Payout setup help for listing " + listingId)}`}>Ask us for help with payouts</a>. Please keep tax and account details out of email.</p>
   </form>;
 }
 
@@ -345,17 +360,20 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
   const left = [!listingDone, !companyDone, !payoutDone && !payoutWaiting].filter(Boolean).length;
   const publicPath = `/${status.listing.islandSlug}/${status.listing.slug}`;
   const blocked = suspended || !r.claim;
+  const payoutOnly = !blocked && !payout && !usesStripe && !payoutDone && listingDone && listingLive && companyDone && status.business.country !== "US";
+  const canOpen = status.bookingsEnabled && r.payments && !r.activation && left === 0 && !inReview;
 
   return <div className="mx-auto max-w-2xl p-5 sm:p-8">
     <h1 className="text-2xl font-bold text-navy-700 sm:text-3xl">Finish setting up {status.listing.title}</h1>
     {!blocked && <p role="status" className="mt-2 text-navy-500">{
-      r.activation && left === 0
-        ? status.eligible ? "Your listing is live. Travelers can book it now." : "Your setup is complete."
+      status.eligible
+        ? "Your listing is live. Travelers can book it now."
         : left > 0
-          ? `${left === 1 ? "One thing" : left === 2 ? "Two things" : "Three things"} left before travelers can book. This page shows only what is missing.`
+          ? payoutOnly ? "One thing left. Choose how to receive your earnings." : `${left === 1 ? "One thing" : left === 2 ? "Two things" : "Three things"} left before travelers can book. This page shows only what is missing.`
           : payoutWaiting || inReview
             ? "That is everything we need from you."
-            : "Everything is ready."}</p>}
+            : canOpen ? "Everything is ready." : "Your details are saved. Bookings are still closed. Contact support if you need help."}</p>}
+    {payoutOnly && <a className={`mt-4 ${primary}`} href="#payout-details">Choose how to get paid<ArrowRight size={16} aria-hidden="true" /></a>}
     {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
 
     {suspended && <Part title="Setup is paused"><p className="text-sm text-navy-600">This listing is on hold. Write to <a href={`mailto:${SUPPORT}`} className="font-semibold text-gold-700 underline">{SUPPORT}</a> and we will help.</p></Part>}
@@ -381,16 +399,16 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
       {payoutDone
         ? <Done>Payout details are approved.</Done>
         : payoutWaiting
-          ? <Done waiting>We are checking your payout details, usually within two business days. {left === 0 && !inReview ? "Your listing opens for bookings when they are approved." : "You can finish the rest meanwhile."} Made a mistake? <Link href={`/operator/payouts?listingId=${id}`} className={textLink}>Change payout details</Link></Done>
+          ? <Done waiting>We are checking your payout details, usually within two business days. {left > 0 ? "You can finish the rest meanwhile." : !inReview && status.bookingsEnabled && "Once approved, check here to see if bookings are open."} Made a mistake? <Link href={`/operator/payouts?listingId=${id}`} className={textLink}>Change payout details</Link></Done>
           : payout
             ? <Part title="How you get paid" intro="We could not approve the payout details you sent. Check them and send them again.">{payout.note && <p className="mb-4 rounded-xl bg-gold-50 p-3 text-sm text-navy-700"><strong>Our team wrote:</strong> {payout.note}</p>}<Link href={`/operator/payouts?listingId=${id}`} className={primary}>Update payout details<ArrowRight size={16} aria-hidden="true" /></Link></Part>
             : usesStripe
               ? <Part title="How you get paid" intro="Businesses in your country are paid through Stripe, which checks your company and bank details."><Link href={`/operator/onboarding/${id}#payments`} className={primary}>Continue to payments<ArrowRight size={16} aria-hidden="true" /></Link></Part>
-              : <Part title="How you get paid" intro="We pay out weekly, once your earnings reach $100. The money from each trip is ready about two days after it ends."><PayoutForm listingId={listingId} business={status.business} onSaved={load} /></Part>}
+              : <Part title="How you get paid" intro="After a trip ends and payment clears, eligible earnings of $100 or more go into weekly payout review. Transfers are sent separately."><PayoutForm listingId={listingId} business={status.business} onSaved={load} /></Part>}
 
       {r.activation && left === 0
         ? <Link href={publicPath} className={`mt-6 ${primary}`}>See your listing<ArrowRight size={16} aria-hidden="true" /></Link>
-        : left === 0 && payoutDone && !inReview && <Part title="Open for bookings" intro="Every check has passed. Travelers can book as soon as you open the listing.">
+        : canOpen && <Part title="Open for bookings" intro="Every check has passed. Travelers can book as soon as you open the listing.">
           <form className="space-y-4" onSubmit={event => { event.preventDefault(); void activation.save(() => send(`/api/operator/onboarding/${id}`, "POST", { action: "activate" })); }}>
             <SaveRow saving={activation.saving} error={activation.error} text="Open my listing for bookings" />
           </form>

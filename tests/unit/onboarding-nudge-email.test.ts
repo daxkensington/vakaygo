@@ -98,7 +98,7 @@ it("lists everything left on the setup page with one button", async () => {
   expect(message.html).toContain("It works once, for 7 days, so please do not forward this email.");
   expect(message.html).toContain('href="https://vakaygo.com/auth/signin?method=email&amp;next=%2Foperator%2Fsetup%2F1"');
   expect(message.html).toContain("We keep 15% of each booking");
-  expect(message.html).toContain("usually within two business days, and your listing opens for bookings");
+  expect(message.html).toContain("We usually review payout details within two business days. Check your setup page to see when bookings are open.");
   // Four reminders is not "Reminder 4 of 3".
   expect(message.html).toContain("If nothing changes, this is our last reminder.");
   expect(message.html).not.toMatch(/Reminder \d of/);
@@ -119,7 +119,7 @@ it("says only what is true for that business", async () => {
   const one = await setupPageMail({ items: ["your OK on our updated terms"], payoutReview: false });
   expect(one.html).toContain("We told you we wouldn't remind you again, but setup is now much shorter. There is one thing left:");
   // Nothing opens by itself once payouts are approved: the page has the button.
-  expect(one.html).toContain("After that, one last button on the same page opens your listing for bookings.");
+  expect(one.html).toContain("When all checks pass, you can open bookings on the same page.");
   expect(one.html).not.toContain("payout details");
   expect((await setupPageMail({ items: ["your price"], hadReminders: false, saidLast: false })).html).toContain("but they can't book it yet. There is one thing left:");
   expect((await setupPageMail({ otherListingOpen: true })).html).toContain("Your other listing is already open for bookings. Each listing needs its own company and payout details");
