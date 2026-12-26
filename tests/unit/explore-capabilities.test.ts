@@ -60,6 +60,39 @@ it("ranks bookable, then ownership-verified listings ahead of the directory unde
   expect(order[2]).toContain('"is_featured"');
 });
 
+it("ranks paid availability for the requested party inside each text match tier, without filtering out the directory", async () => {
+  await searchListings(filters("q=sunset+cruise&guests=3"));
+  const query = state.queries[0];
+  const [text, booking, claim] = query.order.map(compile);
+  expect(text.sql).toContain("ILIKE");
+  expect(booking.sql).toMatch(/vakaygo_listing_bookable[\s\S]+THEN[\s\S]+vakaygo_booking_dates_available[\s\S]+THEN 2 ELSE 1 END\s+ELSE 0 END DESC/);
+  expect(booking.sql).toContain("slot.date <");
+  expect(booking.sql).toContain("::date + 30");
+  expect(booking.sql).toContain("pricing_rules");
+  expect(booking.sql).toContain("->>'demo'");
+  expect(booking.sql).toContain("->>'unclaimed'");
+  expect(booking.params).toContain(3);
+  expect(claim.sql).toContain("vakaygo_listing_claim_verified");
+  expect(compile(query.where).sql).not.toContain("vakaygo_booking_dates_available");
+  expect(compile(query.order.at(-1)!).sql).toContain('"listings"."id" asc');
+});
+
+it("checks the requested date in list and count, even beyond the recommended 30 days", async () => {
+  const f = filters("type=stay&date=2099-12-24&guests=2");
+  await searchListings(f); await countListings(f);
+  const [list, count] = state.queries;
+  const where = compile(list.where);
+  expect(where).toEqual(compile(count.where));
+  expect(where.params).toEqual(expect.arrayContaining(["2099-12-24", 2]));
+  expect(where.sql).toContain("vakaygo_booking_dates_available");
+  expect(where.sql).toContain('"min_stay"');
+  expect(where.sql).toContain('"advance_notice"');
+  expect(where.sql).not.toContain("::date + 30");
+  const rank = compile(list.order[0]).sql;
+  expect(rank).toContain("pricing_rules");
+  expect(rank).not.toContain("vakaygo_booking_dates_available");
+});
+
 it("keeps text relevance first and never ranks on bookability while bookings are disabled", async () => {
   state.enabled = false;
   await searchListings(filters("q=sunset cruise"));
@@ -67,12 +100,14 @@ it("keeps text relevance first and never ranks on bookability while bookings are
   expect(order[0]).toContain("ILIKE");
   expect(order[1]).toContain("vakaygo_listing_claim_verified");
   expect(order.join(" ")).not.toContain("vakaygo_listing_bookable");
+  expect(order.join(" ")).not.toContain("vakaygo_booking_dates_available");
 });
 
-it("leaves explicit sorts alone", async () => {
-  await searchListings(filters("sort=rating"));
+it.each(["rating", "most-reviews", "newest"])("leaves explicit sort %s alone", async sort => {
+  await searchListings(filters("sort=" + sort));
   const order = state.queries[0].order.map((part) => compile(part).sql).join(" ");
   expect(order).not.toContain("vakaygo_listing_claim_verified");
+  expect(order).not.toContain("vakaygo_booking_dates_available");
 });
 
 it("reports no online-booking scope and no optional data for today's catalogue", async () => {

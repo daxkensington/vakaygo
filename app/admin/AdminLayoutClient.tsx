@@ -26,10 +26,12 @@ import {
   BookOpen,
   Tag,
   BadgeCheck,
+  Store,
 } from "lucide-react";
 
 const navItems = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/admin/onboarding", label: "Business Onboarding", icon: Store },
   { href: "/admin/listings", label: "Listings", icon: ListPlus },
   { href: "/admin/users", label: "Users", icon: Users },
   { href: "/admin/bookings", label: "Bookings", icon: CalendarCheck },
@@ -130,7 +132,7 @@ export default function AdminLayoutClient({
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 space-y-1 px-3 py-4">
+        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-4">
           {navItems.map((item) => {
             const active = isActive(pathname, item.href);
             return (
@@ -193,7 +195,7 @@ export default function AdminLayoutClient({
       </aside>
 
       {/* Main content */}
-      <div className="flex flex-1 flex-col bg-cream-50 min-h-screen">
+      <div className="flex min-w-0 flex-1 flex-col bg-cream-50 min-h-screen">
         {/* Mobile header */}
         <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-cream-300 bg-cream-50/80 px-4 backdrop-blur-sm lg:hidden">
           <button

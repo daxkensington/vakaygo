@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, useRef, useCallback } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { Search, MapPin, ChevronDown } from "lucide-react";
+import { Search, MapPin, ChevronDown, CalendarDays } from "lucide-react";
 import { getIslandFlag } from "@/lib/island-flags";
 import { LISTING_TYPES } from "@/lib/listing-filters";
 import { parseAutocompleteResults, type AutocompleteResult } from "@/lib/autocomplete-results";
@@ -30,7 +30,7 @@ const TYPE_EMOJI: Record<string, string> = {
   spa: "✨",
 };
 
-export function Hero() {
+export function Hero({ showBookings = false }: { showBookings?: boolean }) {
   const [currentImage, setCurrentImage] = useState(0);
   const [mountRotation, setMountRotation] = useState(false);
   const [query, setQuery] = useState("");
@@ -438,6 +438,11 @@ export function Hero() {
 
         {/* Quick Discovery Pills */}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5 text-xs">
+          {showBookings && (
+            <a href="#book-now" className="inline-flex items-center gap-1.5 rounded-full bg-gold-300 px-4 py-2 font-bold text-navy-900 shadow-lg transition-colors hover:bg-gold-200">
+              <CalendarDays size={16} aria-hidden="true" /> Book now
+            </a>
+          )}
           <Link prefetch={false}
             href="/trips/new"
             className="inline-flex items-center gap-1.5 bg-gold-500/90 hover:bg-gold-500 text-navy-900 font-bold px-4 py-2 rounded-full shadow-lg transition-all duration-200 hover:scale-105"

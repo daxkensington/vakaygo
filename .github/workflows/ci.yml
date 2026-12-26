@@ -57,7 +57,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - uses: ./.github/actions/prepare-test-db
       - name: Verify audit regressions against isolated PostgreSQL
-        run: npm test -- --run tests/unit/enhanced-claims-db.test.ts tests/unit/concierge-memory-db.test.ts tests/unit/discovery-capacity-db.test.ts tests/unit/listing-price-currency-db.test.ts tests/unit/discovery-map-db.test.ts tests/unit/listing-similarity-db.test.ts tests/unit/admin-analytics-db.test.ts tests/unit/listing-bookability-db.test.ts tests/unit/phone-verification-db.test.ts tests/unit/trip-planner-persistence-db.test.ts tests/unit/grenada-experiences-db.test.ts tests/unit/rolling-availability-db.test.ts tests/unit/operator-terms-checkout-db.test.ts tests/unit/payout-review-db.test.ts
+        run: npm test -- --run tests/unit/enhanced-claims-db.test.ts tests/unit/concierge-memory-db.test.ts tests/unit/discovery-capacity-db.test.ts tests/unit/listing-price-currency-db.test.ts tests/unit/discovery-map-db.test.ts tests/unit/listing-similarity-db.test.ts tests/unit/admin-analytics-db.test.ts tests/unit/admin-onboarding-db.test.ts tests/unit/listing-bookability-db.test.ts tests/unit/phone-verification-db.test.ts tests/unit/trip-planner-persistence-db.test.ts tests/unit/grenada-experiences-db.test.ts tests/unit/rolling-availability-db.test.ts tests/unit/operator-terms-checkout-db.test.ts tests/unit/payout-review-db.test.ts
         env:
           VAKAYGO_TERMS_DB_TESTS: "true"
           VAKAYGO_AVAILABILITY_DB_TESTS: "true"
