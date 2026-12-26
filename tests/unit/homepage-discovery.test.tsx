@@ -20,6 +20,8 @@ vi.mock("next/navigation", () => ({
 }));
 
 import LandingPage from "@/app/page";
+import { homeBookings } from "@/server/home-bookings";
+vi.mock("@/server/home-bookings", () => ({ homeBookings: vi.fn(async () => []) }));
 
 // Preserve the published discovery destinations independently of the component's
 // data: a shorter homepage must not quietly remove an existing entry point.
@@ -41,12 +43,12 @@ const destinationSlugs = [
 const featuredSlugs = ["grenada", "st-lucia", "barbados", "cartagena", "santorini", "amalfi-coast-capri"];
 let homepage: HTMLDivElement;
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubGlobal("React", React);
   homepage = document.createElement("div");
   // Use the real page composition. No hydration, effects or API response is
   // needed for category links, every destination, or material limitations.
-  homepage.innerHTML = renderToStaticMarkup(<LandingPage />);
+  homepage.innerHTML = renderToStaticMarkup(await LandingPage());
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -66,6 +68,29 @@ function expectPublishedText(element: HTMLElement, text: string) {
 }
 
 describe("compact homepage discovery", () => {
+  it("omits the booking shortcut and section without eligible inventory", () => {
+    expect(homepage.querySelector('#book-now, a[href="#book-now"]')).toBeNull();
+  });
+
+  it("links directly to paid inventory before categories, with matching safe structured data", async () => {
+    const title = "Sail & Snorkel </script><b>Reef tour</b>";
+    vi.mocked(homeBookings).mockResolvedValueOnce([{
+      title, slug: "reef", islandSlug: "grenada", destination: "Grenada", type: "tour",
+      price: "98.50", currency: "USD", unit: "person", image: null,
+    }]);
+    homepage.innerHTML = renderToStaticMarkup(await LandingPage());
+    const block = section("book-now");
+    expect(homepage.querySelector('a[href="#book-now"]')?.textContent).toContain("Book now");
+    expect(block.compareDocumentPosition(section("categories")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const card = block.querySelector('a[href="/grenada/reef"]');
+    expect(card?.textContent).toContain(title);
+    expect(card?.textContent).toContain("Check dates");
+    expect(card?.textContent).toContain("USD 98.50 / person");
+    expect(block.querySelector("b")).toBeNull();
+    const json = block.querySelector('script[type="application/ld+json"]')!.textContent!;
+    expect(JSON.parse(json).itemListElement).toEqual([{ "@type": "ListItem", position: 1, name: title, url: "https://vakaygo.com/grenada/reef" }]);
+    expect(json).not.toMatch(/Offer|InStock/);
+  });
   it("server-renders a named category link for every existing listing type", () => {
     const links = section("categories").querySelectorAll<HTMLAnchorElement>("a[href]");
     expect(links).toHaveLength(10);

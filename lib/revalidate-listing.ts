@@ -13,6 +13,11 @@ import { logger } from "@/lib/logger";
  * write that just succeeded.
  */
 export async function revalidateListing(listingId: string): Promise<void> {
+  try {
+    revalidatePath("/");
+  } catch {
+    logger.warn("Homepage booking revalidation failed", { listingId });
+  }
   // The index also changes when a listing is hidden, moved, or removed. Its
   // invalidation must not depend on the detail lookup finding a current row.
   try {

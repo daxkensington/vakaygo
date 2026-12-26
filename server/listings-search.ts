@@ -9,7 +9,7 @@ import { getExchangeRates } from "@/server/exchange-rates";
 import { listingPriceInUsd } from "@/server/listing-prices";
 import { publicDirectoryListings } from "@/server/public-listing-eligibility";
 import { importedListingInteger, importedMultiDay } from "@/server/listing-import-values";
-import { currentListingBookable, currentListingClaimVerified } from "@/server/listing-bookability-sql";
+import { currentListingBookable, currentListingClaimVerified, listingHasAvailability, paidBookingWindow, supportsPaidBooking } from "@/server/listing-bookability-sql";
 import { isQuarantinedLocation } from "@/server/location-quarantine";
 import {
   filtersToSearchParams,
@@ -56,7 +56,9 @@ function buildWhere(f: ListingFilters, bookingsEnabled: boolean, usdPrice: SQL):
   }
 
   if (f.date) {
-    conditions.push(bookingsEnabled ? sql`CASE WHEN ${currentListingBookable()} THEN vakaygo_booking_dates_available(${listings.id}, ${f.date}::timestamp, CASE WHEN ${listings.type}='stay' THEN ${f.date}::timestamp + interval '1 day' ELSE NULL END, ${f.guests || 1}, NULL) ELSE false END` : sql`false`);
+    conditions.push(bookingsEnabled
+      ? sql`CASE WHEN ${currentListingBookable()} THEN ${listingHasAvailability(f.guests ?? 1, f.date)} ELSE false END`
+      : sql`false`);
   }
 
   // Free text + cuisine share one accent-folded haystack covering real listing
@@ -161,11 +163,15 @@ function buildWhere(f: ListingFilters, bookingsEnabled: boolean, usdPrice: SQL):
 }
 
 function orderFor(f: ListingFilters, relevance: SQL | null, usdPrice: SQL, bookingsEnabled: boolean): SQL[] {
-  // Recommended leads with what a traveler can act on: listings that take
-  // online bookings, then businesses that verified their ownership, then
-  // the public-data directory.
+  // Within each relevance tier, prioritize checkout for this party, then
+  // other online options, verified businesses and the directory. A date
+  // filter already checked that day, even if it's more than 30 days out.
   const actionable: SQL[] = [
-    ...(bookingsEnabled ? [sql`(${currentListingBookable()}) DESC`] : []),
+    ...(bookingsEnabled && f.sort === "recommended" ? [
+      sql`CASE WHEN ${currentListingBookable()} THEN
+        CASE WHEN ${f.date ? supportsPaidBooking() : paidBookingWindow(f.guests ?? 1)} THEN 2 ELSE 1 END
+        ELSE 0 END DESC`,
+    ] : []),
     sql`(${currentListingClaimVerified()}) DESC`,
   ];
   const primary: SQL[] =

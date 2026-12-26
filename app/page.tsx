@@ -6,6 +6,8 @@ export const metadata: Metadata = {
   alternates: { canonical: "https://vakaygo.com/" },
 };
 import { Hero } from "@/components/landing/hero";
+import { BookNow } from "@/components/landing/book-now";
+import { homeBookings } from "@/server/home-bookings";
 import { MapAiSpotlight } from "@/components/landing/map-ai-spotlight";
 import { FeaturedListings } from "@/components/landing/featured-listings";
 import { HowItWorks } from "@/components/landing/how-it-works";
@@ -16,10 +18,11 @@ import { Footer } from "@/components/layout/footer";
 import { Header } from "@/components/layout/header";
 import { PersonalizedHome } from "@/components/landing/personalized-home";
 
-// ISR: static HTML at the CDN, refreshed hourly in the background.
-export const revalidate = 3600;
+// Refresh the public shortlist without making every visitor query the database.
+export const revalidate = 300;
 
-export default function LandingPage() {
+export default async function LandingPage() {
+  const bookings = await homeBookings();
   const homepageJsonLd = {
     "@context": "https://schema.org",
     "@type": "WebPage",
@@ -59,7 +62,8 @@ export default function LandingPage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(homepageJsonLd) }}
       />
       <main>
-        <Hero />
+        <Hero showBookings={bookings.length > 0} />
+        <BookNow options={bookings} />
         <PersonalizedHome />
         {/* These compact sections use normal layout so hash links do not
             depend on offscreen size estimates. Images remain lazy-loaded. */}

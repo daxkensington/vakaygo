@@ -1,19 +1,41 @@
 // @vitest-environment node
 import { neon } from "@neondatabase/serverless";
+import { sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { expect, it } from "vitest";
-import { currentListingBookable } from "@/server/listing-bookability-sql";
+import { currentListingBookable, listingHasAvailability, paidBookingWindow } from "@/server/listing-bookability-sql";
 
-it.skipIf(process.env.VAKAYGO_DISCOVERY_DB_TESTS !== "true")("matches canonical readiness through activation and live revocations in isolated PostgreSQL", async () => {
+function fixtureDatabase() {
   const url = new URL(process.env.DATABASE_URL || "http://invalid");
   const local = url.hostname === "127.0.0.1" && url.port === "5498";
   const hosted = process.env.CI === "true" && process.env.VAKAYGO_CI_DATABASE_PROXY === "1"
     && ["127.0.0.1", "localhost"].includes(url.hostname) && url.port === "5432";
   if ((!local && !hosted) || url.pathname !== "/vakaygo_test" || url.username !== "audit")
     throw new Error("Owned audit or hosted disposable PostgreSQL required");
+  return neon(process.env.DATABASE_URL!);
+}
+
+it.skipIf(process.env.VAKAYGO_DISCOVERY_DB_TESTS !== "true")("checks the selected date and party against holds, blocks and actual spots", async () => {
+  // tests/sql/booking-integrity.sql creates this tour, its calendar and a confirmed reservation.
+  const db = fixtureDatabase();
+  const query = new PgDialect().sqlToQuery(sql`SELECT
+    ${listingHasAvailability(1, "2099-12-01")} AS blocked,
+    ${listingHasAvailability(1, "2099-12-03")} AS single,
+    ${listingHasAvailability(2, "2099-12-03")} AS pair,
+    ${listingHasAvailability(1, "2099-12-04")} AS full,
+    ${listingHasAvailability(2, "2099-12-05")} AS open,
+    ${listingHasAvailability(3, "2099-12-05")} AS oversized,
+    ${paidBookingWindow()} AS upcoming
+    FROM listings WHERE id = '20000000-0000-4000-8000-000000000001'`);
+  expect(await db.query(query.sql, query.params)).toEqual([{
+    blocked: false, single: true, pair: false, full: false, open: true, oversized: false, upcoming: false,
+  }]);
+});
+
+it.skipIf(process.env.VAKAYGO_DISCOVERY_DB_TESTS !== "true")("matches canonical readiness through activation and live revocations in isolated PostgreSQL", async () => {
   const expression = new PgDialect().sqlToQuery(currentListingBookable());
   expect(expression.params).toEqual([]);
-  const db = neon(process.env.DATABASE_URL!);
+  const db = fixtureDatabase();
   // A subtransaction rolls back every fixture and simulated configuration change.
   // Assertions use the actual production helper and the actual canonical function.
   await db.query(`DO $audit$
