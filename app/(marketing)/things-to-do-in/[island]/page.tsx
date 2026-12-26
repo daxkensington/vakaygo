@@ -7,6 +7,8 @@ import { Footer } from "@/components/layout/footer";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { listingRatingSource, ratingCountLabel } from "@/lib/listing-display";
 import { getIslandBySlug, getTopListingsByType, getIslandStats } from "@/server/seo-queries";
+import { DestinationBookingOptions } from "@/components/shared/destination-booking-options";
+import { getDestinationBookingOptions } from "@/server/destination-booking-options";
 import { formatCurrency } from "@/lib/pricing";
 import { getImageUrl } from "@/lib/image-utils";
 import { buildThingsToDoFaqs, hubTitleYear } from "@/lib/destination-faqs";
@@ -148,7 +150,10 @@ export default async function ThingsToDoPage({ params }: Props) {
   const island = await getIslandBySlug(slug);
   if (!island) notFound();
 
-  const stats = await getIslandStats(island.id);
+  const [stats, bookingOptions] = await Promise.all([
+    getIslandStats(island.id),
+    getDestinationBookingOptions(island.id),
+  ]);
 
   // Fetch listings for each type that has listings
   const sectionData = await Promise.all(
@@ -286,6 +291,8 @@ export default async function ThingsToDoPage({ params }: Props) {
             </div>
           </div>
         </div>
+
+        <DestinationBookingOptions options={bookingOptions} />
 
         {/* Listing Sections */}
         {activeSections.map((section, idx) => (

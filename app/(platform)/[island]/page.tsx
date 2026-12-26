@@ -22,6 +22,8 @@ import {
 } from "@/server/seo-queries";
 
 import { FeaturedListingsClient } from "./featured-listings-client";
+import { DestinationBookingOptions } from "@/components/shared/destination-booking-options";
+import { getDestinationBookingOptions } from "@/server/destination-booking-options";
 
 // ISR: static HTML at the CDN, refreshed hourly in the background.
 export const revalidate = 3600;
@@ -131,10 +133,11 @@ export default async function IslandPage({ params }: Props) {
   const island = await getIslandBySlug(islandSlug);
   if (!island) notFound();
 
-  const [stats, featured, allListings] = await Promise.all([
+  const [stats, featured, allListings, bookingOptions] = await Promise.all([
     getIslandStats(island.id),
     getTopListingsForIsland(island.id, 8),
     getAllListingSlugsForIsland(island.id),
+    getDestinationBookingOptions(island.id),
   ]);
 
   const heroImg = heroImages[islandSlug] || defaultHero;
@@ -223,6 +226,8 @@ export default async function IslandPage({ params }: Props) {
             })}
           </div>
         </div>
+
+        <DestinationBookingOptions options={bookingOptions} />
 
         {/* Island Essentials At-a-Glance Bar + 3D Map & AI Trip Planner Banner */}
         {islandSlug === "grenada" && (
