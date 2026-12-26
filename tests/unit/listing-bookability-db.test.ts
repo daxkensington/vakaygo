@@ -16,9 +16,14 @@ function fixtureDatabase() {
 }
 
 it.skipIf(process.env.VAKAYGO_DISCOVERY_DB_TESTS !== "true")("checks the selected date and party against holds, blocks and actual spots", async () => {
-  // tests/sql/booking-integrity.sql creates this tour, its calendar and a confirmed reservation.
+  // Use only the December 2099 calendar seeded by booking-integrity.sql.
+  // The rolling availability suite can open near-term dates on this same tour.
   const db = fixtureDatabase();
-  const query = new PgDialect().sqlToQuery(sql`SELECT
+  const query = new PgDialect().sqlToQuery(sql`
+    WITH availability AS (
+      SELECT * FROM public.availability WHERE date >= DATE '2099-12-01' AND date < DATE '2100-01-01'
+    )
+    SELECT
     ${listingHasAvailability(1, "2099-12-01")} AS blocked,
     ${listingHasAvailability(1, "2099-12-03")} AS single,
     ${listingHasAvailability(2, "2099-12-03")} AS pair,
