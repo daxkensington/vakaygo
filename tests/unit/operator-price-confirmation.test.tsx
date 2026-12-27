@@ -41,6 +41,55 @@ const button = (label: string) => Array.from(container.querySelectorAll("button"
 const click = (label: string) => act(async () => button(label)!.click());
 const action = "Confirm prices for 90 days";
 const review = <PriceConfirmation listingId={listingId} listingType={listing.type} title={listing.title} />;
+const transferCapacity = { maxGuests: 4, days: 1, lowestSpots: 1 };
+const capacity = () => container.querySelector('aside[aria-label="Passenger capacity"]');
+
+it("shows the calendar preview before and after confirmation without requiring capacity changes", async () => {
+  request.mockResolvedValueOnce(Response.json({ ...saved, transferCapacity }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ...confirmed, transferCapacity: { maxGuests: 7, days: 90, lowestSpots: 2 } }));
+  await render(review);
+  expect(capacity()?.textContent).toContain("4 passengers per booking");
+  expect(capacity()?.textContent).toContain("one unbooked date has only 1 passenger spot for the whole day");
+  expect(capacity()?.querySelector("a")?.getAttribute("href")).toBe(`/operator/listings/${listingId}/calendar#passenger-capacity`);
+  expect(button(action)?.disabled).toBe(false);
+  expect(request).toHaveBeenCalledTimes(1);
+  await click(action);
+  expect(request.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"])).toEqual([[endpoint, "GET"], [endpoint, "POST"], [endpoint, "GET"]]);
+  expect(request.mock.calls[1][1]?.body).toBe(JSON.stringify({ version: saved.version }));
+  expect(capacity()?.textContent).toContain("7 passengers per booking");
+  expect(capacity()?.textContent).toContain("90 unbooked dates");
+  expect(capacity()?.textContent).toContain("2 passenger spots");
+  expect(button(action)).toBeUndefined();
+});
+
+it.each([
+  null, { maxGuests: 1 }, { maxGuests: 8 }, { maxGuests: 3.5 }, { days: 0 }, { days: 91 }, { days: "1" },
+  { lowestSpots: 0 }, { lowestSpots: 4 }, { lowestSpots: 2.5 },
+])("ignores invalid or absent capacity advice without blocking price review %#", async patch => {
+  request.mockResolvedValueOnce(Response.json({ ...saved, transferCapacity: patch && { ...transferCapacity, ...patch } }));
+  await render(review);
+  expect(capacity()).toBeNull();
+  expect(button(action)?.disabled).toBe(false);
+});
+
+it("hides passenger advice outside transfers, while editing, and after switching listings", async () => {
+  request.mockResolvedValueOnce(Response.json({ ...saved, transferCapacity }))
+    .mockResolvedValueOnce(Response.json(saved));
+  const props = { listingId, listingType: "transfer", title: listing.title };
+  await render(<PriceConfirmation {...props} listingType="tour" />);
+  expect(capacity()).toBeNull();
+  await render(<PriceConfirmation {...props} unsaved />);
+  expect(capacity()).toBeNull();
+  await render(<PriceConfirmation {...props} capacityChanged />);
+  expect(capacity()).toBeNull();
+  await render(<PriceConfirmation {...props} outdated />);
+  expect(capacity()).toBeNull();
+  await render(review);
+  expect(capacity()).not.toBeNull();
+  await render(<PriceConfirmation {...props} listingId="other" />);
+  expect(capacity()).toBeNull();
+});
 
 it("loads prices on demand in My Listings and confirms only the reviewed version including date-specific rates", async () => {
   request.mockResolvedValueOnce(Response.json({ listings: [listing, { ...listing, id: "other", title: "Other business" }] }))
@@ -71,15 +120,17 @@ it("loads prices on demand in My Listings and confirms only the reviewed version
 });
 
 it("requires a fresh review on conflict and does not replay a confirmation", async () => {
-  request.mockResolvedValueOnce(Response.json(saved)).mockResolvedValueOnce(Response.json({}, { status: 409 }))
-    .mockResolvedValueOnce(Response.json({ ...saved, version: "next", priceAmount: "78.25", hasActivePricingRules: true }));
+  request.mockResolvedValueOnce(Response.json({ ...saved, transferCapacity })).mockResolvedValueOnce(Response.json({}, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...saved, transferCapacity, version: "next", priceAmount: "78.25", hasActivePricingRules: true }));
   await render(review);
   await click(action);
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("changed");
+  expect(capacity()).toBeNull();
   expect(button(action)).toBeUndefined();
   await click("Reload prices");
   expect(container.textContent).toContain("CAD 78.25 per trip");
   expect(container.textContent).toContain("require a booking request");
+  expect(capacity()).toBeNull();
   expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
 });
 
