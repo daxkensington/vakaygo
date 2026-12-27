@@ -8,6 +8,7 @@ vi.mock("@/server/outreach-campaign-send", () => ({ refreshOutreachTelemetry: mo
 vi.mock("@/server/outreach-automation", () => ({ sendBusinessInterestOutreachEmail: mocks.send }));
 vi.mock("@/lib/logger", () => ({ logger: { error: mocks.error } }));
 import { GET } from "@/app/api/cron/enrich-listing-emails/route";
+import { openInquirySql } from "@/lib/inquiry-relay";
 
 const now = new Date("2026-10-20T14:00:00Z");
 const id1 = "11111111-1111-4111-8111-111111111111";
@@ -100,7 +101,7 @@ describe("dedicated claim invitation drip cron", () => {
     }
     const candidateSql = mocks.query.mock.calls[1][0];
     // Destinations that cannot be sent to now are excluded before the LIMIT, so they cannot stall the queue.
-    expect(candidateSql).toMatch(/i\.slug=ANY\(\$3::text\[\]\)[\s\S]*i\.slug=ANY\(\$4::text\[\]\) AND c\.permission_kind='explicit_opt_in'[\s\S]*ORDER BY CASE WHEN EXISTS\(SELECT 1 FROM listing_inquiries q WHERE q\.listing_id=l\.id AND q\.created_at>now\(\)-interval '30 days' AND q\.status<>'closed' AND \(q\.start_date IS NULL OR q\.start_date>=current_date\)\) THEN 0 ELSE 1 END,\s+CASE WHEN l\.type IN \('tour','excursion','vip','transfer','spa'\)[\s\S]*review_count DESC NULLS LAST[\s\S]*LIMIT 200/);
+    expect(candidateSql).toMatch(/i\.slug=ANY\(\$3::text\[\]\)[\s\S]*i\.slug=ANY\(\$4::text\[\]\) AND c\.permission_kind='explicit_opt_in'[\s\S]*ORDER BY[\s\S]*CASE WHEN l\.type IN \('tour','excursion','vip','transfer','spa'\)[\s\S]*review_count DESC NULLS LAST[\s\S]*LIMIT 200/);
     expect(candidateSql).toContain("Claim invitation emailed to");
     expect(candidateSql).toContain("outreach_recipient_consents");
     expect(candidateSql).toContain("vakaygo_outreach_permission_allowed(c.provider,c.permission_kind)");
@@ -109,6 +110,13 @@ describe("dedicated claim invitation drip cron", () => {
     expect(candidateSql).toContain("outreach_email_attempts");
     // A shared inbox changes priority only, never the permission/suppression filters.
     const [candidateGates, ranking] = candidateSql.split("ORDER BY");
+    expect(candidateGates).not.toContain("listing_inquiries");
+    expect(ranking).toContain("WHEN " + openInquirySql("q") + " THEN CASE WHEN q.start_date < current_date + 7 THEN 0 ELSE 1 END");
+    expect(ranking).toContain("q.business_answer IN ('available','unavailable')");
+    expect(ranking).toContain("q.business_answered_at BETWEEN q.created_at AND now() THEN 2");
+    expect(ranking).toContain("q.created_at>now()-interval '30 days' AND q.created_at<=now()");
+    expect(ranking).toMatch(/FROM listing_inquiries q WHERE q\.listing_id=l\.id[\s\S]*\), 3\),\s+CASE WHEN l\.type/);
+    expect(ranking).not.toMatch(/traveler_email|business_answer_details|business_answer_contact/);
     expect(candidateGates).not.toContain("other.type_data");
     expect(ranking).toContain("GROUP BY lower(btrim(other.type_data->>'email'))");
     expect(ranking.indexOf("listing_inquiries")).toBeLessThan(ranking.indexOf("c.recipient_email IN"));

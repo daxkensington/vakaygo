@@ -171,6 +171,7 @@ export default function AdminOnboardingPage() {
       <div>
         <h1 className="text-3xl font-bold text-navy-800" style={{ fontFamily: "var(--font-display)" }}>Business onboarding</h1>
           <div className="flex flex-wrap gap-x-5 gap-y-2">
+            <Link className={link} href="/admin/onboarding/inquiries">Traveler inquiries <ArrowUpRight aria-hidden="true" size={16} /></Link>
             <Link className={link} href="/admin/onboarding/phuket">Phuket registrations <ArrowUpRight aria-hidden="true" size={16} /></Link>
             <Link className={link} href="/admin/onboarding/southeast-asia">Southeast Asia registrations <ArrowUpRight aria-hidden="true" size={16} /></Link>
           </div>

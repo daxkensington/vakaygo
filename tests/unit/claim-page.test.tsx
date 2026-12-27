@@ -56,6 +56,115 @@ const summary = (state = "not_started", overrides: Record<string, unknown> = {})
 });
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const button = (text: string) => Array.from(container.querySelectorAll("button")).find(item => item.textContent === text)!;
+const withEmail = (verification: Record<string, unknown> = {}) => summary("not_started", {
+  verification: { state: "not_started", available: true, canStart: true, channels: ["sms", "call", "email"], emailHint: "o••@audit.invalid", ...verification },
+});
+const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(init.body));
+
+it("prefers business email for a new code and sends only on request", async () => {
+  fetchMock.mockResolvedValueOnce(response(withEmail()))
+    .mockResolvedValueOnce(response({ claim: { id: "synthetic-claim", status: "pending" }, verification: { state: "pending", channel: "email" } }, 201))
+    .mockResolvedValueOnce(response(withEmail({ state: "pending", canStart: false })));
+  await render();
+  expect(Array.from(container.querySelectorAll("option"), item => item.value)).toEqual(["email", "sms", "call"]);
+  expect(container.querySelector("select")?.value).toBe("email");
+  expect(container.textContent).toContain("o••@audit.invalid");
+  expect(container.textContent).not.toContain("••• ••• 23");
+  expect(posts()).toEqual([]);
+  await act(async () => button("Send verification code").click());
+  expect(posts()).toEqual([{ listingId, action: "start", channel: "email" }]);
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("o••@audit.invalid");
+  expect(container.querySelector("select")).toBeNull();
+  expect(button("Send verification code").disabled).toBe(true);
+});
+
+it("preserves an explicit text choice and its pending delivery across status refreshes", async () => {
+  fetchMock.mockResolvedValueOnce(response(withEmail())).mockResolvedValueOnce(response(withEmail()))
+    .mockResolvedValueOnce(response({ claim: { id: "synthetic-claim", status: "pending" }, verification: { state: "pending" } }, 201))
+    .mockResolvedValueOnce(response(withEmail({ state: "pending", canStart: false })))
+    .mockResolvedValueOnce(response(withEmail({ state: "pending", canStart: false })));
+  await render();
+  const select = container.querySelector("select")!;
+  await act(async () => { select.value = "sms"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  await act(async () => button("Refresh claim status").click());
+  expect(container.querySelector("select")?.value).toBe("sms");
+  expect(posts()).toEqual([]);
+  await act(async () => button("Send verification code").click());
+  await act(async () => button("Refresh claim status").click());
+  expect(posts()).toEqual([{ listingId, action: "start", channel: "sms" }]);
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("••• ••• 23");
+  expect(container.textContent).not.toContain("o••@audit.invalid");
+  expect(button("Send verification code").disabled).toBe(true);
+});
+
+it("retains the pending method only while the claim matches, and never guesses a new one", async () => {
+  const replacement = withEmail({ state: "pending", canStart: false });
+  replacement.claim.id = "another-claim";
+  fetchMock.mockResolvedValueOnce(response(withEmail({ state: "pending", canStart: false, channel: "sms" })))
+    .mockResolvedValueOnce(response(withEmail({ state: "pending", canStart: false })))
+    .mockResolvedValueOnce(response(replacement));
+  await render();
+  expect(container.textContent).toContain("••• ••• 23");
+  await act(async () => button("Refresh claim status").click());
+  expect(container.textContent).toContain("••• ••• 23");
+  await act(async () => button("Refresh claim status").click());
+  expect(container.textContent).not.toContain("o••@audit.invalid");
+  expect(container.textContent).not.toContain("••• ••• 23");
+  expect(container.querySelector('input[autocomplete="one-time-code"]')).not.toBeNull();
+  expect(posts()).toEqual([]);
+});
+
+it("keeps a single available method explicit and drops a method that is no longer allowed", async () => {
+  fetchMock.mockResolvedValueOnce(response(withEmail({ channels: ["email"] })))
+    .mockResolvedValueOnce(response(withEmail({ channels: ["sms"] })))
+    .mockResolvedValueOnce(response({ error: "Service unavailable" }, 503));
+  await render();
+  expect(container.textContent).toContain("o••@audit.invalid");
+  expect(container.querySelector("select")).toBeNull();
+  await act(async () => button("Refresh claim status").click());
+  expect(container.textContent).toContain("••• ••• 23");
+  expect(container.querySelector("select")).toBeNull();
+  await act(async () => button("Send verification code").click());
+  expect(posts()).toEqual([{ listingId, action: "start", channel: "sms" }]);
+});
+
+it("lets an eligible account claim with its verified domain without a code or team review", async () => {
+  const data = withEmail({ instantEligible: true, available: false, channels: [] });
+  Object.assign(data.listing, { matchedDomain: "audit.invalid" });
+  fetchMock.mockResolvedValueOnce(response(data)).mockResolvedValueOnce(response({ claim: { status: "approved" } }));
+  await render();
+  expect(container.textContent).toContain("Verify now without a code");
+  expect(container.textContent).toContain("business domain audit.invalid");
+  expect(button("Send verification code")).toBeUndefined();
+  expect(button("Submit Claim for Team Review")).toBeUndefined();
+  expect(posts()).toEqual([]);
+  await act(async () => button("Claim this business").click());
+  expect(posts()).toEqual([{ listingId, action: "instant_claim" }]);
+  expect(router.push).toHaveBeenCalledExactlyOnceWith(`/operator/setup/${listingId}`);
+});
+
+it("offers the code fallback alongside instant verification without displaying the full matched email", async () => {
+  const data = withEmail({ instantEligible: true });
+  Object.assign(data.listing, { matchedDomain: "owner@audit.invalid" });
+  fetchMock.mockResolvedValueOnce(response(data));
+  await render();
+  expect(button("Claim this business")).toBeDefined();
+  expect(button("Send verification code").disabled).toBe(false);
+  expect(container.textContent).not.toContain("owner@audit.invalid");
+  expect(posts()).toEqual([]);
+});
+
+it("sends an already verified owner straight to setup via the continue link with no new claim", async () => {
+  const data = summary("verified", { claimVerified: true, claim: { status: "approved" } });
+  data.listing.unclaimed = false;
+  fetchMock.mockResolvedValueOnce(response(data));
+  await render();
+  expect(container.querySelector(`a[href="/operator/setup/${listingId}"]`)?.textContent).toContain("Continue business onboarding");
+  expect(container.textContent).toContain("does not turn on checkout");
+  expect(container.textContent).toContain("set and confirm your prices");
+  expect(button("Send verification code")).toBeUndefined();
+  expect(posts()).toEqual([]);
+});
 
 it("resumes a pending code after reload and keeps a second send unavailable", async () => {
   fetchMock.mockResolvedValue(response(summary("pending")));

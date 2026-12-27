@@ -9,6 +9,7 @@
  * Pure copy, validation and markup. Token handling and the database are in
  * server/inquiry-answer.ts; the route is app/answer/[token]/route.ts.
  */
+import { claimListingPath, claimStartHref, signInHref } from "@/lib/claim-return";
 import { invitationLanguage, inquiryWhenText, tidyBusinessName, type InvitationLanguage } from "@/lib/outreach-invitation-copy";
 
 /** 96 bits of an HMAC in URL-safe base64: short enough for one text message, far too long to guess. */
@@ -69,8 +70,9 @@ type PageCopy = {
   savedHeading: string;
   thanksAvailable: string; thanksUnavailable: string;
   recorded: string; recordedYes: string; recordedNo: string;
-  claim: string; claimLink: string;
-  expiredHeading: string; expired: string;
+  replyScope: string; claimHeading: string; claim: string;
+  createAccount: string; signIn: string; signedIn: string;
+  expiredHeading: string; expired: string; findBusiness: string;
   busyHeading: string; busy: string;
 };
 
@@ -98,10 +100,15 @@ const PAGE_COPY: Record<InvitationLanguage, PageCopy> = {
     thanksAvailable: "We are emailing the traveler that you can take them, with the details you gave.",
     thanksUnavailable: "We are letting the traveler know you are not available for this request.",
     recorded: "Your answer", recordedYes: "Yes, we can take them", recordedNo: "Not available",
-    claim: "Want requests like this to come straight to you? Claiming your listing is free.",
-    claimLink: "Claim this listing",
+    replyScope: "Your reply does not confirm a booking or prove ownership. VakayGo took no payment for this request.",
+    claimHeading: "Manage your listing",
+    claim: "Claiming your listing is free. Verify ownership with your business email if that option is available. Once verified, you choose your prices and available dates.",
+    createAccount: "Create a business account",
+    signIn: "Have an account? Sign in by email",
+    signedIn: "Already signed in? Verify this listing",
     expiredHeading: "This link is no longer active",
     expired: "The request it was for has passed or was closed. Nothing else is needed from you.",
+    findBusiness: "Find my business",
     busyHeading: "Please try again in a moment",
     busy: "We could not load this request just now.",
   },
@@ -128,10 +135,15 @@ const PAGE_COPY: Record<InvitationLanguage, PageCopy> = {
     thanksAvailable: "Le estamos avisando al viajero que puede atenderlo, con los detalles que indicó.",
     thanksUnavailable: "Le estamos avisando al viajero que no hay disponibilidad para esta solicitud.",
     recorded: "Su respuesta", recordedYes: "Sí, podemos atenderlo", recordedNo: "No hay disponibilidad",
-    claim: "¿Quiere recibir estas solicitudes directamente? Reclamar su ficha es gratis.",
-    claimLink: "Reclamar esta ficha",
+    replyScope: "Su respuesta no confirma una reserva ni acredita la titularidad del negocio. VakayGo no ha cobrado nada por esta solicitud.",
+    claimHeading: "Gestione su ficha",
+    claim: "Reclamar su ficha es gratis. Si tiene la opción, verifique la titularidad con el correo de su negocio. Una vez verificada, usted elige los precios y las fechas disponibles.",
+    createAccount: "Crear una cuenta de empresa",
+    signIn: "¿Ya tiene cuenta? Inicie sesión por correo",
+    signedIn: "¿Ya inició sesión? Verifique esta ficha",
     expiredHeading: "Este enlace ya no está activo",
     expired: "La solicitud ya pasó o fue cerrada. No hace falta que haga nada más.",
+    findBusiness: "Buscar mi negocio",
     busyHeading: "Inténtelo de nuevo en un momento",
     busy: "No pudimos cargar esta solicitud ahora mismo.",
   },
@@ -158,10 +170,15 @@ const PAGE_COPY: Record<InvitationLanguage, PageCopy> = {
     thanksAvailable: "Nous prévenons le voyageur que vous pouvez le recevoir, avec les détails indiqués.",
     thanksUnavailable: "Nous prévenons le voyageur que vous n’avez pas de disponibilité pour cette demande.",
     recorded: "Votre réponse", recordedYes: "Oui, nous pouvons le recevoir", recordedNo: "Pas de disponibilité",
-    claim: "Vous voulez recevoir ces demandes directement ? Revendiquer votre fiche est gratuit.",
-    claimLink: "Revendiquer cette fiche",
+    replyScope: "Votre réponse ne confirme aucune réservation et ne prouve pas que vous êtes propriétaire de l’établissement. VakayGo n’a prélevé aucun paiement pour cette demande.",
+    claimHeading: "Gérez votre fiche",
+    claim: "Revendiquer votre fiche est gratuit. Si cette option est proposée, utilisez votre adresse e-mail professionnelle pour vérifier que l’établissement vous appartient. Après vérification, vous fixez vos tarifs et vos dates de disponibilité.",
+    createAccount: "Créer un compte professionnel",
+    signIn: "Déjà un compte ? Se connecter par e-mail",
+    signedIn: "Déjà connecté ? Vérifier cette fiche",
     expiredHeading: "Ce lien n’est plus actif",
     expired: "La demande est passée ou a été clôturée. Vous n’avez rien d’autre à faire.",
+    findBusiness: "Trouver mon établissement",
     busyHeading: "Réessayez dans un instant",
     busy: "Nous n’avons pas pu charger cette demande pour le moment.",
   },
@@ -230,12 +247,27 @@ export function renderAnswerForm(input: { token: string; inquiry: AnswerPageInqu
     <p style="font-size:12px;line-height:1.5;color:#9A9DB0;margin:16px 0 0">${esc(copy.notReservation)}</p>`);
 }
 
-/** Shown after the first submit and on every later visit: the recorded answer and the free claim link. */
+const PRIMARY_LINK = "display:block;text-align:center;background:#1C2333;color:#FFFFFF;text-decoration:none;padding:12px 16px;border-radius:10px;font-size:15px;font-weight:600;line-height:1.4";
+const SECONDARY_LINK = "display:block;text-align:center;color:#1A6B6A;padding:12px 0;font-size:15px;font-weight:600;line-height:1.4";
+
+/** Only the public listing ID continues to account setup. The reply never verifies ownership. */
+function claimOptions(copy: PageCopy, listingId: string): string {
+  const claimPath = claimListingPath(listingId);
+  if (!claimPath) return "";
+  return `<section style="border-top:1px solid #EDE5D5;padding-top:16px">
+    <h2 style="font-size:18px;margin:0 0 8px">${esc(copy.claimHeading)}</h2>
+    <p style="${P}">${esc(copy.claim)}</p>
+    <a href="https://vakaygo.com${esc(claimStartHref(listingId, false))}" rel="noreferrer" style="${PRIMARY_LINK}">${esc(copy.createAccount)}</a>
+    <a href="https://vakaygo.com${esc(signInHref(listingId, { method: "email" }))}" rel="noreferrer" style="${SECONDARY_LINK}">${esc(copy.signIn)}</a>
+    <a href="https://vakaygo.com${esc(claimPath)}" rel="noreferrer" style="${SECONDARY_LINK}">${esc(copy.signedIn)}</a>
+  </section>`;
+}
+
+/** Shown after the first submit and on every later visit. */
 export function renderAnswerRecorded(input: { inquiry: AnswerPageInquiry; answer: BusinessAnswer; deliveryPending?: boolean }): string {
   const language = invitationLanguage(input.inquiry.islandSlug);
   const copy = PAGE_COPY[language];
   const available = input.answer.answer === "available";
-  const claimUrl = /^[0-9a-f-]{36}$/i.test(input.inquiry.listingId) ? `https://vakaygo.com/operator/claim/${input.inquiry.listingId}` : null;
   const heading = input.deliveryPending ? copy.savedHeading : copy.thanksHeading;
   return shell(language, heading, `<h1 style="font-size:21px;line-height:1.3;margin:0 0 12px">${esc(heading)}</h1>
     ${input.deliveryPending ? "" : `<p style="${P}">${esc(available ? copy.thanksAvailable : copy.thanksUnavailable)}</p>`}
@@ -243,10 +275,9 @@ export function renderAnswerRecorded(input: { inquiry: AnswerPageInquiry; answer
     <div style="border:1px solid #EDE5D5;border-radius:12px;padding:12px 14px;margin:0 0 16px">
       <p style="font-size:13px;font-weight:600;color:#1C2333;margin:0 0 4px">${esc(copy.recorded)}</p>
       <p style="font-size:15px;line-height:1.5;color:#4A4F73;margin:0;white-space:pre-wrap">${esc(available ? copy.recordedYes : copy.recordedNo)}${input.answer.details ? `\n${esc(input.answer.details)}` : ""}${input.answer.contact ? `\n${esc(input.answer.contact)}` : ""}</p>
-    </div>${claimUrl ? `
-    <p style="${P}">${esc(copy.claim)}</p>
-    <a href="${esc(claimUrl)}" style="display:inline-block;background:#1C2333;color:#FFFFFF;text-decoration:none;padding:12px 22px;border-radius:10px;font-size:15px;font-weight:600">${esc(copy.claimLink)}</a>` : ""}
-    <p style="font-size:12px;line-height:1.5;color:#9A9DB0;margin:16px 0 0">${esc(copy.notReservation)}</p>`);
+    </div>
+    <p style="${P};font-size:14px">${esc(copy.replyScope)}</p>
+    ${claimOptions(copy, input.inquiry.listingId)}`);
 }
 
 /** An unknown, expired or closed link. The same page for all three, so a link cannot be probed. */
@@ -254,7 +285,7 @@ export function renderAnswerExpired(language: InvitationLanguage = "en"): string
   const copy = PAGE_COPY[language];
   return shell(language, copy.expiredHeading, `<h1 style="font-size:21px;line-height:1.3;margin:0 0 12px">${esc(copy.expiredHeading)}</h1>
     <p style="${P}">${esc(copy.expired)}</p>
-    <a href="https://vakaygo.com" style="display:inline-block;background:#1C2333;color:#FFFFFF;text-decoration:none;padding:12px 22px;border-radius:10px;font-size:15px;font-weight:600">VakayGo</a>`);
+    <a href="https://vakaygo.com/for-businesses#find-listing" rel="noreferrer" style="${PRIMARY_LINK}">${esc(copy.findBusiness)}</a>`);
 }
 
 export function renderAnswerUnavailable(): string {

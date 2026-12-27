@@ -1,9 +1,18 @@
-import { openInquirySql } from "@/lib/inquiry-relay";
+import { OPEN_INQUIRY_DAYS, openInquirySql } from "@/lib/inquiry-relay";
 
 // Sorting hints for listings that already passed the campaign gates. Ownership
 // is checked independently when someone claims a listing. Uses aliases l and c.
 export const claimInvitationOrder = `
-ORDER BY CASE WHEN EXISTS(SELECT 1 FROM listing_inquiries q WHERE q.listing_id=l.id AND ${openInquirySql("q")}) THEN 0 ELSE 1 END,
+ORDER BY coalesce((
+    -- One indexed scan per listing. Use its strongest signal, regardless of inquiry count.
+    SELECT min(CASE
+      WHEN ${openInquirySql("q")} THEN CASE WHEN q.start_date < current_date + 7 THEN 0 ELSE 1 END
+      WHEN q.business_answer IN ('available','unavailable')
+        AND q.business_answered_at BETWEEN q.created_at AND now() THEN 2
+    END)
+    FROM listing_inquiries q WHERE q.listing_id=l.id
+      AND q.created_at>now()-interval '${OPEN_INQUIRY_DAYS} days' AND q.created_at<=now()
+  ), 3),
   CASE WHEN l.type IN ('tour','excursion','vip','transfer','spa') THEN 0 ELSE 1 END,
   -- Group the whole directory, including listings outside this campaign.
   -- An unclaimed, paused duplicate counts with its original.

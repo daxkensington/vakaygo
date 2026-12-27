@@ -5,6 +5,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it, vi } from "vitest";
 import { OUTREACH_CAMPAIGN_KEY } from "@/lib/outreach-campaign-policy";
 import { inviteMetrics, onboardingSnapshot, paidMetrics } from "@/server/admin-onboarding";
+import { inquiryOnboardingQuery, summarizeInquiries } from "@/server/inquiry-onboarding";
 
 vi.mock("@/server/business-onboarding", () => ({ bookingLaunchEnabled: vi.fn() }));
 
@@ -20,6 +21,44 @@ async function select(statement: SQL) {
 }
 
 describe.skipIf(process.env.VAKAYGO_DISCOVERY_DB_TESTS !== "true")("onboarding report SQL", () => {
+  it("reads only listing-level inquiry metrics from the migrated schema", async () => {
+    const rows = await select(inquiryOnboardingQuery());
+    for (const row of rows) {
+      expect(row.open).toBeGreaterThanOrEqual(row.soon);
+      expect(row.soon).toBeGreaterThanOrEqual(row.today);
+      expect(Object.keys(row)).not.toContain("traveler_email");
+    }
+  });
+
+  it("separates upcoming dates, replies, old markers and accepted deliveries without multiplying requests", async () => {
+    const rows = await select(sql`
+      WITH islands(id,slug,name,is_active) AS (VALUES (8,'test-island','Example',true)),
+      listings(id,island_id,operator_id,status,title,slug,type_data) AS (VALUES (
+        '44444444-6666-4111-8111-000000000001'::uuid,8,'44444444-6666-4111-8111-000000000002'::uuid,
+        'active','Test tour','test-tour','{}'::jsonb)),
+      listing_inquiries AS (
+        SELECT l.id AS listing_id,q.* FROM listings l CROSS JOIN (VALUES
+          (1,now()-interval '3 days','new',current_date,NULL,NULL::timestamptz,'sent',true,now()),
+          (2,now()-interval '1 day','new',current_date+6,NULL,NULL,'skipped:destination_not_allowed',true,NULL),
+          (3,now()-interval '2 days','new',current_date+7,NULL,NULL,NULL,true,NULL),
+          (4,now()-interval '2 days','closed',current_date,'unavailable',now(),'sent',true,NULL),
+          (5,now()-interval '4 days','closed',current_date,NULL,NULL,'sent',true,NULL),
+          (6,now()-interval '3 days','new',current_date-1,NULL,NULL,'sent',true,NULL),
+          (7,now()-interval '3 days','new',NULL,NULL,NULL,'queued',false,now()),
+          (8,now()-interval '31 days','new',current_date,NULL,NULL,'sent',true,NULL)
+        ) q(id,created_at,status,start_date,business_answer,business_answered_at,business_notice_status,traveler_email_delivery_v2,traveler_followup_at)
+      ), inquiry_email_deliveries(inquiry_id,kind,accepted_at) AS (VALUES
+        (1,'followup',now()), (4,'followup',now()), (4,'answer',now()), (2,'followup',NULL))
+      SELECT * FROM (${inquiryOnboardingQuery()}) report`);
+    expect(rows).toHaveLength(1);
+    const { listings } = summarizeInquiries(rows as Parameters<typeof summarizeInquiries>[0]);
+    expect(listings[0]).toMatchObject({
+      title: "Test tour", inquiries: 7, open: 4, soon: 2, today: 1, replies: 1, answersAccepted: 1,
+      sent: 1, restricted: 1, unrecorded: 1, queued: 1, other: 0, followupsAccepted: 1, legacyFollowups: 1,
+      verifiedAfterReply: false, verifiedAfterInquiry: false,
+    });
+  });
+
   it("loads the snapshot against the migrated schema and keeps the public launch gate", async () => {
     const [report] = await select(onboardingSnapshot(false));
     expect(report.verified).toBeInstanceOf(Array);
