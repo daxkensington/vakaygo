@@ -8,6 +8,8 @@ import { ArrowRight, CheckCircle2, Clock, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { PriceConfirmation } from "@/components/operator/price-confirmation";
 import { OperatorGuide } from "@/components/operator/operator-guide";
+import { OperatorTermsContent } from "@/components/operator/operator-terms-content";
+import { OPERATOR_TERMS_VERSION } from "@/lib/operator-terms";
 import { isPerBookingUnit } from "@/lib/booking-quantity";
 import { CANCELLATION_POLICIES, cancellationPolicyKey } from "@/lib/cancellation";
 import { signInHref } from "@/lib/claim-return";
@@ -57,6 +59,9 @@ const primary = "inline-flex w-full items-center justify-center gap-2 rounded-xl
 
 /** The signed-in account may not manage this listing; everything else on the page would be a dead end. */
 class WrongAccount extends Error {}
+class SaveFailure extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
 
 const money = (value: number, currency?: string | null) => currency && currency !== "USD"
   ? currency + " " + value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -65,7 +70,7 @@ const money = (value: number, currency?: string | null) => currency && currency 
 async function send(url: string, method: "PATCH" | "PUT" | "POST", body: unknown) {
   const response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(typeof data.error === "string" && data.error !== "Failed" ? data.error : "This could not be saved. Please try again.");
+  if (!response.ok) throw new SaveFailure(typeof data.error === "string" && data.error !== "Failed" ? data.error : "This could not be saved. Please try again.", response.status);
 }
 
 /** Saving state for one part of the page. `onSaved` reloads the checks, which closes the part when it is complete. */
@@ -242,15 +247,32 @@ function CompanyPrefill({ listingId, onFill }: { listingId: string; onFill: (com
   </div>;
 }
 
-function BusinessForm({ listingId, status, onSaved }: { listingId: string; status: Status; onSaved: () => Promise<unknown> }) {
+function BusinessForm({ listingId, status, onSaved }: { listingId: string; status: Status; onSaved: () => Promise<Status | null> }) {
   const onlyAgreement = status.requirements.business && status.requirements.representative;
+  const termsMatch = status.termsVersion === OPERATOR_TERMS_VERSION;
+  const [expectedBusiness, setExpectedBusiness] = useState(status.business);
   const [business, setBusiness] = useState<Business>(status.business);
   const [filled, setFilled] = useState(false);
   const [authority, setAuthority] = useState(status.requirements.representative);
+  const [reviewRequired, setReviewRequired] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   // Remembers which version was ticked, so a version published meanwhile is never accepted unseen.
   const [acceptedVersion, setAcceptedVersion] = useState<string | null>(null);
   const { saving, error, save } = useSave(onSaved);
-  const set = (key: keyof Business) => (event: { target: { value: string } }) => setBusiness({ ...business, [key]: event.target.value });
+  const set = (key: keyof Business) => (event: { target: { value: string } }) => {
+    setBusiness({ ...business, [key]: event.target.value });
+    setAuthority(false); setAcceptedVersion(null);
+  };
+  function reviewLatest(latest: Business) {
+    setBusiness(latest); setExpectedBusiness(latest);
+    setAuthority(false); setAcceptedVersion(null); setFilled(false);
+    setReviewRequired(true); setRefreshFailed(false);
+  }
+  // Another part can reload setup while this form is open. Never pair its
+  // newer server snapshot with a draft or approvals for the earlier details.
+  if ((Object.keys(expectedBusiness) as (keyof Business)[]).some(key => expectedBusiness[key] !== status.business[key])) {
+    reviewLatest(status.business);
+  }
   function fillEmpty(company: Business) {
     // Keep edits made while the details were being fetched.
     setBusiness(current => ({
@@ -263,16 +285,27 @@ function BusinessForm({ listingId, status, onSaved }: { listingId: string; statu
   }
   return <form className="space-y-4" onSubmit={event => {
     event.preventDefault();
+    if (!termsMatch || refreshFailed || !authority || acceptedVersion !== OPERATOR_TERMS_VERSION) return;
     void save(async () => {
       try {
         await send(`/api/operator/onboarding/${encodeURIComponent(listingId)}`, "PATCH", {
-          business, authorityAccepted: authority, termsAccepted: acceptedVersion === status.termsVersion, termsVersion: status.termsVersion,
+          business, expectedBusiness, authorityAccepted: authority, termsAccepted: true, termsVersion: acceptedVersion,
         });
-      } catch (cause) { await onSaved(); throw cause; }
+      } catch (cause) {
+        setAcceptedVersion(null);
+        if (cause instanceof SaveFailure && cause.status === 409) {
+          setAuthority(false);
+          const latest = await onSaved();
+          if (latest) reviewLatest(latest.business);
+          else setRefreshFailed(true);
+        } else await onSaved();
+        throw cause;
+      }
     });
   }}>
+    {reviewRequired && <p role="status" className="rounded-xl bg-gold-50 p-3 text-sm text-navy-700">Review the latest saved details below. Check both boxes again before saving.</p>}
     {onlyAgreement
-      ? <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">{business.legalName}, {business.address}. Represented by {business.representativeName}. <Link href={`/operator/onboarding/${encodeURIComponent(listingId)}#company-details`} className="font-semibold text-gold-700 underline">Change these details</Link></p>
+      ? <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">{business.legalName}, {business.address}, {COUNTRIES.find(item => item.code === business.country)?.name || business.country}. Represented by {business.representativeName}. <Link href={`/operator/onboarding/${encodeURIComponent(listingId)}#company-details`} className="font-semibold text-gold-700 underline">Change these details</Link></p>
       : <>
         {filled
           ? <p role="status" className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">Empty fields filled. Review the company details below, then confirm your authority and accept the terms before saving.</p>
@@ -283,9 +316,18 @@ function BusinessForm({ listingId, status, onSaved }: { listingId: string; statu
         <label className={label}>Registered business address<textarea required minLength={8} maxLength={1000} rows={2} value={business.address} onChange={set("address")} className={field} /></label>
         <label className={label}>Your full name<input required minLength={2} maxLength={200} autoComplete="name" value={business.representativeName} onChange={set("representativeName")} className={field} /></label>
       </>}
-    <label className={tick}><input type="checkbox" required checked={authority} onChange={event => setAuthority(event.target.checked)} className="mt-1" />I am authorized to represent this company and manage this listing.</label>
-    <label className={tick}><input type="checkbox" required checked={acceptedVersion === status.termsVersion} onChange={event => setAcceptedVersion(event.target.checked ? status.termsVersion : null)} className="mt-1" /><span>I have read and accept the <Link href="/operator/onboarding/terms" target="_blank" className="font-semibold text-gold-700 underline">operator terms</Link> (version {status.termsVersion}).</span></label>
-    <SaveRow saving={saving} error={error} text={onlyAgreement ? "Accept and save" : "Save"} />
+    {termsMatch && <details className="rounded-xl border border-cream-300 bg-cream-50 text-sm text-navy-700">
+      <summary className="cursor-pointer p-4 font-semibold">Read the operator terms here</summary>
+      <div className="space-y-5 px-4 pb-4"><OperatorTermsContent inline /></div>
+    </details>}
+    <Link href="/operator/onboarding/terms" target="_blank" rel="noopener noreferrer" className={`inline-block text-sm ${textLink}`}>Open operator terms in a new tab</Link>
+    {(!termsMatch || refreshFailed) && <div role="alert" className="rounded-xl bg-gold-50 p-3 text-sm text-navy-700">
+      <p>{!termsMatch ? `The current operator terms are version ${status.termsVersion}. Reload this page to review and accept the current operator terms.` : "We couldn’t refresh your company details. Reload this page before confirming them."}</p>
+      <button type="button" className={`mt-2 ${textLink}`} onClick={() => window.location.reload()}>Reload setup</button>
+    </div>}
+    <label className={tick}><input type="checkbox" required disabled={saving || refreshFailed || !termsMatch} checked={authority} onChange={event => setAuthority(event.target.checked)} className="mt-1" />I am authorized to represent this company and manage this listing.</label>
+    <label className={tick}><input type="checkbox" required disabled={saving || refreshFailed || !termsMatch} checked={termsMatch && acceptedVersion === OPERATOR_TERMS_VERSION} onChange={event => setAcceptedVersion(event.target.checked ? OPERATOR_TERMS_VERSION : null)} className="mt-1" /><span>I have read and accept the operator terms (version {status.termsVersion}).</span></label>
+    <SaveRow saving={saving} error={error} disabled={!termsMatch || refreshFailed} text={onlyAgreement ? "Accept and save" : "Save"} />
   </form>;
 }
 
@@ -367,7 +409,7 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
   const latest = useRef(0);
   const id = encodeURIComponent(listingId);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<Status | null> => {
     const request = ++latest.current;
     const read = async (url: string) => {
       const response = await fetch(url, { cache: "no-store" });
@@ -382,13 +424,15 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
         read(`/api/operator/onboarding/${encodeURIComponent(listingId)}?refresh=1`),
         read(`/api/operator/listings/${encodeURIComponent(listingId)}`),
       ]);
-      if (request !== latest.current) return;
+      if (request !== latest.current) return null;
       if (current.canManage !== true || current.listingId !== listingId || !current.requirements || !editable.listing) throw new Error("Your setup could not be loaded.");
       setStatus(current); setListing(editable.listing); setError(""); setWrongAccount(false);
+      return current;
     } catch (cause) {
-      if (request !== latest.current) return;
+      if (request !== latest.current) return null;
       setWrongAccount(cause instanceof WrongAccount);
       setError(cause instanceof Error && cause.message ? cause.message : "Your setup could not be loaded.");
+      return null;
     } finally { if (request === latest.current) setLoading(false); }
   }, [listingId]);
   useEffect(() => {

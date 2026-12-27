@@ -63,7 +63,7 @@ async function onboardingTasks(userId: string): Promise<OnboardingTask[]> {
           title: "Confirm your prices",
           detail: "Online bookings are closed. Check your saved price and calendar rates, then confirm them for 90 days. Other booking checks still apply.",
           actionLabel: "Review prices",
-          href: `/operator/listings/${encodeURIComponent(row.id)}`,
+          href: `/operator/listings/${encodeURIComponent(row.id)}#confirm-prices`,
         } : describeNextStep(step, {
           listingId: row.id, stripeConnected: status.stripe.connected, listingGaps: status.listingGaps,
           agreement: agreementContext(requirements, status.acceptedTermsVersion, status.termsVersion),

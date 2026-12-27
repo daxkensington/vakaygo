@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, CalendarCheck, Loader2, Mail, RefreshCw, Search } from "lucide-react";
 import type { OnboardingDashboard, OnboardingFollowUp } from "@/lib/admin-onboarding";
+import { ReminderPreview } from "./reminder-preview";
 
 const panel = "min-w-0 rounded-2xl border border-cream-300 bg-white";
 const link = "inline-flex items-center gap-1 font-semibold text-teal-600 hover:underline";
@@ -102,7 +103,7 @@ function FollowUp({ item }: { item: OnboardingFollowUp }) {
 }
 
 const filters = [
-  ["all", "All"], ["team", "VakayGo team"], ["operator", "Business owner"], ["demand", "Recent interest"],
+  ["all", "All"], ["team", "VakayGo team"], ["operator", "Business owner"], ["price", "Price reviews"], ["demand", "Recent interest"],
 ] as const;
 
 function FollowUps({ items }: { items: OnboardingFollowUp[] }) {
@@ -111,7 +112,8 @@ function FollowUps({ items }: { items: OnboardingFollowUp[] }) {
   const [paidOnly, setPaidOnly] = useState(false);
   const query = search.trim().toLowerCase();
   const matches = items.filter(item => (!paidOnly || item.type !== "dining")
-    && (filter === "all" || (filter === "demand" ? item.inquiries30d + item.interests30d > 0 : item.nextParty === filter))
+    && (filter === "all" || item.nextParty === filter || (filter === "price" && item.nextAction === "Confirm prices")
+      || (filter === "demand" && item.inquiries30d + item.interests30d > 0))
     && [item.title, item.island, item.type, item.nextAction, ...item.missing].some(field => field.toLowerCase().includes(query)));
   return <section aria-label="Follow-up queue" className={panel}>
     <div className="p-5">
@@ -180,6 +182,6 @@ export default function AdminOnboardingPage() {
     </div>
     {loading && <div role="status" className="flex items-center justify-center gap-3 py-12"><Loader2 aria-hidden="true" size={22} className="animate-spin text-teal-600" />Loading onboarding data…</div>}
     {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-800">Could not load onboarding data. Check your connection and admin access, then try again.</p>}
-    {data && <><Readiness data={data} /><Results data={data} /><FollowUps items={data.followUps} /></>}
+    {data && <><Readiness data={data} /><Results data={data} /><ReminderPreview asOf={data.asOf} /><FollowUps items={data.followUps} /></>}
   </div>;
 }

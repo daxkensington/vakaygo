@@ -36,7 +36,7 @@ it("shows an activated listing with expired or missing prices on the dashboard a
   expect(response.headers.get("Cache-Control")).toContain("no-store");
   expect(query).toHaveBeenCalledWith(expect.stringContaining("NOT vakaygo_listing_price_current(l.id)"), ["owner"]);
   const data = await response.json();
-  expect(data.onboarding).toEqual([expect.objectContaining({ completed: 6, total: 7, next: expect.objectContaining({ href: "/operator/listings/tour" }) })]);
+  expect(data.onboarding).toEqual([expect.objectContaining({ completed: 6, total: 7, next: expect.objectContaining({ href: "/operator/listings/tour#confirm-prices" }) })]);
 
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -45,7 +45,7 @@ it("shows an activated listing with expired or missing prices on the dashboard a
   const root = createRoot(container);
   try {
     await act(async () => root.render(<OperatorDashboard />));
-    expect(container.querySelector('a[href="/operator/listings/tour"]')?.textContent).toContain("Review prices");
+    expect(container.querySelector('a[href="/operator/listings/tour#confirm-prices"]')?.textContent).toContain("Review prices");
     expect(container.textContent).toContain("Online bookings are closed");
     expect(container.textContent).toContain("Published listings");
     expect(container.textContent).not.toContain("Published & live");

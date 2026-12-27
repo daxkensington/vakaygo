@@ -141,7 +141,7 @@ it("sends the plain page link when the one-use marker is not in the database yet
 /** A spa that ignored three payout reminders in November and went quiet. */
 const quietSpa = (over: Record<string, unknown> = {}) => reaccept({
   title: "Priya's Spa", island_name: "Cayman Islands", island_timezone: "America/Cayman", business_country: "KY", terms_version: "2026-10-27",
-  listing_type: "spa", price_amount: "110.00", price_unit: "person", max_guests: 2, other_listing_open: false,
+  listing_type: "spa", price_amount: "110.00", price_currency: "USD", price_unit: "person", max_guests: 2, other_listing_open: false,
   payout_status: null, w8ben_certified: null, w8ben_signed_at: null, operator_last_nudged_at: "2026-11-09T16:15:02Z",
   history: ["2026-11-09T16:15:02Z", "2026-11-02T16:15:02Z", "2026-10-26T16:15:02Z"].map(sentAt => ({ stage: "payout_setup", sentAt })), ...over,
 });
@@ -169,7 +169,10 @@ it("previews and reserves one initial price review before another listing's ordi
   expect(state.inserted).toEqual([[listingId, operatorId, "price_confirmation", "owner@example.invalid", newsDay.toISOString(), listingId]]);
   const [mail, delivery] = state.sendPrice.mock.calls[0];
   expect(mail).toMatchObject({ initial: true, price: "110.00", currency: "USD", unit: "person", signsIn: true });
-  expect(new URL(mail.actionUrl).searchParams.get("next")).toBe(`/operator/listings/${listingId}`);
+  const link = new URL(mail.actionUrl);
+  expect(link.pathname).toBe("/auth/setup-link");
+  expect(link.hash).toBe("");
+  expect(link.searchParams.get("next")).toBe(`/operator/listings/${listingId}#confirm-prices`);
   expect(delivery.idempotencyKey).toBe("price-reminder-99999999-9999-4999-8999-999999999999");
   expect(state.send).not.toHaveBeenCalled();
   expect(state.sendSetupPage).not.toHaveBeenCalled();
@@ -180,7 +183,7 @@ it("uses the expired confirmation id as the renewal cycle and respects a lost se
   state.candidates = [priceReview({ price_cycle_id: previous, can_use_link: false })];
   await send(newsDay);
   expect(state.inserted[0][5]).toBe(previous);
-  expect(state.sendPrice.mock.calls[0][0]).toMatchObject({ initial: false, actionUrl: `https://vakaygo.com/operator/listings/${listingId}` });
+  expect(state.sendPrice.mock.calls[0][0]).toMatchObject({ initial: false, signsIn: false, actionUrl: `https://vakaygo.com/operator/listings/${listingId}#confirm-prices` });
   state.taken = [listingId];
   expect((await send(new Date("2027-01-12T14:15:00Z"))).skipped).toEqual({ claimed_elsewhere: 1 });
   expect(state.sendPrice).toHaveBeenCalledTimes(1);

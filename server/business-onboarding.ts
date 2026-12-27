@@ -224,6 +224,12 @@ async function ownedContext(listingId: string, operatorId: string) {
   if (ctx.operator_id !== operatorId) throw new OnboardingError("You do not own this listing", 403);
   return ctx;
 }
+function businessDetails(n: Onboarding | null) {
+  return {
+    legalName: n?.business_legal_name ?? "", country: n?.business_country ?? "",
+    address: n?.business_address ?? "", representativeName: n?.representative_name ?? "",
+  };
+}
 export async function getOnboardingStatus(listingId: string, operatorId: string, refresh = false) {
   await ownedContext(listingId, operatorId);
   if (refresh) await refreshListingPaymentReadiness(listingId);
@@ -240,7 +246,7 @@ export async function getOnboardingStatus(listingId: string, operatorId: string,
     state: reason === "ready" ? "ready" : !r.claim ? "unclaimed" : !r.business || !r.terms || !r.representative ? "onboarding_incomplete" : "onboarding_pending",
     eligible: reason === "ready", reason, requirements: r, priceCurrent: ctx.price_current === true,
     bookingsEnabled: process.env.BOOKINGS_ENABLED === "true" && ctx.launch_enabled && deploymentMatchesConfiguration(ctx.config_environment, ctx.config_platform, ctx.config_countries),
-    business: { legalName: n?.business_legal_name || "", country: n?.business_country || "", address: n?.business_address || "", representativeName: n?.representative_name || "" },
+    business: businessDetails(n),
     termsVersion: OPERATOR_TERMS_VERSION,
     // The version this business last accepted, which may be an earlier one; `requirements.terms` says whether it is current.
     acceptedTermsVersion: n?.terms_accepted_at && n.terms_version ? n.terms_version : null,
@@ -270,7 +276,7 @@ function boundedText(value: unknown, minimum: number, maximum: number, label: st
 export async function saveOnboarding(listingId: string, operatorId: string, input: unknown) {
   const ctx = await ownedContext(listingId, operatorId);
   if (!ctx.claim_valid || !ctx.onboarding) throw new OnboardingError("Verify the business claim before onboarding", 409);
-  const body = input as { business?: Record<string, unknown>; authorityAccepted?: unknown; termsAccepted?: unknown; termsVersion?: unknown };
+  const body = input as { business?: Record<string, unknown>; expectedBusiness?: Record<string, unknown>; authorityAccepted?: unknown; termsAccepted?: unknown; termsVersion?: unknown };
   if (!body || typeof body !== "object" || !body.business) throw new OnboardingError("Business details are required");
   const legalName = boundedText(body.business.legalName, 2, 256, "Legal business name");
   const country = boundedText(body.business.country, 2, 2, "Actual business country").toUpperCase();
@@ -279,15 +285,31 @@ export async function saveOnboarding(listingId: string, operatorId: string, inpu
   const representative = boundedText(body.business.representativeName, 2, 256, "Representative name");
   if (body.authorityAccepted !== true || body.termsAccepted !== true || body.termsVersion !== OPERATOR_TERMS_VERSION)
     throw new OnboardingError("Confirm your authority and accept the current operator terms");
+  const original = businessDetails(ctx.onboarding);
+  const conflict = "Company details changed. Review the latest saved details and confirm your authority and the terms again.";
+  if (!body.expectedBusiness || Object.entries(original).some(([key, value]) => body.expectedBusiness?.[key] !== value))
+    throw new OnboardingError(conflict, 409);
   if (ctx.onboarding.stripe_account_id && ctx.onboarding.business_country !== country)
     throw new OnboardingError("The payment account country cannot be changed; contact support for a new verified business account", 409);
+  // Replaying an unchanged save must not pause an active business or expire its pending checkouts.
+  const current = requirements(ctx);
+  if (current.terms && current.representative && original.legalName === legalName && original.country === country
+    && original.address === address && original.representativeName === representative) {
+    return getOnboardingStatus(listingId, operatorId);
+  }
+  // Compare the originally displayed values again under the update's row lock.
   const rows = await query(`UPDATE listing_onboarding n SET business_legal_name=$3,business_country=$4,business_address=$5,
     representative_name=$6,authority_accepted_at=now(),terms_version=$7,terms_accepted_at=now(),
     activated_at=NULL,provider_checked_at=NULL,provider_version=provider_version+1,
     connect_attempt_id=CASE WHEN stripe_account_id IS NULL THEN gen_random_uuid() ELSE connect_attempt_id END,updated_at=now()
     WHERE n.listing_id=$1 AND n.operator_id=$2 AND EXISTS(SELECT 1 FROM listings l WHERE l.id=n.listing_id AND l.operator_id=$2)
-    RETURNING listing_id`, [listingId, operatorId, legalName, country, address, representative, OPERATOR_TERMS_VERSION]);
-  if (!rows.length) throw new OnboardingError("Ownership changed; reload onboarding", 409);
+      AND coalesce(n.business_legal_name,'')=$8 AND coalesce(n.business_country,'')=$9
+      AND coalesce(n.business_address,'')=$10 AND coalesce(n.representative_name,'')=$11
+      AND n.terms_version IS NOT DISTINCT FROM $12::text
+      AND n.verified_claim_id=$13 AND (n.stripe_account_id IS NULL OR n.business_country=$4)
+    RETURNING listing_id`, [listingId, operatorId, legalName, country, address, representative, OPERATOR_TERMS_VERSION,
+      original.legalName, original.country, original.address, original.representativeName, ctx.onboarding.terms_version, ctx.onboarding.verified_claim_id]);
+  if (!rows.length) throw new OnboardingError(conflict, 409);
   // The details are saved. An open payment link that cannot be closed right now is retried by /api/cron/checkout-safety.
   await expireListingPendingCheckouts(listingId).catch((error) => logger.error("Payment links still need closing", { listingId, error }));
   await revalidateListing(listingId);

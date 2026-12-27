@@ -6,6 +6,8 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Circle, Loader2 } from "lucide-react";
 import { COUNTRIES } from "@/lib/countries";
+import { OPERATOR_TERMS_VERSION } from "@/lib/operator-terms";
+import { OperatorTermsContent } from "@/components/operator/operator-terms-content";
 import { agreementContext, describeNextStep, describeWaiting, nextOnboardingStep, onlyDatesMissing, type ListingGaps, type OnboardingStage } from "@/lib/onboarding-nudges";
 
 type Business = { legalName: string; country: string; address: string; representativeName: string };
@@ -48,7 +50,7 @@ function stepHref(step: Step | "price", listingId: string, directPayouts: boolea
   const id = encodeURIComponent(listingId);
   switch (step) {
     case "claim": return `/operator/claim/${id}`;
-    case "price": return `/operator/listings/${id}`;
+    case "price": return `/operator/listings/${id}#confirm-prices`;
     case "business": case "representative": case "terms": return "#company-details";
     case "listing": return onlyDatesMissing(gaps) ? `/operator/listings/${id}/calendar` : `/operator/listings/${id}`;
     case "payments": return directPayouts ? `/operator/payouts?listingId=${id}` : "#payments";
@@ -60,6 +62,10 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
   const { listingId } = use(params);
   const [status, setStatus] = useState<Onboarding | null>(null);
   const [business, setBusiness] = useState<Business>(emptyBusiness);
+  // Background status refreshes must not silently rebase an open form.
+  const [expectedBusiness, setExpectedBusiness] = useState<Business>(emptyBusiness);
+  const changedElsewhere = !!status && (Object.keys(emptyBusiness) as (keyof Business)[])
+    .some(key => expectedBusiness[key] !== status.business[key]);
   const [authority, setAuthority] = useState(false);
   const [acceptedTermsVersion, setAcceptedTermsVersion] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -96,6 +102,7 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
       if (termsChanged) setAcceptedTermsVersion(null);
       if (fillForm || !formInitialized.current) {
         setBusiness({ ...emptyBusiness, ...data.business });
+        setExpectedBusiness(data.business);
         setAuthority(data.requirements?.representative === true);
         if (!termsChanged) setAcceptedTermsVersion(data.requirements?.terms === true ? data.termsVersion : null);
         formInitialized.current = true;
@@ -117,6 +124,7 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
 
   async function perform(action: "save" | "connect" | "activate" | "refresh") {
     if (!status?.canManage || !statusCurrent || busy || refreshing) return;
+    if (action !== "refresh" && changedElsewhere) return;
     const requestTermsVersion = status.termsVersion;
     if (action === "save" && (!authority || acceptedTermsVersion !== requestTermsVersion)) {
       setError("Confirm your authority and accept the current operator terms before saving.");
@@ -127,11 +135,17 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
       if (action === "refresh") { if (await load(true)) setMessage("Verification status refreshed."); return; }
       const response = await fetch(action === "connect" ? "/api/payments/connect" : endpoint, {
         method: action === "save" ? "PATCH" : "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action === "save" ? { business, authorityAccepted: authority, termsAccepted: acceptedTermsVersion === requestTermsVersion, termsVersion: requestTermsVersion } : action === "connect" ? { listingId } : { action: "activate" }),
+        body: JSON.stringify(action === "save" ? { business, expectedBusiness, authorityAccepted: authority, termsAccepted: acceptedTermsVersion === requestTermsVersion, termsVersion: requestTermsVersion } : action === "connect" ? { listingId } : { action: "activate" }),
       });
       const data = await response.json();
       if (response.status === 401) { setStatus(null); setStatusCurrent(false); return; }
       if (response.status === 403) { setStatus(null); setStatusCurrent(false); }
+      if (action === "save" && response.status === 409) {
+        setAuthority(false);
+        setAcceptedTermsVersion(null);
+        setMessage("");
+        if (!await load()) return;
+      }
       if (!response.ok) throw new Error(data.error || "This step could not be completed.");
       if (action === "save" && displayedTermsVersion.current !== requestTermsVersion) {
         setError("The operator terms changed. Review the current version and accept it before saving again.");
@@ -142,11 +156,11 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
         if (url.protocol !== "https:" || url.hostname !== "connect.stripe.com") throw new Error("The secure onboarding link is unavailable.");
         window.location.href = url.href; return;
       }
-      const wasOpen = status.requirements.activation === true;
+      const pausedBySave = status.requirements.activation === true && data.requirements?.activation === false;
       // Saving clears the last payment check, and the button below needs a new one.
       if (!await load(action === "save", action === "save")) return;
       setMessage(action === "save"
-        ? wasOpen ? "Business information saved. New bookings are paused until you press “Check and finalize setup” below." : "Business information saved."
+        ? pausedBySave ? "Business information saved. New bookings are paused until you press “Check and finalize setup” below." : "Business information saved."
         : "Onboarding checks completed. Booking availability is shown below.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "This step could not be completed."); }
     finally { setBusy(false); }
@@ -155,7 +169,7 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
   if (loading) return <div className="p-8" role="status"><Loader2 className="animate-spin" aria-label="Loading onboarding" /></div>;
   const priceCurrent = status?.priceCurrent === true && status.reason !== "price_unconfirmed";
   const stepComplete = (key: Step | "price") => key === "price" ? priceCurrent : status?.requirements[key] === true;
-  const allReady = statusCurrent && steps.every(step => step.key === "activation" || stepComplete(step.key));
+  const allReady = statusCurrent && !changedElsewhere && steps.every(step => step.key === "activation" || stepComplete(step.key));
   const detailsChanged = !!status && ((Object.keys(emptyBusiness) as (keyof Business)[]).some(key => business[key] !== status.business[key])
     || authority !== status.requirements.representative || terms !== status.requirements.terms);
   const selectedCountryName = COUNTRIES.find(country => country.code === business.country)?.name;
@@ -165,7 +179,7 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
   const stripeAvailable = !!savedCountry && !!status?.allowedPaymentCountries?.includes(savedCountry);
   const directPayouts = !!savedCountry && !stripeAvailable;
   const paymentCountryAvailable = !!status?.allowedPaymentCountries?.includes(business.country);
-  const canConnect = statusCurrent && status && !detailsChanged && paymentCountryAvailable
+  const canConnect = statusCurrent && status && !changedElsewhere && !detailsChanged && paymentCountryAvailable
     && status.business.country === business.country
     && ["claim", "business", "representative", "terms"].every(key => status.requirements[key as Step] === true);
   const payout = status?.payoutProfile;
@@ -236,18 +250,32 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
       </section>
       <form id="company-details" className="mt-6 space-y-4 rounded-2xl border border-cream-200 bg-white p-6" onSubmit={event => { event.preventDefault(); void perform("save"); }}>
         <h2 className="text-xl font-bold text-navy-700">Company and representative</h2>
+        {changedElsewhere && statusCurrent && <div role="alert" className="space-y-3 rounded-xl border border-gold-300 bg-gold-50 p-4 text-sm text-navy-700">
+          <p>Company details changed elsewhere. Your draft is still below. Copy any edits you want to keep before loading the saved details.</p>
+          <button type="button" disabled={busy || refreshing} className={secondaryClass} onClick={() => {
+            setExpectedBusiness(status.business);
+            setBusiness({ ...status.business });
+            setAuthority(false);
+            setAcceptedTermsVersion(null);
+            setError(""); setMessage("");
+          }}>Replace draft with saved details</button>
+        </div>}
         {agreement?.onlyAgreementMissing && <p data-testid="agreement-only" className="rounded-xl border border-gold-200 bg-gold-50/70 p-3 text-sm text-navy-700">{agreement.acceptedEarlierVersion
           ? "The operator agreement has been updated since you accepted it. Your company details below are saved. Read the new version, tick the acceptance box at the bottom of this form and save."
           : "Your company details below are saved. Read the operator agreement, tick the acceptance box at the bottom of this form and save."}</p>}
         {!agreement?.onlyAgreementMissing && !(status.requirements.business && status.requirements.representative && status.requirements.terms) && <p className="text-sm text-navy-500">Fill in the company details, confirm you can represent it and accept the operator terms, then save. This is the first step and takes about three minutes.</p>}
-        <label className="block text-sm font-semibold text-navy-600">Legal company name<input disabled={busy} required maxLength={200} value={business.legalName || ""} onChange={event => setBusiness({ ...business, legalName: event.target.value })} className={inputClass} /></label>
+        <label className="block text-sm font-semibold text-navy-600">Legal company name<input disabled={busy} autoComplete="organization" required maxLength={200} value={business.legalName || ""} onChange={event => setBusiness({ ...business, legalName: event.target.value })} className={inputClass} /></label>
         <label className="block text-sm font-semibold text-navy-600">Country or territory of registration<select disabled={busy} required aria-describedby="registration-country-help" value={business.country || ""} onChange={event => setBusiness({ ...business, country: event.target.value })} className={inputClass}><option value="">Select country or territory</option>{COUNTRIES.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}</select></label>
         <p id="registration-country-help" className="text-sm text-navy-500">Choose where your company is legally registered. Your listing&apos;s destination and your customers&apos; countries may be different. Registering your company details does not enable bookings or payouts.</p>
         <label className="block text-sm font-semibold text-navy-600">Registered business address<textarea disabled={busy} required maxLength={1000} value={business.address || ""} onChange={event => setBusiness({ ...business, address: event.target.value })} className={inputClass} rows={3} /></label>
-        <label className="block text-sm font-semibold text-navy-600">Authorized representative&apos;s full name<input disabled={busy} required maxLength={200} value={business.representativeName || ""} onChange={event => setBusiness({ ...business, representativeName: event.target.value })} className={inputClass} /></label>
+        <label className="block text-sm font-semibold text-navy-600">Authorized representative&apos;s full name<input disabled={busy} autoComplete="name" required maxLength={200} value={business.representativeName || ""} onChange={event => setBusiness({ ...business, representativeName: event.target.value })} className={inputClass} /></label>
+        {status.termsVersion === OPERATOR_TERMS_VERSION && <details className="rounded-xl border border-cream-300 px-4 py-3 text-navy-700">
+          <summary className="cursor-pointer font-semibold">Read operator terms here</summary>
+          <div className="mt-3 space-y-4 break-words text-sm leading-6"><OperatorTermsContent inline /></div>
+        </details>}
         <label className="flex items-start gap-3 text-sm text-navy-600"><input disabled={busy} type="checkbox" required checked={authority} onChange={event => setAuthority(event.target.checked)} className="mt-1" />I am authorized to represent this company and manage this listing.</label>
         <label className="flex items-start gap-3 text-sm text-navy-600"><input disabled={busy} type="checkbox" required checked={terms} onChange={event => setAcceptedTermsVersion(event.target.checked ? status.termsVersion : null)} className="mt-1" /><span>I have read and accept the <Link href="/operator/onboarding/terms" target="_blank" className="font-semibold text-gold-700 underline">operator terms</Link> (version {status.termsVersion}).</span></label>
-        <button disabled={busy || refreshing || !statusCurrent || !status.requirements.claim} className={buttonClass}>Save company details</button>
+        <button disabled={busy || refreshing || !statusCurrent || changedElsewhere || !status.requirements.claim} className={buttonClass}>Save company details</button>
       </form>
       <section id="payments" className="mt-6 rounded-2xl border border-cream-200 bg-white p-6">
         <h2 className="text-xl font-bold text-navy-700">Listing and payments</h2>
