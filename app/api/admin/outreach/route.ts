@@ -59,7 +59,7 @@ export async function GET(request: NextRequest) {
         facebook: safeWebUrl(row.facebook) || null,
       };
       const draft = row.status !== "do_not_contact" && row.listingStatus === "active" && row.islandActive
-        ? outreachDraft({ ...(row as Parameters<typeof outreachDraft>[0]), interestedCustomers: Math.max(1, Number(row.interestedCustomers) || 1) }) : null;
+        ? outreachDraft({ ...(row as Parameters<typeof outreachDraft>[0]), interestedCustomers: Number(row.interestedCustomers) }) : null;
       return { ...item, draft };
     });
     return interestResponse({ items, hasMore: rows.length > 50, page });
