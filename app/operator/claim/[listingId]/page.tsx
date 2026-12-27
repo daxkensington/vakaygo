@@ -8,11 +8,17 @@ import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 
+const deliveryMethods = [
+  { value: "email", label: "Business email" },
+  { value: "sms", label: "Text message" },
+  { value: "call", label: "Automated phone call" },
+] as const;
+type Channel = typeof deliveryMethods[number]["value"];
 type ClaimSummary = {
   listing: { id: string; title: string; address: string | null; islandName: string; url: string; unclaimed: boolean; phoneHint: string | null; emailHint?: string | null; instantEligible?: boolean; matchedDomain?: string | null };
   claim: { id: string; status: string } | null;
   claimVerified?: boolean;
-  verification?: { state: string; phoneHint?: string | null; emailHint?: string | null; instantEligible?: boolean; available: boolean; canStart?: boolean; busyUntil?: string | null; reason?: string; channels?: ("sms" | "call" | "email")[] };
+  verification?: { state: string; phoneHint?: string | null; emailHint?: string | null; instantEligible?: boolean; available: boolean; canStart?: boolean; busyUntil?: string | null; reason?: string; channels?: Channel[]; channel?: Channel };
 };
 type ClaimAction = "start" | "verify" | "instant_claim" | "request_review" | "become_operator";
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -31,9 +37,9 @@ function ClaimListing({ listingId, userId }: { listingId: string; userId: string
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState<"email" | "role" | null>(null);
   const [error, setError] = useState("");
-  const [channel, setChannel] = useState<"sms" | "call" | "email">("sms");
+  const [choice, setChoice] = useState<Channel | null>(null);
   const [code, setCode] = useState("");
-  const [codeSent, setCodeSent] = useState(false);
+  const [sent, setSent] = useState<{ channel: Channel; claimId: string } | null>(null);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [notificationWarning, setNotificationWarning] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -74,10 +80,14 @@ function ClaimListing({ listingId, userId }: { listingId: string; userId: string
       if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not load this listing.");
       if (data?.listing?.id !== listingId) throw new Error("Could not load this listing.");
       setSummary(data);
-      const chans: string[] = Array.isArray(data.verification?.channels) ? data.verification.channels : [];
-      if (chans.includes("email") && !chans.includes("sms")) setChannel("email");
       setBlocked(null); setError(""); setNeedsStatusRefresh(false);
-      setCodeSent(data.verification?.state === "pending");
+      // Status reads may omit the method. Only reuse it for the same code request.
+      setSent(previous => {
+        if (data.verification?.state !== "pending" || !data.claim?.id) return null;
+        if (data.verification.channel) return { channel: data.verification.channel, claimId: data.claim.id };
+        return previous?.claimId === data.claim.id ? previous : null;
+      });
+      if (data.verification?.state !== "pending") setCode("");
     } catch (cause) {
       if (isCurrent() && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not load this listing.");
     } finally {
@@ -97,8 +107,17 @@ function ClaimListing({ listingId, userId }: { listingId: string; userId: string
     };
   }, [load]);
 
+  const verification = summary?.verification;
+  const methods = deliveryMethods.filter(method => verification?.channels?.includes(method.value));
+  const channel = methods.find(method => method.value === choice)?.value ?? methods[0]?.value;
+  const pending = verification?.state === "pending" || !!sent;
+  const sending = verification?.state === "sending";
+  const anotherAttempt = !!verification?.busyUntil && !pending && !sending;
+  const canRequest = verification?.available === true && verification.canStart !== false && !pending && !sending && !anotherAttempt && !!channel;
+
   async function verify(action: ClaimAction) {
     if (!userId || busy || refreshing || needsStatusRefresh || actionController.current) return;
+    if (action === "start" && !canRequest) return;
     const controller = new AbortController();
     actionController.current = controller;
     const isCurrent = () => actionController.current === controller;
@@ -128,7 +147,7 @@ function ClaimListing({ listingId, userId }: { listingId: string; userId: string
       if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Verification could not be completed.");
       if (action === "become_operator") { window.location.reload(); return; }
       if ((action === "verify" || action === "instant_claim") && data.claim?.status === "approved") { router.push(`/operator/setup/${listingId}`); return; }
-      if (action === "start") { setCodeSent(true); setCode(""); }
+      if (action === "start") { setSent({ channel: data.verification?.channel ?? channel, claimId: data.claim?.id }); setCode(""); }
       if (action === "request_review") {
         setReviewSubmitted(true);
         setNotificationWarning(typeof data.notificationWarning === "string" ? data.notificationWarning : "");
@@ -164,16 +183,17 @@ function ClaimListing({ listingId, userId }: { listingId: string; userId: string
   const listing = summary?.listing;
   const supportHref = listing && /^\/[\w-]+\/[\w-]+$/.test(listing.url) ? `/contact?listing=${encodeURIComponent(listing.url)}` : "/contact";
   const verified = summary?.claimVerified === true;
-  const pending = summary?.verification?.state === "pending" || codeSent;
-  const sending = summary?.verification?.state === "sending";
-  const anotherAttempt = !!summary?.verification?.busyUntil && !pending && !sending;
+  const instant = verification?.instantEligible === true;
+  const activeChannel = sent?.channel ?? verification?.channel;
+  const destination = (method: Channel) => method === "email"
+    ? verification?.emailHint || listing?.emailHint || "the business email on file"
+    : verification?.phoneHint || listing?.phoneHint || "the business phone on file";
   return <div className="mx-auto max-w-2xl p-6 md:p-8">
     <Link href="/operator/listings" className="text-sm font-semibold text-gold-700">Back to your listings</Link>
     <h1 className="mt-5 text-3xl font-bold text-navy-700">Verify your business</h1>
-    <p className="mt-2 text-navy-500">Claiming verifies control of the business. Bookings remain unavailable until company onboarding is complete and booking services are enabled.</p>
-    {error && <div role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-red-700"><p>{error}</p>{listing && summary?.verification?.available === true && <Link href={supportHref} className="mt-3 inline-flex font-semibold underline">Contact VakayGo about this listing</Link>}</div>}
+    <p className="mt-2 text-navy-500">Verification lets you manage this listing. It does not turn on checkout. You set and confirm your prices, finish setup and choose when to open bookings.</p>
+    {error && <div role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-red-700"><p>{error}</p>{listing && (verification?.available || instant) && <Link href={supportHref} className="mt-3 inline-flex font-semibold underline">Contact VakayGo about this listing</Link>}</div>}
     {notificationWarning && <div role="status" className="mt-5 rounded-xl bg-amber-50 p-4 text-amber-900"><p>{notificationWarning}</p><Link href={supportHref} className="mt-3 inline-flex font-semibold underline">Contact VakayGo about this claim</Link></div>}
-    <button type="button" disabled={busy || refreshing} onClick={() => void load()} className="mt-4 rounded-xl border border-cream-300 px-5 py-2.5 font-semibold text-navy-700 disabled:opacity-50">{refreshing ? "Refreshing status…" : summary ? "Refresh claim status" : "Try loading again"}</button>
     {listing && <section className="mt-6 rounded-2xl border border-cream-200 bg-white p-6">
       <h2 className="text-xl font-bold text-navy-700">{listing.title}</h2>
       <p className="mt-1 text-sm text-navy-500">{listing.address || listing.islandName}</p>
@@ -182,31 +202,42 @@ function ClaimListing({ listingId, userId }: { listingId: string; userId: string
         <p className="font-semibold text-navy-700">Business claim verified</p>
         <Link href={`/operator/setup/${listingId}`} className="mt-4 inline-flex rounded-xl bg-gold-700 px-5 py-3 font-semibold text-white">Continue business onboarding</Link>
       </div> : !listing.unclaimed ? <p className="mt-6 text-navy-500">This listing has already been claimed. Your account cannot start another claim.</p> : <>
-      {summary?.verification?.instantEligible && (
+      {instant && (
         <div className="mt-6 rounded-xl border border-teal-200 bg-teal-50/70 p-4">
-          <h3 className="font-semibold text-navy-700">Instant Business Domain Verification</h3>
-          <p className="mt-1 text-sm text-navy-600">Your verified account email matches {listing.matchedDomain || "this business"}. You can claim this listing immediately in one click.</p>
-          <button type="button" disabled={mutationsBlocked} onClick={() => void verify("instant_claim")} className="mt-3 rounded-xl bg-gold-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-gold-800 disabled:opacity-50">{busy ? "Claiming…" : "Claim Business Instantly"}</button>
+          <h3 className="font-semibold text-navy-700">Verify now without a code</h3>
+          <p className="mt-1 text-sm text-navy-600">Your verified email matches {listing.matchedDomain && !listing.matchedDomain.includes("@") ? `the business domain ${listing.matchedDomain}` : "this business’s email"}. If you’re authorized to manage this listing, you can claim it now.</p>
+          <button type="button" disabled={mutationsBlocked} onClick={() => void verify("instant_claim")} className="mt-3 rounded-xl bg-gold-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-gold-800 disabled:opacity-50">Claim this business</button>
         </div>
       )}
-      {summary?.verification?.available === true ? <div className="mt-6">
-        <h3 className="font-semibold text-navy-700">{channel === "email" ? "Verify the published business email" : "Verify the published business phone"}</h3>
-        <p className="mt-2 text-sm leading-relaxed text-navy-500">A verification code will be sent to {channel === "email" ? (summary.verification.emailHint || listing.emailHint || "the business email recorded for this listing") : (summary.verification.phoneHint || listing.phoneHint || "the business phone already recorded for this listing")}. You cannot substitute a different {channel === "email" ? "email" : "number"} during verification.</p>
-        {(summary.verification.channels?.includes("call") || summary.verification.channels?.includes("email")) && <label className="mt-3 block text-sm text-navy-700">Delivery method<select value={channel} onChange={event => setChannel(event.target.value as "sms" | "call" | "email")} className="ml-3 rounded-lg border border-cream-300 p-2">{summary.verification.channels?.includes("sms") && <option value="sms">Text message</option>}{summary.verification.channels?.includes("call") && <option value="call">Automated phone call</option>}{summary.verification.channels?.includes("email") && <option value="email">Business email ({summary.verification.emailHint || "on file"})</option>}</select></label>}
-        {(pending || sending || anotherAttempt) && <p role="status" className="mt-4 text-sm text-navy-600">{pending ? `A code has already been sent to the published business ${channel === "email" ? "email" : "phone"}. Enter that code below. If it expires, refresh the claim status before requesting another.` : sending ? "A verification request is being sent. Refresh the claim status to continue." : "A verification for this business phone is already in progress. Wait for it to expire, then refresh the claim status. No new code will be sent while it is active."}</p>}
-        <button type="button" disabled={mutationsBlocked || pending || sending || anotherAttempt || summary.verification.canStart === false} onClick={() => void verify("start")} className="mt-4 rounded-xl border border-gold-700 px-5 py-3 font-semibold text-gold-700 disabled:opacity-50">{busy ? "Please wait…" : "Send verification code"}</button>
+      {verification?.available === true && (channel || pending || sending || anotherAttempt) ? <div className="mt-6">
+        <h3 className="font-semibold text-navy-700">{instant ? "Or verify with a code" : "Verify with a code"}</h3>
+        {pending || sending || anotherAttempt ? <p role="status" className="mt-3 text-sm text-navy-600">
+          {pending ? `A code has already been sent${activeChannel ? ` to ${destination(activeChannel)}` : ""}. Enter that code below. If it expires, refresh the claim status before requesting another.`
+            : sending ? "A verification request is being sent. Refresh the claim status to continue."
+            : "A verification is already in progress. Wait for it to expire, then refresh the claim status."}
+        </p> : <>
+          {methods.length > 1 && <label className="mt-3 block text-sm text-navy-700">Delivery method
+            <select value={channel} disabled={mutationsBlocked} onChange={event => setChoice(event.target.value as Channel)} className="mt-1 block w-full rounded-lg border border-cream-300 p-2">
+              {methods.map(method => <option key={method.value} value={method.value}>{method.label}</option>)}
+            </select>
+          </label>}
+          <p className="mt-2 break-words text-sm leading-relaxed text-navy-600">Request a code by {channel === "email" ? "email" : channel === "sms" ? "text message" : "automated call"} to <strong>{destination(channel)}</strong>. Only a contact on file for this business can receive it.</p>
+        </>}
+        <button type="button" disabled={mutationsBlocked || !canRequest} onClick={() => void verify("start")} className="mt-4 rounded-xl border border-gold-700 px-5 py-3 font-semibold text-gold-700 disabled:opacity-50">{busy ? "Please wait…" : "Send verification code"}</button>
         {pending && <form className="mt-5 space-y-3" onSubmit={event => { event.preventDefault(); void verify("verify"); }}>
           <label className="block text-sm font-semibold text-navy-700" htmlFor="business-code">Verification code</label>
           <input id="business-code" disabled={busy} autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{4,10}" minLength={4} maxLength={10} required value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ""))} className="w-full rounded-xl border border-cream-300 p-3" />
           <button disabled={mutationsBlocked || code.length < 4} className="rounded-xl bg-gold-700 px-5 py-3 font-semibold text-white disabled:opacity-50">Verify and claim</button>
         </form>}
-      </div> : <div className="mt-6 rounded-xl bg-cream-50 p-4 text-sm text-navy-600">
+      </div> : !instant && <div className="mt-6 rounded-xl bg-cream-50 p-4 text-sm text-navy-600">
         <p>{summary?.verification?.reason === "trusted_contact_changed"
-          ? "The trusted business contact has changed. The previous code cannot verify this listing. Contact VakayGo for review; do not substitute a different number."
+          ? "The trusted business contact has changed. The previous code cannot verify this listing. Request a review below."
           : summary?.verification?.reason === "trusted_contact_unavailable"
-          ? "This listing does not have a business phone on file that we can verify automatically. It stays information only until support reviews a trusted contact. Do not substitute a different phone number."
+          ? "This listing does not have a business phone or email we can verify automatically. Request a review below."
+          : summary?.verification?.reason === "shared_contact"
+            ? "Other listings share this contact. Request a review so we can confirm who manages this business."
           : summary?.verification?.reason === "verification_unavailable"
-            ? "Text and voice verification is temporarily unavailable. Contact VakayGo with this listing and we will review it with you."
+            ? "Verification codes are temporarily unavailable. You can request a review below."
             : "Automatic verification is currently unavailable for this listing. It will remain information only until a trusted business contact can be verified."}</p>
         <p className="mt-3">Include this listing: <span className="font-semibold">{listing.url}</span></p>
         <div className="mt-4 flex flex-wrap items-center gap-4">
@@ -219,5 +250,6 @@ function ClaimListing({ listingId, userId }: { listingId: string; userId: string
         </div>
       </div>}</>}
     </section>}
+    {!verified && <button type="button" disabled={busy || refreshing} onClick={() => void load()} className="mt-4 rounded-xl border border-cream-300 px-5 py-2.5 font-semibold text-navy-700 disabled:opacity-50">{refreshing ? "Refreshing status…" : summary ? "Refresh claim status" : "Try loading again"}</button>}
   </div>;
 }

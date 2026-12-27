@@ -101,6 +101,8 @@ describe("what the business submits", () => {
 });
 
 describe("answer page", () => {
+  const links = (html: string) => [...html.matchAll(/<a href="([^"]+)"/g)].map(match => match[1]);
+
   it("shows the business, the dates and the party size, escaped, and a form that posts to the same link", () => {
     const html = renderAnswerForm({ token: "AbCdEfGh12345_-x", inquiry: inquiry() });
     expect(html).toContain("A traveler asked about Beacon Taxi &lt;St. Vincent&gt;");
@@ -114,6 +116,7 @@ describe("answer page", () => {
     expect(html).toContain("An inquiry is not a reservation");
     expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
     expect(html).not.toMatch(/<script|traveler@|mailto:/i);
+    expect(links(html)).toEqual([]);
   });
 
   it("keeps what was typed when it asks for a correction", () => {
@@ -132,14 +135,57 @@ describe("answer page", () => {
     expect(renderAnswerExpired("es")).toContain("Este enlace ya no está activo");
   });
 
-  it("shows the recorded answer and the free claim link afterwards", () => {
+  it("shows the recorded answer before offering optional account setup", () => {
     const html = renderAnswerRecorded({ inquiry: inquiry(), answer: { answer: "available", details: "<i>$60</i>", contact: "+1 784 555 0100" } });
     expect(html).toContain("Thank you. Your answer is on its way.");
     expect(html).toContain("Yes, we can take them");
     expect(html).toContain("&lt;i&gt;$60&lt;/i&gt;");
     expect(html).toContain(`href="https://vakaygo.com/operator/claim/${listingId}"`);
     expect(html).toContain("Claiming your listing is free.");
-    expect(renderAnswerRecorded({ inquiry: inquiry({ listingId: "nope" }), answer: { answer: "unavailable", details: "", contact: "" } })).not.toContain("/operator/claim/");
+    expect(html.indexOf("&lt;i&gt;$60&lt;/i&gt;")).toBeLessThan(html.indexOf("Manage your listing"));
+    expect(html).not.toMatch(/<form|<script|mailto:/i);
+  });
+
+  it.each([
+    ["st-vincent", "en", "does not confirm a booking or prove ownership", "business email", "prices and available dates",
+      "Create a business account", "Sign in by email", "Already signed in?"],
+    ["dominican-republic", "es", "no confirma una reserva ni acredita la titularidad", "correo de su negocio", "precios y las fechas disponibles",
+      "Crear una cuenta de empresa", "Inicie sesión por correo", "¿Ya inició sesión?"],
+    ["martinique", "fr", "ne confirme aucune réservation et ne prouve pas", "adresse e-mail professionnelle", "tarifs et vos dates de disponibilité",
+      "Créer un compte professionnel", "Se connecter par e-mail", "Déjà connecté ?"],
+  ])("keeps only the listing ID through account setup in %s", (islandSlug, language, ...strings) => {
+    const html = renderAnswerRecorded({
+      inquiry: inquiry({ islandSlug, token: "AbCdEfGh12345_-x", travelerEmail: "guest@example.invalid" }),
+      answer: { answer: "unavailable", details: "No space for seven", contact: "office@example.invalid" },
+      deliveryPending: true,
+    });
+    expect(html).toContain(`<html lang="${language}">`);
+    expect(html).not.toMatch(/AbCdEfGh12345_-x|guest@example|<form|<script/);
+    expect(html).toContain("No space for seven");
+    for (const text of strings) expect(html).toContain(text);
+    expect(links(html)).toEqual([
+      `https://vakaygo.com/auth/signup?role=operator&amp;claim=${listingId}`,
+      `https://vakaygo.com/auth/signin?method=email&amp;next=/operator/claim/${listingId}`,
+      `https://vakaygo.com/operator/claim/${listingId}`,
+    ]);
+    expect(html.match(/rel="noreferrer"/g)).toHaveLength(3);
+  });
+
+  it.each([
+    ["en", "Find my business"], ["es", "Buscar mi negocio"], ["fr", "Trouver mon établissement"],
+  ] as const)("offers only the public finder on expired links in %s", (language, label) => {
+    const expired = renderAnswerExpired(language);
+    expect(expired).toContain(label);
+    expect(links(expired)).toEqual(["https://vakaygo.com/for-businesses#find-listing"]);
+    expect(expired).toContain('rel="noreferrer"');
+    expect(expired).not.toContain(listingId);
+    expect(expired).not.toMatch(/<form|<script|\/answer\/|\/auth\/|\/operator\/|2027-|Beacon Taxi|@/i);
+  });
+
+  it.each(["nope", "-".repeat(36), `${listingId}?token=secret`])("omits account links for malformed listing ID %s", id => {
+    const html = renderAnswerRecorded({ inquiry: inquiry({ listingId: id }), answer: { answer: "unavailable", details: "", contact: "" } });
+    expect(links(html)).toEqual([]);
+    expect(html).toContain("Your reply does not confirm a booking or prove ownership");
   });
 });
 
