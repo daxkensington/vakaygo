@@ -176,7 +176,7 @@ it("links to remaining setup for a confirmed listing whose bookings are disabled
   expect(container.textContent).not.toContain("Review open dates and capacity");
 });
 
-it("lets an already activated listing finish price review on Setup and reloads eligibility", async () => {
+function mockSetup({ activated = false, payoutPending = false, listingStatus = "active", terms = true, claim = true } = {}) {
   let current = false;
   request.mockImplementation(async (url, options) => {
     if (url === endpoint) {
@@ -184,16 +184,70 @@ it("lets an already activated listing finish price review on Setup and reloads e
       return Response.json(current ? confirmed : saved);
     }
     if (String(url).includes("/onboarding/")) return Response.json({
-      listingId, listing, canManage: true, bookingsEnabled: true, allowedPaymentCountries: [], stripe: { connected: false },
-      business: { country: "GD" }, priceCurrent: current, eligible: current, reason: current ? "ready" : "price_unconfirmed",
-      requirements: { listing: true, claim: true, business: true, representative: true, terms: true, payments: true, activation: true },
+      listingId, listing: { ...listing, status: listingStatus }, canManage: true, bookingsEnabled: true, allowedPaymentCountries: [], stripe: { connected: false },
+      business: { country: "GD" }, priceCurrent: current, eligible: activated && current,
+      reason: payoutPending ? "payments_unavailable" : !activated ? "onboarding_incomplete" : current ? "ready" : "price_unconfirmed",
+      requirements: { listing: true, claim, business: true, representative: true, terms, payments: !payoutPending, activation: activated },
+      payoutProfile: payoutPending ? { status: "pending_review", revoked: false, taxDetailsComplete: true } : undefined,
     });
     return Response.json({ listing });
   });
+}
+
+const priceShortcut = () => container.querySelector('a[href="#confirm-prices"]');
+
+it("takes an owner directly to price confirmation while payouts are under review and leaves bookings closed", async () => {
+  mockSetup({ payoutPending: true });
+  await render(<FinishSetupPage params={Promise.resolve({ listingId })} />);
+  expect(container.textContent).toContain("You can confirm prices now while we review your payout details. Bookings stay closed during review.");
+  expect(priceShortcut()?.textContent).toBe("Review and confirm prices");
+  const target = container.querySelector<HTMLElement>("#confirm-prices")!;
+  expect(container.querySelectorAll("#confirm-prices")).toHaveLength(1);
+  expect(target.getAttribute("tabindex")).toBe("-1");
+  expect(target.contains(button(action)!)).toBe(true);
+  expect(container.querySelector('a[href="#payout-details"]')).toBeNull();
+  expect(request.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+  await click(action);
+  expect(request.mock.calls.filter(([, init]) => init?.method)).toEqual([
+    [endpoint, expect.objectContaining({ method: "POST", body: JSON.stringify({ version: saved.version }) })],
+  ]);
+  expect(priceShortcut()).toBeNull();
+  expect(container.textContent).toContain("Prices confirmed");
+  expect(container.textContent).toContain("We are checking your payout details");
+  expect(container.textContent).not.toContain("Your listing is live");
+  expect(button("Open my listing for bookings")).toBeUndefined();
+});
+
+it.each([{}, { listingStatus: "pending_review" }, { terms: false }])("keeps pre-activation price navigation in sync with the available form %o", async options => {
+  mockSetup(options);
+  await render(<FinishSetupPage params={Promise.resolve({ listingId })} />);
+  expect(priceShortcut()).not.toBeNull();
+  expect(container.querySelector("#confirm-prices")?.contains(button(action)!)).toBe(true);
+  await click("Change price or guests");
+  expect(priceShortcut()).toBeNull();
+  expect(container.querySelector("#confirm-prices")).toBeNull();
+  await click("Keep it as it was");
+  expect(priceShortcut()).not.toBeNull();
+  expect(container.querySelectorAll("#confirm-prices")).toHaveLength(1);
+  expect(request.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+});
+
+it("does not offer a price shortcut without a valid claim", async () => {
+  mockSetup({ claim: false });
+  await render(<FinishSetupPage params={Promise.resolve({ listingId })} />);
+  expect(priceShortcut()).toBeNull();
+  expect(container.querySelector("#confirm-prices")).toBeNull();
+  expect(request.mock.calls.some(([url]) => url === endpoint)).toBe(false);
+});
+
+it("lets an already activated listing finish price review on Setup and reloads eligibility", async () => {
+  mockSetup({ activated: true });
   await render(<FinishSetupPage params={Promise.resolve({ listingId })} />);
   expect(container.textContent).toContain("Confirm your saved prices");
+  expect(priceShortcut()).not.toBeNull();
   expect(container.textContent).not.toContain("Your listing is live");
   await click(action);
+  expect(priceShortcut()).toBeNull();
   expect(container.textContent).toContain("Your listing is live");
   expect(container.textContent).toContain("Prices confirmed");
 });

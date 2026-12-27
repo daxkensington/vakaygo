@@ -27,7 +27,7 @@ const earning = (operatorEarningsCents: number | null, currency: string | null =
 const detail = (operatorEarningsCents: number | null, currency: string | null = "USD") => ({ ...earning(operatorEarningsCents, currency), bookingNumber: "SYNTHETIC", listingTitle: "Synthetic tour", totalAmount: "10.00", serviceFee: "0.00", updatedAt: "2099-01-02T00:00:00Z" });
 
 beforeEach(() => {
-  state.auth.mockReset().mockResolvedValue({ ok: true, userId: ownerId });
+  state.auth.mockReset().mockResolvedValue({ ok: true, userId: ownerId, sessionVersion: 3, emailVerified: true });
   state.profiles.mockReset().mockResolvedValue([]);
   state.responses = []; state.queries = []; state.selections = []; state.starts = 0;
 });
@@ -74,7 +74,13 @@ it("scopes every earnings and ledger query to the authenticated operator and kee
   state.responses = [[], [], [], [], []];
   await GET();
   expect(state.queries.map(compile).map(({ params }) => params)).toEqual([[ownerId, "completed"], [ownerId, "confirmed"], [ownerId, "completed"], [ownerId], [ownerId, "completed"]]);
-  expect(state.profiles).toHaveBeenCalledWith(ownerId);
+  expect(state.profiles).toHaveBeenCalledExactlyOnceWith(ownerId, 3);
+});
+
+it("does not request a price action without a verified session", async () => {
+  state.auth.mockResolvedValue({ ok: true, userId: ownerId, sessionVersion: 3, emailVerified: false });
+  await GET();
+  expect(state.profiles).toHaveBeenCalledExactlyOnceWith(ownerId, undefined);
 });
 
 it("rejects an invalid operator session before accessing private earnings or payout profiles", async () => {

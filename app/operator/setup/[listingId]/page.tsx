@@ -475,6 +475,7 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
   const left = [!listingDone || needsPrice, !companyDone, !payoutDone && !payoutWaiting].filter(Boolean).length;
   const publicPath = `/${status.listing.islandSlug}/${status.listing.slug}`;
   const blocked = suspended || !r.claim;
+  const showPrices = !blocked && listingDone && !editing;
   const payoutOnly = !blocked && !needsPrice && !payout && !usesStripe && !payoutDone && listingDone && listingLive && companyDone && status.business.country !== "US";
   const canOpen = status.bookingsEnabled && r.payments && !r.activation && left === 0 && !inReview;
 
@@ -482,7 +483,10 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
     <h1 className="text-2xl font-bold text-navy-700 sm:text-3xl">Finish setting up {status.listing.title}</h1>
     {!blocked && <p role="status" className="mt-2 text-navy-500">{
       companyDone && needsPrice && listingDone
-        ? "Confirm your saved prices before travelers can book. They can still ask for a price by message."
+        ? editing ? "Save your changes before confirming your prices."
+          : payoutWaiting ? "You can confirm prices now while we review your payout details. Bookings stay closed during review."
+          : inReview ? "You can confirm prices now while we review your listing. Bookings stay closed during review."
+          : "Confirm your saved prices before travelers can book. They can still ask for a price by message."
         : status.eligible
         ? "Your listing is live. Travelers can book it now."
         : left > 0
@@ -490,6 +494,7 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
           : payoutWaiting || inReview
             ? "That is everything we need from you."
             : canOpen ? "Everything is ready." : "Your details are saved. Bookings are still closed. Contact support if you need help."}</p>}
+    {showPrices && needsPrice && <a className={companyDone ? `mt-4 ${primary}` : `mt-2 inline-flex min-h-11 items-center gap-2 ${textLink}`} href="#confirm-prices">Review and confirm prices<ArrowRight size={16} aria-hidden="true" /></a>}
     {payoutOnly && <a className={`mt-4 ${primary}`} href="#payout-details">Choose how to get paid<ArrowRight size={16} aria-hidden="true" /></a>}
     {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
 
@@ -516,7 +521,7 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
             ? <Part title="Your open dates" intro="Mark the days you can take guests. Travelers can only book open dates."><Link href={`/operator/listings/${id}/calendar`} className={primary}>Open the calendar<ArrowRight size={16} aria-hidden="true" /></Link></Part>
             : <Part title="Your listing" intro={listingLive ? "Something on your listing page still needs to be corrected before it can be booked." : "Your listing is not published. Publish it from its page."}><Link href={`/operator/listings/${id}`} className={primary}>Open your listing<ArrowRight size={16} aria-hidden="true" /></Link></Part>}
 
-      {listingDone && !editing && <div className="mt-5">
+      {showPrices && <div id="confirm-prices" tabIndex={-1} className="mt-5 scroll-mt-24 rounded-xl focus-visible:outline-teal-600">
         <PriceConfirmation key={JSON.stringify([listingId, listing.priceAmount, listing.priceUnit, listing.priceCurrency])}
           listingId={listingId} listingType={listing.type} title={status.listing.title} onConfirmed={load} />
       </div>}

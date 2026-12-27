@@ -10,7 +10,7 @@ vi.mock("next/link", () => ({
 
 const pending: OnboardingFollowUp = {
   listingId: "one", title: "Sea & Sky", island: "Grenada", type: "tour", publicPath: "/grenada/sea-and-sky",
-  nextParty: "team", nextAction: "Review payout profile", reviewPath: "/admin/payout-profiles",
+  nextParty: "team", nextAction: "Review payout profile", reviewPath: "/admin/payout-profiles", ownerPriceReview: false,
   missing: ["Payout approval"], inquiries30d: 3, interests30d: 2, lastReminderAt: "2026-12-03T16:00:00Z",
   reminders: 0, reminderLimit: 3, reminderStatus: "Waiting for review",
 };
@@ -90,6 +90,31 @@ it("keeps server priority, offers review and listing links, and filters locally 
   expect(request).toHaveBeenCalledTimes(1);
   expect(request).toHaveBeenCalledWith("/api/admin/onboarding", expect.objectContaining({ cache: "no-store" }));
   expect(request.mock.calls[0][1]?.method ?? "GET").toBe("GET");
+});
+
+it("shows concurrent price reviews without changing the team task or losing the exact payout profile", async () => {
+  const listingId = "10000000-0000-4000-8000-000000000009";
+  request.mockResolvedValueOnce(Response.json({
+    ...dashboard,
+    followUps: [
+      { ...pending, listingId, ownerPriceReview: true, missing: ["Current price confirmation", "Payout review"] },
+      { ...pending, listingId: "another#fragment", title: "Other profile", missing: ["Current price confirmation"] },
+      { ...pending, listingId: "prices", title: "Owner task", nextParty: "operator", nextAction: "Confirm prices",
+        ownerPriceReview: true, reviewPath: null, missing: ["Current price confirmation"] },
+    ],
+  }));
+  await render();
+  expect(container.querySelector(`li a[href="/admin/payout-profiles#listing-${listingId}"]`)?.textContent).toContain("Review payouts");
+  expect(container.querySelectorAll('li a[href="/admin/payout-profiles"]')).toHaveLength(1);
+  expect(container.innerHTML).not.toContain("another#fragment");
+  await click("Price reviews");
+  expect(rows()).toEqual(["Sea & Sky", "Owner task"]);
+  expect(container.textContent).toContain("2 of 3 listings");
+  expect(container.textContent).toContain("The owner can confirm prices while you review payout details.");
+  expect(container.textContent).toContain("Review payout profile");
+  await click("VakayGo team");
+  expect(rows()).toEqual(["Sea & Sky", "Other profile"]);
+  expect(request).toHaveBeenCalledTimes(1);
 });
 
 it("separates loading, failures and a successful empty report on retry", async () => {

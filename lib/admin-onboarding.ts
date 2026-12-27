@@ -6,6 +6,7 @@ export type OnboardingFollowUp = {
   publicPath: string | null;
   nextParty: "operator" | "team";
   nextAction: string;
+  ownerPriceReview: boolean;
   reviewPath: "/admin/payout-profiles" | "/admin/listings?status=pending_review" | null;
   missing: string[];
   inquiries30d: number;

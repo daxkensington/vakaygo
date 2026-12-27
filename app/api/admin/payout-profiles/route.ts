@@ -24,13 +24,23 @@ export async function GET() {
               p.status, p.admin_notes, p.reviewed_at, p.revoked_at, p.updated_at, p.updated_at::text AS version,
               l.title AS listing_title, i.name AS island_name,
               u.email AS operator_email, u.name AS operator_name,
-              n.business_legal_name, n.business_country
+              n.business_legal_name, n.business_country,
+              n.suspended_at IS NOT NULL AS suspended,
+              (n.listing_id IS NOT NULL AND vakaygo_listing_claim_verified(l.id)) AS claim_verified,
+              (length(trim(n.business_legal_name))>=2 AND n.business_country ~ '^[A-Z]{2}$'
+                AND length(trim(n.business_address))>=8 AND n.authority_accepted_at IS NOT NULL
+                AND length(trim(n.representative_name))>=2) AS company_complete,
+              (n.terms_accepted_at IS NOT NULL AND n.terms_version=$1) AS terms_current,
+              vakaygo_listing_setup_valid(l.id) AS listing_valid,
+              vakaygo_listing_price_current(l.id) AS price_current
          FROM operator_payout_profiles p
          JOIN listings l ON l.id = p.listing_id
          JOIN islands i ON i.id = l.island_id
          JOIN users u ON u.id = p.operator_id
-         LEFT JOIN listing_onboarding n ON n.listing_id = p.listing_id
-        ORDER BY CASE WHEN p.status = 'pending_review' THEN 0 ELSE 1 END, p.updated_at DESC`
+         LEFT JOIN listing_onboarding n ON n.listing_id=p.listing_id
+           AND n.operator_id=p.operator_id AND l.operator_id=p.operator_id
+        ORDER BY CASE WHEN p.status = 'pending_review' THEN 0 ELSE 1 END, p.updated_at DESC`,
+      [OPERATOR_TERMS_VERSION]
     );
 
     const pendingPayouts = await sql.query(
@@ -57,6 +67,13 @@ export async function GET() {
         operatorName: p.operator_name,
         businessLegalName: p.business_legal_name,
         businessCountry: p.business_country,
+        // Keep the setup context separate from the payout decision. A previous
+        // operator's profile must not present the current owner's progress.
+        setup: p.claim_verified === true ? {
+          suspended: p.suspended === true, company: p.company_complete === true,
+          terms: p.terms_current === true, listing: p.listing_valid === true,
+          priceCurrent: p.price_current === true,
+        } : null,
         payoutMethod: p.payout_method,
         payoutCurrency: p.payout_currency,
         paypalEmail: p.paypal_email,
@@ -96,7 +113,7 @@ export async function GET() {
         payoutDestination: py.payout_destination,
         createdAt: py.created_at,
       })),
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     logger.error("Admin payout profiles GET error", error);
     return NextResponse.json({ error: "Failed to load payout profiles" }, { status: 500 });

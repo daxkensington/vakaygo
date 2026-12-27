@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, CalendarCheck, Loader2, Mail, RefreshCw, Search } from "lucide-react";
 import type { OnboardingDashboard, OnboardingFollowUp } from "@/lib/admin-onboarding";
+import { isListingId } from "@/lib/listing-interest";
 import { ReminderPreview } from "./reminder-preview";
 
 const panel = "min-w-0 rounded-2xl border border-cream-300 bg-white";
@@ -73,6 +74,9 @@ function Results({ data }: { data: OnboardingDashboard }) {
 
 function FollowUp({ item }: { item: OnboardingFollowUp }) {
   const { title, nextParty, inquiries30d, interests30d, reviewPath } = item;
+  const payoutReview = reviewPath === "/admin/payout-profiles";
+  const reviewHref = payoutReview && isListingId(item.listingId)
+    ? `/admin/payout-profiles#listing-${item.listingId}` : reviewPath;
   return <li className="grid min-w-0 gap-3 px-5 py-4 text-sm [overflow-wrap:anywhere] md:grid-cols-[1fr_1.2fr_1fr] md:gap-5">
     <div>
       <h3 className="text-base font-bold text-navy-800">{title}</h3>
@@ -90,8 +94,11 @@ function FollowUp({ item }: { item: OnboardingFollowUp }) {
       </span>
       <p className="mt-1.5 font-semibold">{item.nextAction}</p>
       {item.missing.length > 0 && <p className="mt-1 text-navy-400">{item.missing.join(" · ")}</p>}
-      {reviewPath && <Link prefetch={false} className={`${link} mt-2`} href={reviewPath}>
-        {reviewPath === "/admin/payout-profiles" ? "Review payouts" : "Review listings"}<ArrowUpRight size={14} aria-hidden="true" />
+      {payoutReview && item.ownerPriceReview && <p className="mt-2 font-medium text-teal-700">
+        The owner can confirm prices while you review payout details.
+      </p>}
+      {reviewHref && <Link prefetch={false} className={`${link} mt-2`} href={reviewHref}>
+        {payoutReview ? "Review payouts" : "Review listings"}<ArrowUpRight size={14} aria-hidden="true" />
       </Link>}
     </div>
     <div className="border-t border-cream-200 pt-3 md:border-0 md:pt-0">
@@ -112,7 +119,7 @@ function FollowUps({ items }: { items: OnboardingFollowUp[] }) {
   const [paidOnly, setPaidOnly] = useState(false);
   const query = search.trim().toLowerCase();
   const matches = items.filter(item => (!paidOnly || item.type !== "dining")
-    && (filter === "all" || item.nextParty === filter || (filter === "price" && item.nextAction === "Confirm prices")
+    && (filter === "all" || item.nextParty === filter || (filter === "price" && (item.ownerPriceReview ?? item.nextAction === "Confirm prices"))
       || (filter === "demand" && item.inquiries30d + item.interests30d > 0))
     && [item.title, item.island, item.type, item.nextAction, ...item.missing].some(field => field.toLowerCase().includes(query)));
   return <section aria-label="Follow-up queue" className={panel}>

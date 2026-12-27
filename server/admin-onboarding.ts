@@ -169,16 +169,21 @@ function followUp(row: Verified, launch: boolean, remindersEnabled: boolean): On
     listingStatus: row.status, acceptedEarlierTerms: row.previous_terms && !row.terms, suspended: row.suspended,
     payoutProfileStatus: row.payout_status, payoutProfileRevoked: row.revoked, stripeConnected: row.stripe,
   });
-  const priceReview = row.activated && action.nextParty === "operator" && action.nextAction === "Confirm prices";
-  const reminders = priceReview ? Number(row.price_reminded) : step.kind === "stage" ? row.history.filter(h => h.stage === step.stage).length : 0;
+  // Match Finish Setup. Owners can review a valid listing while the team checks payouts.
+  // Only the existing activated, price-only case uses the dedicated reminder cycle.
+  const ownerPriceReview = !row.suspended && (row.status === "active" || row.status === "pending_review")
+    && row.listing_valid && row.price_current === false;
+  const priceReminder = row.activated && action.nextParty === "operator" && action.nextAction === "Confirm prices";
+  const reminders = priceReminder ? Number(row.price_reminded) : step.kind === "stage" ? row.history.filter(h => h.stage === step.stage).length : 0;
   const reminderStatus = row.opted_out ? "Opted out" : !remindersEnabled ? "Paused" :
-    priceReview ? (row.price_reminded ? "Price reminder sent" : "Price reminder pending") :
+    priceReminder ? (row.price_reminded ? "Price reminder sent" : "Price reminder pending") :
+    step.kind === "waiting" && ownerPriceReview ? "No owner reminder during team review" :
     step.kind !== "stage" ? "No active step" : reminders >= NUDGE_MAX_PER_STAGE ? "Standard limit reached" : "Below limit";
   return {
-    listingId: row.id, title: row.title, island: row.island, type: row.type, ...action, missing,
+    listingId: row.id, title: row.title, island: row.island, type: row.type, ...action, missing, ownerPriceReview,
     publicPath: row.visible ? `/${encodeURIComponent(row.destination)}/${encodeURIComponent(row.slug)}` : null,
     inquiries30d: row.inquiries, interests30d: row.interests,
-    reminders, reminderLimit: priceReview ? 1 : NUDGE_MAX_PER_STAGE, reminderStatus,
+    reminders, reminderLimit: priceReminder ? 1 : NUDGE_MAX_PER_STAGE, reminderStatus,
     lastReminderAt: row.history[0]?.at ?? null,
   };
 }

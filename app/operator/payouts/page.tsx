@@ -47,6 +47,7 @@ type PayoutListing = {
   islandName: string | null;
   listingStatus?: string;
   claimVerified?: boolean;
+  priceAction?: "review" | "edit";
   businessLegalName?: string;
   businessCountry?: string;
   representativeName?: string;
@@ -69,6 +70,7 @@ type PayoutListing = {
     businessRegistrationNumber: string | null;
     taxDetailsConfirmedAt: string | null;
     status: string;
+    revokedAt?: string | null;
     adminNotes?: string | null;
   } | null;
 };
@@ -173,11 +175,13 @@ export default function OperatorPayoutsPage() {
   }
 
   useEffect(() => {
+    const controller = new AbortController();
     async function fetchPayouts() {
       try {
-        const res = await fetch("/api/operator/payouts");
+        const res = await fetch("/api/operator/payouts", { cache: "no-store", signal: controller.signal });
         if (!res.ok) throw new Error("Failed to load");
         const json: PayoutData = await res.json();
+        if (controller.signal.aborted) return;
         setData(json);
         const list = json.listings || [];
         const queryListingId =
@@ -191,12 +195,13 @@ export default function OperatorPayoutsPage() {
           hydrateListingForm(initial);
         }
       } catch {
-        setError("Failed to load payout data");
+        if (!controller.signal.aborted) setError("Failed to load payout data");
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }
     fetchPayouts();
+    return () => controller.abort();
   }, []);
 
   if (loading) {
@@ -231,6 +236,9 @@ export default function OperatorPayoutsPage() {
   } = data || {};
 
   const selectedListing = listingItems.find((l) => l.listingId === selectedListingId) || listingItems[0];
+  const priceAction = !savingProfile && selectedListing?.claimVerified === true && selectedListing.listingStatus === "active" &&
+    selectedListing.payoutProfile?.status === "pending_review" && selectedListing.payoutProfile.revokedAt === null
+    ? selectedListing.priceAction : undefined;
 
   async function handleSavePayoutProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -270,7 +278,7 @@ export default function OperatorPayoutsPage() {
         ? "Payout and tax details saved. New bookings are paused until we have checked the change, usually within two business days."
         : "Payout and tax details saved. We check them, usually within two business days.");
       setAccountNumber("");
-      const refreshed = await fetch("/api/operator/payouts");
+      const refreshed = await fetch("/api/operator/payouts", { cache: "no-store" });
       if (refreshed.ok) {
         const refreshedJson: PayoutData = await refreshed.json();
         setData(refreshedJson);
@@ -478,6 +486,20 @@ export default function OperatorPayoutsPage() {
                 </select>
               </div>
             </div>
+
+            {(priceAction === "review" || priceAction === "edit") && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-4 text-sm text-navy-700">
+                <p className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
+                  While we review payout details for <strong>{selectedListing.listingTitle}</strong>, you can{" "}
+                  {priceAction === "edit" ? "save a price and unit, then confirm your prices." : "confirm your saved prices."}
+                  {" "}Bookings stay closed until all checks pass.
+                </p>
+                <Link href={`/operator/listings/${encodeURIComponent(selectedListing.listingId)}#${priceAction === "edit" ? "edit-price" : "confirm-prices"}`}
+                  className="inline-flex min-h-11 items-center rounded-xl bg-teal-700 px-4 py-2 font-semibold text-white hover:bg-teal-800">
+                  {priceAction === "edit" ? "Edit price and unit" : "Review saved prices"}
+                </Link>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
