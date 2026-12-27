@@ -117,7 +117,9 @@ it("guides a reminder visitor to save price edits before confirming a fresh snap
     submit.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
   expect(request.mock.calls[2][1]?.method).toBe("PATCH");
-  expect(JSON.parse(String(request.mock.calls[2][1]?.body)).priceAmount).toBe(88.37);
+  expect(JSON.parse(String(request.mock.calls[2][1]?.body))).toMatchObject({
+    priceAmount: 88.37, expectedPrice: { amount: 52.75, currency: "CAD", unit: "trip" },
+  });
   expect(request.mock.calls[3][0]).toBe(endpoint);
   expect(request).toHaveBeenCalledTimes(4);
   expect(document.activeElement?.id).toBe("confirm-prices");

@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { CATEGORY_RATES } from "@/lib/pricing";
 import { CANCELLATION_POLICIES } from "@/lib/cancellation";
-import { BOOKABLE_PRICE_UNITS, bookingFieldGaps, isBookablePriceUnit, priceUnitLabel } from "@/lib/listing-price-units";
+import { BOOKABLE_PRICE_UNITS, bookingFieldGaps, expectedListingPrice, isBookablePriceUnit, priceUnitLabel } from "@/lib/listing-price-units";
 import Link from "next/link";
 import PhotoUploader from "@/components/operator/photo-uploader";
 import { AIDescriptionButton } from "@/components/operator/ai-description-button";
@@ -194,6 +194,7 @@ export default function EditListingPage() {
           description,
           address,
           parish,
+          expectedPrice: expectedListingPrice(listing),
           priceAmount: price ? parseFloat(price) : null,
           priceUnit,
           status,

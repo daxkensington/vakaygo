@@ -12,7 +12,7 @@ import { isPerBookingUnit } from "@/lib/booking-quantity";
 import { CANCELLATION_POLICIES, cancellationPolicyKey } from "@/lib/cancellation";
 import { signInHref } from "@/lib/claim-return";
 import { COUNTRIES } from "@/lib/countries";
-import { isBookablePriceUnit, priceUnitLabel, priceUnitsForType } from "@/lib/listing-price-units";
+import { expectedListingPrice, isBookablePriceUnit, priceUnitLabel, priceUnitsForType } from "@/lib/listing-price-units";
 import type { ListingGaps } from "@/lib/onboarding-nudges";
 import { PAYOUT_CURRENCY_OPTIONS } from "@/lib/payout-options";
 import { CATEGORY_RATES } from "@/lib/pricing";
@@ -135,6 +135,7 @@ function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingI
   return <form className="space-y-4" onSubmit={event => {
     event.preventDefault();
     void save(() => send(`/api/listings/${encodeURIComponent(listingId)}/update`, "PATCH", {
+      expectedPrice: expectedListingPrice(listing),
       priceAmount: Number(price), priceUnit: unit, maxGuests: Number(guests), ...(askPolicy ? { cancellationPolicy: policy } : {}),
     }));
   }}>

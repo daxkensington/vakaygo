@@ -3,6 +3,7 @@ import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import { listings, users } from "@/drizzle/schema";
 import { eq, and, sql } from "drizzle-orm";
+import { z } from "zod";
 import { requireOperator } from "@/server/admin-auth";
 
 import { logger } from "@/lib/logger";
@@ -14,6 +15,11 @@ const POLICIES = ["flexible", "moderate", "strict", "non_refundable"];
 /** The price column holds at most 99,999,999.99. */
 const MAX_PRICE = 99_999_999.99;
 const MAX_GUESTS = 10_000;
+const priceSnapshot = z.strictObject({
+  amount: z.number().min(-MAX_PRICE).max(MAX_PRICE).nullable(),
+  currency: z.string().max(8).nullable(),
+  unit: z.string().max(32).nullable(),
+});
 
 export async function PATCH(
   request: Request,
@@ -118,19 +124,38 @@ export async function PATCH(
       updateData.maxGuests = body.maxGuests;
     }
 
+    // Both forms include the original rate even on edits to unrelated fields.
+    // Compare at the write so another tab cannot overwrite a more recent rate.
+    let samePrice;
+    if ("priceAmount" in updateData || "priceUnit" in updateData) {
+      const expected = priceSnapshot.safeParse(body.expectedPrice);
+      if (!expected.success) {
+        return NextResponse.json({ error: "Reload this page to review the saved price before editing." }, { status: 409 });
+      }
+      const { amount, currency, unit } = expected.data;
+      samePrice = sql<boolean>`${listings.priceAmount} is not distinct from ${amount}::numeric
+        and ${listings.priceCurrency} is not distinct from ${currency}::text
+        and ${listings.priceUnit} is not distinct from ${unit}::text`;
+    }
     const unchanged = and(
       eq(listings.id, listing.id),
+      samePrice,
       role === "admin" ? undefined : eq(listings.operatorId, auth.userId),
       eq(listings.status, listing.status),
       // Recheck the authenticated proof at the write, including admin edits.
       sql<boolean>`exists (select 1 from ${users} where ${users.id}=${auth.userId}::uuid and ${users.sessionVersion}=${auth.sessionVersion} and ${users.role}=${role} and ${users.emailVerified}=true)`,
     );
     const save = db.update(listings).set(updateData).where(unchanged).returning({ id: listings.id });
-    // The calendar follows a new group size, in the same transaction and before the old size is overwritten.
+    // Lock the row before changing calendar capacity so the original rate
+    // cannot change between the calendar and listing writes in this batch.
     const [updated] = typeof body.maxGuests === "number"
-      ? (await db.batch([spotsFollowGroupSize(db, listing.id, body.maxGuests, unchanged), save]))[1]
+      ? (await db.batch([
+        db.select({ id: listings.id }).from(listings).where(eq(listings.id, listing.id)).for("update"),
+        spotsFollowGroupSize(db, listing.id, body.maxGuests, unchanged),
+        save,
+      ]))[2]
       : await save;
-    if (!updated) return NextResponse.json({ error: "This listing or account changed. Reload it before saving." }, { status: 409 });
+    if (!updated) return NextResponse.json({ error: "This listing or account changed. Reload the page and review the saved price before saving again." }, { status: 409 });
     await revalidateListing(listing.id);
 
     return NextResponse.json({ success: true });
