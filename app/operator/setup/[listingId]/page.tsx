@@ -189,14 +189,76 @@ function ListingOnFile({ id, listing, waiting, onChange }: { id: string; listing
   </section>;
 }
 
+function CompanyPrefill({ listingId, onFill }: { listingId: string; onFill: (company: Business) => void }) {
+  const url = `/api/operator/onboarding/${encodeURIComponent(listingId)}/company-details`;
+  const [sources, setSources] = useState<{ id: string; title: string }[]>([]);
+  const [source, setSource] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    request.current = controller;
+    void fetch(url, { cache: "no-store", signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        if (!controller.signal.aborted && Array.isArray(data?.sources)) setSources(data.sources);
+      })
+      .catch(() => { /* Optional shortcut. Manual setup stays available. */ });
+    return () => controller.abort();
+  }, [url]);
+  if (!sources.length) return null;
+  const selected = sources.length === 1 ? sources[0].id : source;
+  async function fill() {
+    const signal = request.current?.signal;
+    setLoading(true); setFailed(false);
+    try {
+      const response = await fetch(`${url}?source=${encodeURIComponent(selected)}`, { cache: "no-store", signal });
+      const data = response.ok && await response.json();
+      if (!data?.business) throw new Error();
+      if (!signal?.aborted) onFill(data.business);
+    } catch {
+      if (!signal?.aborted) setFailed(true);
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }
+  return <div className="space-y-2 rounded-xl bg-cream-50 p-4 text-sm text-navy-600">
+    {sources.length === 1
+      ? <p className="break-words">Same company as <strong>{sources[0].title}</strong>?</p>
+      : <label className={label}>Reuse company details from another listing
+        <select value={source} disabled={loading} onChange={event => { setSource(event.target.value); setFailed(false); }} className={field}>
+          <option value="">Choose a listing</option>
+          {sources.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
+        </select>
+      </label>}
+    <button type="button" disabled={loading || !selected} onClick={fill}
+      className="min-h-11 rounded-xl border border-gold-700 bg-white px-4 py-2 font-semibold text-gold-700 disabled:opacity-50">
+      {loading ? "Loading details…" : "Fill empty company fields"}
+    </button>
+    {failed && <p role="alert" className="text-red-700">We couldn’t load those details. Try again or enter them below.</p>}
+  </div>;
+}
+
 function BusinessForm({ listingId, status, onSaved }: { listingId: string; status: Status; onSaved: () => Promise<unknown> }) {
   const onlyAgreement = status.requirements.business && status.requirements.representative;
   const [business, setBusiness] = useState<Business>(status.business);
+  const [filled, setFilled] = useState(false);
   const [authority, setAuthority] = useState(status.requirements.representative);
   // Remembers which version was ticked, so a version published meanwhile is never accepted unseen.
   const [acceptedVersion, setAcceptedVersion] = useState<string | null>(null);
   const { saving, error, save } = useSave(onSaved);
   const set = (key: keyof Business) => (event: { target: { value: string } }) => setBusiness({ ...business, [key]: event.target.value });
+  function fillEmpty(company: Business) {
+    // Keep edits made while the details were being fetched.
+    setBusiness(current => ({
+      legalName: current.legalName.trim() ? current.legalName : company.legalName,
+      country: current.country || company.country,
+      address: current.address.trim() ? current.address : company.address,
+      representativeName: current.representativeName.trim() ? current.representativeName : company.representativeName,
+    }));
+    setAuthority(false); setAcceptedVersion(null); setFilled(true);
+  }
   return <form className="space-y-4" onSubmit={event => {
     event.preventDefault();
     void save(async () => {
@@ -210,6 +272,9 @@ function BusinessForm({ listingId, status, onSaved }: { listingId: string; statu
     {onlyAgreement
       ? <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">{business.legalName}, {business.address}. Represented by {business.representativeName}. <Link href={`/operator/onboarding/${encodeURIComponent(listingId)}#company-details`} className="font-semibold text-gold-700 underline">Change these details</Link></p>
       : <>
+        {filled
+          ? <p role="status" className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">Empty fields filled. Review the company details below, then confirm your authority and accept the terms before saving.</p>
+          : !saving && Object.values(business).some(value => !value.trim()) && <CompanyPrefill listingId={listingId} onFill={fillEmpty} />}
         <label className={label}>Legal company name<input required minLength={2} maxLength={200} autoComplete="organization" value={business.legalName} onChange={set("legalName")} className={field} /></label>
         <label className={label}>Country or territory where it is registered<select required value={business.country} onChange={set("country")} className={field}><option value="">Select country or territory</option>{COUNTRIES.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}</select></label>
         {business.country === "US" && <UnitedStatesNotice />}
@@ -405,7 +470,7 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
 
       {companyDone
         ? <Done>Company details and terms are done.</Done>
-        : <Part title={r.business && r.representative ? "The operator terms" : "Your company"} intro={r.business && r.representative && status.acceptedTermsVersion ? "The terms were updated after you accepted them, so we need your OK on the new version." : undefined}><BusinessForm listingId={listingId} status={status} onSaved={load} /></Part>}
+        : <Part title={r.business && r.representative ? "The operator terms" : "Your company"} intro={r.business && r.representative && status.acceptedTermsVersion ? "The terms were updated after you accepted them, so we need your OK on the new version." : undefined}><BusinessForm key={listingId} listingId={listingId} status={status} onSaved={load} /></Part>}
 
       {payoutDone
         ? <Done>Payout details are approved.</Done>
