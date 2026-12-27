@@ -756,6 +756,8 @@ export const waitlist = pgTable("waitlist", {
   businessName: varchar("business_name", { length: 256 }),
   island: varchar("island", { length: 128 }),
   source: varchar("source", { length: 64 }),
+  // Owner-confirmed pilot information only. Never a live listing or a booking rate.
+  operatorProfile: json("operator_profile"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

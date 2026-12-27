@@ -51,10 +51,10 @@ export default function PhuketRequests() {
   return <main className="mx-auto max-w-5xl space-y-5 text-navy-700">
     <Link href="/admin/onboarding" className={link}>← Business onboarding</Link>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-3xl font-bold">Phuket setup requests</h1>
+      <h1 className="text-3xl font-bold">Phuket registrations</h1>
       <button type="button" className={button} onClick={() => refresh(0)}>Refresh from start</button>
     </div>
-    <p>These businesses requested setup help. Check for previous replies and opt-outs before following up. The form sends no email and creates no listing.</p>
+    <p>Operators can prepare a service online. Profiles are private and still need ownership and booking checks. No manual welcome message is needed.</p>
     <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
       <Link className={link} href="/for-businesses/phuket?via=partner&lang=th" lang="th">แบบฟอร์มสำหรับพันธมิตร</Link>
       <Link className={link} href="/for-businesses/phuket?via=partner&lang=en">English partner form</Link>
@@ -63,13 +63,21 @@ export default function PhuketRequests() {
     {!page && !error && <p role="status">Loading requests…</p>}
     {page && <>
       <p role="status" className="rounded-xl bg-cream-100 p-4 text-sm">Phuket time at last refresh · {page.localTime} · {page.open ? "Follow-up window open." : "Contact details hidden."} Weekdays 09:00–17:00 local time.</p>
-      {!page.requests.length && <p>No requests to review on this page.</p>}
+      {!page.requests.length && <p>No registrations on this page.</p>}
       <ul className="divide-y divide-cream-300 rounded-2xl bg-white">
         {page.requests.map(item => <li key={item.id} className="flex flex-wrap justify-between gap-2 p-5 [overflow-wrap:anywhere]">
           <div className="min-w-0">
             <h2 className="font-bold">{item.business}</h2>
             <p className="text-sm capitalize">{item.service} · {item.language === "th" ? "Thai" : "English"} · {item.source}</p>
             <time className="text-sm text-navy-500" dateTime={item.createdAt}>{date.format(new Date(item.createdAt))} Phuket</time>
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-teal-800">{item.stage === "complete" ? "Rate and capacity supplied" : item.stage === "partial" ? "Partial profile" : "Interest only"}</p>
+            {page.open && item.profile && <>
+              <p>{item.profile.title}</p>
+              {item.profile.priceTHB !== undefined && <p>THB {item.profile.priceTHB.toFixed(2)} per {item.profile.unit}</p>}
+              {item.profile.capacity && <p>Capacity · {item.profile.capacity}</p>}
+            </>}
           </div>
           {page.open && item.contact && <div className="min-w-0"><p>{item.contact.name}</p><p className="select-all">{item.contact.email}</p></div>}
         </li>)}
