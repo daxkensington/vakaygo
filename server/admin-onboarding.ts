@@ -36,6 +36,7 @@ type Verified = {
   visible: boolean; bookable: boolean; available: boolean; paid_supported: boolean; custom_pricing: boolean;
   status: string; suspended: boolean; us_registered: boolean;
   company: boolean; representative: boolean; terms: boolean; previous_terms: boolean;
+  price_current: boolean; price_reminded: boolean;
   listing_valid: boolean; open_dates: boolean; price: number | null; unit: string | null;
   guests: number | null; policy: string | null;
   stripe: boolean; payments: boolean; activated: boolean; payout_status: OnboardingSnapshot["payoutProfileStatus"];
@@ -68,6 +69,12 @@ export function onboardingSnapshot(launch: boolean) {
         n.terms_accepted_at IS NOT NULL AND n.terms_version=${OPERATOR_TERMS_VERSION} AS terms,
         n.terms_accepted_at IS NOT NULL AND length(trim(n.terms_version))>0 AS previous_terms,
         vakaygo_listing_setup_valid(listings.id) AS listing_valid,
+        vakaygo_listing_price_current(listings.id) AS price_current,
+        EXISTS(SELECT 1 FROM operator_onboarding_nudges h
+          WHERE h.listing_id=listings.id AND h.operator_id=n.operator_id
+            AND h.price_cycle_id=coalesce((SELECT c.id FROM listing_price_confirmations c
+               WHERE c.listing_id=listings.id AND c.operator_id=n.operator_id
+               ORDER BY c.confirmed_at DESC,c.id DESC LIMIT 1),listings.id)) AS price_reminded,
         vakaygo_onboarding_complete(listings.id) AS ready_to_activate,
         listings.price_amount AS price, listings.price_unit AS unit, listings.max_guests AS guests,
         listings.cancellation_policy AS policy,
@@ -129,6 +136,7 @@ function nextAction(row: Verified, launch: boolean, missing: string[]): Action {
   }
   if (!launch) return team("Check booking launch settings");
   if (!row.ready_to_activate) return team("Check eligibility and payment verification");
+  if (!row.price_current) return owner("Confirm prices");
   if (!row.activated) return owner("Open bookings");
   if (row.bookable && !row.available) {
     missing.push("Available dates in next 30 days");
@@ -150,6 +158,7 @@ function followUp(row: Verified, launch: boolean, remindersEnabled: boolean): On
     if (!row.open_dates) gaps.push("Open dates");
     missing.push(...(gaps.length ? gaps : ["Listing rules"]));
   }
+  if (row.listing_valid && !row.price_current) missing.push("Current price confirmation");
   if (!row.payments) missing.push(row.stripe ? "Stripe verification" :
     row.payout_status === "pending_review" && !row.revoked ? "Payout review" : "Payout and tax details");
   const action = nextAction(row, launch, missing);
@@ -160,14 +169,16 @@ function followUp(row: Verified, launch: boolean, remindersEnabled: boolean): On
     listingStatus: row.status, acceptedEarlierTerms: row.previous_terms && !row.terms, suspended: row.suspended,
     payoutProfileStatus: row.payout_status, payoutProfileRevoked: row.revoked, stripeConnected: row.stripe,
   });
-  const reminders = step.kind === "stage" ? row.history.filter(h => h.stage === step.stage).length : 0;
+  const priceReview = row.activated && action.nextParty === "operator" && action.nextAction === "Confirm prices";
+  const reminders = priceReview ? Number(row.price_reminded) : step.kind === "stage" ? row.history.filter(h => h.stage === step.stage).length : 0;
   const reminderStatus = row.opted_out ? "Opted out" : !remindersEnabled ? "Paused" :
+    priceReview ? (row.price_reminded ? "Price reminder sent" : "Price reminder pending") :
     step.kind !== "stage" ? "No active step" : reminders >= NUDGE_MAX_PER_STAGE ? "Standard limit reached" : "Below limit";
   return {
     listingId: row.id, title: row.title, island: row.island, type: row.type, ...action, missing,
     publicPath: row.visible ? `/${encodeURIComponent(row.destination)}/${encodeURIComponent(row.slug)}` : null,
     inquiries30d: row.inquiries, interests30d: row.interests,
-    reminders, reminderLimit: NUDGE_MAX_PER_STAGE, reminderStatus,
+    reminders, reminderLimit: priceReview ? 1 : NUDGE_MAX_PER_STAGE, reminderStatus,
     lastReminderAt: row.history[0]?.at ?? null,
   };
 }
