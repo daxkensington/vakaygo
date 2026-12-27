@@ -67,6 +67,42 @@ it("exports each recorded currency and marks missing earnings instead of inventi
 const profile = { id: "p", payoutMethod: "wise", payoutCurrency: "USD", wiseRecipientEmail: "owner@example.invalid", bankAccountHolder: "Synthetic Ltd", taxCountry: "GD", taxId: "TAX-1", taxDetailsConfirmedAt: "2099-01-01T00:00:00Z" };
 const withProfile = (over: Record<string, unknown>) => ({ ...data, listings: [{ listingId: "listing", listingTitle: "Synthetic tour", islandName: "Grenada", businessLegalName: "Synthetic Ltd", businessCountry: "GD", payoutProfile: { ...profile, ...over } }] });
 
+const pending = {
+  ...withProfile({ status: "pending_review", revokedAt: null }).listings[0],
+  listingStatus: "active", claimVerified: true, priceAction: "review",
+};
+const priceLink = () => container.querySelector<HTMLAnchorElement>('a[href*="#confirm-prices"],a[href*="#edit-price"]');
+
+it("uses only the selected owner's price action without requesting or submitting another form", async () => {
+  await render({ ...data, listings: [
+    pending, { ...pending, listingId: "second", listingTitle: "Other tour", priceAction: "edit" },
+    { ...pending, listingId: "confirmed", priceAction: undefined },
+  ] });
+  expect(priceLink()?.getAttribute("href")).toBe("/operator/listings/listing#confirm-prices");
+  expect(priceLink()?.textContent).toBe("Review saved prices");
+  expect(container.textContent).toContain("Bookings stay closed until all checks pass");
+  const picker = container.querySelector("form select") as HTMLSelectElement;
+  const select = (value: string) => act(async () => {
+    picker.value = value;
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await select("second");
+  expect(priceLink()?.getAttribute("href")).toBe("/operator/listings/second#edit-price");
+  expect(priceLink()?.textContent).toBe("Edit price and unit");
+  await select("confirmed");
+  expect(priceLink()).toBeNull();
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith("/api/operator/payouts", expect.objectContaining({ cache: "no-store" }));
+});
+
+it.each([
+  { claimVerified: false }, { listingStatus: "paused" }, { priceAction: undefined }, { priceAction: "unknown" },
+  { payoutProfile: { ...pending.payoutProfile, revokedAt: "2026-12-01" } },
+  { payoutProfile: { ...pending.payoutProfile, status: "verified" } }, { payoutProfile: null },
+])("omits a price shortcut without a current pending review and valid action %#", async patch => {
+  await render({ ...data, listings: [{ ...pending, ...patch }] });
+  expect(priceLink()).toBeNull();
+});
+
 it("shows why details were sent back", async () => {
   await render(withProfile({ status: "rejected", adminNotes: "The account name is not the company's." }));
   expect(container.querySelector('form [role="alert"]')?.textContent).toContain("Our team wrote: The account name is not the company's.");
@@ -77,9 +113,11 @@ it("says before and after saving that a change to approved details pauses new bo
   const form = container.querySelector("form")!;
   expect(form.textContent).toContain("Saving a change pauses new bookings until we have checked it"); expect(form.textContent).not.toContain("internal");
   await act(async () => Array.from(form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(box => box.required)!.click());
-  fetchMock.mockImplementation(async () => new Response(JSON.stringify(withProfile({ status: "pending_review" }))));
+  fetchMock.mockImplementation(async () => Response.json({ ...data, listings: [pending] }));
   await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
   expect(container.textContent).toContain("New bookings are paused until we have checked the change");
+  expect(priceLink()?.getAttribute("href")).toBe("/operator/listings/listing#confirm-prices");
+  expect(fetchMock.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["GET", "PUT", "GET"]);
 });
 
 it("saves Wise details with a tax number and no bank fields", async () => {

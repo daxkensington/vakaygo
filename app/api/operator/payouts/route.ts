@@ -99,7 +99,7 @@ export async function GET() {
 
     let operatorListings: Awaited<ReturnType<typeof getOperatorPayoutListings>> = [];
     try {
-      operatorListings = await getOperatorPayoutListings(userId);
+      operatorListings = await getOperatorPayoutListings(userId, __auth.emailVerified ? __auth.sessionVersion : undefined);
     } catch {
       operatorListings = [];
     }

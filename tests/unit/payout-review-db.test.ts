@@ -16,7 +16,7 @@ vi.mock("@/server/stripe", () => ({ createConnectAccount: vi.fn(), createAccount
 import { GET, PATCH } from "@/app/api/admin/payout-profiles/route";
 import { getOnboardingStatus } from "@/server/business-onboarding";
 import { runOnboardingNudges } from "@/server/onboarding-nudges";
-import { upsertOperatorPayoutProfile } from "@/server/payout-profiles";
+import { getOperatorPayoutListings, upsertOperatorPayoutProfile } from "@/server/payout-profiles";
 
 const enabled = process.env.VAKAYGO_TERMS_DB_TESTS === "true";
 const ownerId = randomUUID(), adminId = randomUUID(), listingId = randomUUID(), secondListingId = randomUUID();
@@ -70,6 +70,9 @@ describe.skipIf(!enabled).sequential("payout details from the owner to a decisio
     await upsertOperatorPayoutProfile(ownerId, details);
     expect((await mails()).map(mail => mail.to)).toEqual(["support@vakaygo.com"]);
     const before = await onScreen();
+    expect(before).toMatchObject({ setup: {
+      suspended: false, company: true, terms: true, listing: true, priceCurrent: true,
+    } });
     await upsertOperatorPayoutProfile(ownerId, { ...details, wiseRecipientEmail: "second@example.invalid" });
     const sent = await mails();
     expect(sent.map(mail => mail.to)).toEqual(["support@vakaygo.com", `${ownerId}@example.invalid`]);
@@ -78,6 +81,25 @@ describe.skipIf(!enabled).sequential("payout details from the owner to a decisio
     // The reviewer still has the first details on screen.
     expect((await decide({ profileId: before.id, version: before.version, decision: "verified" })).status).toBe(409);
     expect((await onScreen()).status).toBe("pending_review"); expect(state.later).toHaveLength(0);
+  });
+
+  it("allows an owner to review a changed price while payout approval and checkout stay pending", async () => {
+    const [owner] = await db!`SELECT session_version FROM users WHERE id=${ownerId}`;
+    const hint = async (version: number) => (await getOperatorPayoutListings(ownerId, version))
+      .find(row => row.listingId === listingId)?.priceAction;
+    const before = await onScreen();
+    await db!`UPDATE listings SET price_amount=101 WHERE id=${listingId}`;
+    expect(await onScreen()).toMatchObject({ status: "pending_review", setup: { listing: true, priceCurrent: false } });
+    // New destinations are private by default. Show the shortcut only in an active market.
+    expect(await hint(owner.session_version)).toBeUndefined();
+    await db!`UPDATE islands SET is_active=true WHERE id=${islandId}`;
+    expect(await hint(owner.session_version)).toBe("review");
+    expect(await hint(owner.session_version + 1)).toBeUndefined();
+    await db!`SELECT vakaygo_confirm_listing_price(id,operator_id,price_version) FROM listings WHERE id=${listingId}`;
+    expect(await hint(owner.session_version)).toBeUndefined();
+    expect(await onScreen()).toMatchObject({ version: before.version, status: "pending_review", setup: { priceCurrent: true } });
+    expect(await db!`SELECT vakaygo_listing_bookable(${listingId}::uuid) AS bookable`).toEqual([{ bookable: false }]);
+    expect(state.later).toHaveLength(0);
   });
 
   it("sends the details back with the reason, which the owner then sees on the setup page", async () => {
@@ -90,7 +112,9 @@ describe.skipIf(!enabled).sequential("payout details from the owner to a decisio
   it("opens the listing on approval and says so only because it can really be booked", async () => {
     await upsertOperatorPayoutProfile(ownerId, details); await mails();
     expect((await getOnboardingStatus(listingId, ownerId)).payoutProfile).toMatchObject({ status: "pending_review", note: null });
-    const { id, version } = await onScreen();
+    const view = await onScreen();
+    expect(view).toMatchObject({ status: "pending_review", setup: { listing: true, priceCurrent: true } });
+    const { id, version } = view;
     expect(await (await decide({ profileId: id, version, decision: "verified" })).json()).toMatchObject({ success: true, listingActivated: true });
     expect(await db!`SELECT vakaygo_listing_bookable(${listingId}::uuid) AS bookable`).toEqual([{ bookable: true }]);
     expect((await mails())[0]).toMatchObject({ to: `${ownerId}@example.invalid`, subject: "Payout review tour is open for bookings" });

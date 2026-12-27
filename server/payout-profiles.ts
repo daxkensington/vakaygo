@@ -1,5 +1,6 @@
 import { neon } from "@neondatabase/serverless";
 import { isCountryCode } from "@/lib/countries";
+import { BOOKABLE_PRICE_UNITS } from "@/lib/listing-price-units";
 import { expireListingPendingCheckouts } from "@/server/booking-checkout-safety";
 import { revalidateListing } from "@/lib/revalidate-listing";
 import { logger } from "@/lib/logger";
@@ -194,7 +195,19 @@ export function validatePayoutProfileInput(input: unknown) {
   };
 }
 
-export async function getOperatorPayoutListings(operatorId: string) {
+export async function getOperatorPayoutListings(operatorId: string, sessionVersion?: number) {
+  // Only the payouts dashboard requests a price action. Keep profile saves and
+  // other readers independent of the price check, and never return the rates.
+  const withPrices = typeof sessionVersion === "number" && Number.isSafeInteger(sessionVersion) && sessionVersion >= 0;
+  const priceAction = withPrices ? `CASE WHEN p.status='pending_review' AND p.revoked_at IS NULL
+            AND n.listing_id IS NOT NULL AND n.suspended_at IS NULL AND n.stripe_account_id IS NULL
+            AND l.status='active' AND i.is_active AND l.price_currency ~ '^[A-Z]{3}$'
+            AND EXISTS (SELECT 1 FROM users u WHERE u.id=l.operator_id AND u.session_version=$2
+              AND u.email_verified AND u.role IN ('operator','admin'))
+            AND NOT vakaygo_listing_price_current(l.id)
+            THEN CASE WHEN l.price_amount>0 AND l.price_amount<>'NaN'::numeric AND l.price_unit=ANY($3::text[])
+              THEN 'review' ELSE 'edit' END
+            END AS price_action,` : "";
   const rows = await query<{
     listing_id: string;
     listing_title: string;
@@ -205,6 +218,7 @@ export async function getOperatorPayoutListings(operatorId: string) {
     representative_name: string | null;
     stripe_account_id: string | null;
     claim_verified: boolean;
+    price_action?: "edit" | "review" | null;
     profile_id: string | null;
     payout_method: PayoutMethod | null;
     payout_currency: PayoutCurrency | null;
@@ -232,6 +246,7 @@ export async function getOperatorPayoutListings(operatorId: string) {
     `SELECT l.id AS listing_id, l.title AS listing_title, i.name AS island_name, l.status AS listing_status,
             n.business_legal_name, n.business_country, n.representative_name, n.stripe_account_id,
             vakaygo_listing_claim_verified(l.id) AS claim_verified,
+            ${priceAction}
             p.id AS profile_id, p.payout_method, p.payout_currency,
             p.paypal_email, p.wise_recipient_email, p.wise_account_id,
             p.bank_name, p.bank_country, coalesce(p.bank_account_holder, p.w8ben_beneficial_owner) AS account_holder, p.bank_account_number,
@@ -245,7 +260,7 @@ export async function getOperatorPayoutListings(operatorId: string) {
        LEFT JOIN operator_payout_profiles p ON p.listing_id = l.id AND p.operator_id = l.operator_id
       WHERE l.operator_id = $1
       ORDER BY l.created_at DESC`,
-    [operatorId]
+    withPrices ? [operatorId, sessionVersion, BOOKABLE_PRICE_UNITS] : [operatorId]
   );
 
   return rows.map((row) => ({
@@ -254,6 +269,7 @@ export async function getOperatorPayoutListings(operatorId: string) {
     islandName: row.island_name,
     listingStatus: row.listing_status,
     claimVerified: row.claim_verified === true,
+    ...(row.claim_verified && row.price_action ? { priceAction: row.price_action } : {}),
     businessLegalName: row.business_legal_name || "",
     businessCountry: row.business_country || "",
     representativeName: row.representative_name || "",

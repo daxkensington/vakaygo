@@ -80,9 +80,38 @@ it.each([true, false])("identifies an otherwise ready listing waiting on owner p
     history: [{ stage: "price_confirmation", at: "2026-01-01T12:00:00Z" }],
   })]), true);
   expect(report).toMatchObject({ bookablePaid: 0, followUps: [{
-    nextParty: "operator", nextAction: "Confirm prices", missing: ["Current price confirmation"],
+    nextParty: "operator", nextAction: "Confirm prices", ownerPriceReview: true, missing: ["Current price confirmation"],
     reminderLimit: 1, reminders: Number(sent), reminderStatus: sent ? "Price reminder sent" : "Price reminder pending",
   }] });
+});
+
+it("marks price review independently of pending payout review, without adding a price reminder or exposing rates", () => {
+  const data = summarizeOnboarding(snapshot([listing("review", {
+    activated: false, payments: false, payout_status: "pending_review", ready_to_activate: false,
+    price_current: false, price: 723.45, price_reminded: true, bookable: false, available: false,
+  })]), true);
+  expect(data).toMatchObject({ verifiedListings: 1, incomplete: 1, bookablePaid: 0, followUps: [{
+    nextParty: "team", nextAction: "Review payout details", reviewPath: "/admin/payout-profiles",
+    ownerPriceReview: true, missing: ["Current price confirmation", "Payout review"],
+    reminderStatus: "No owner reminder during team review", reminders: 0,
+  }] });
+  expect(JSON.stringify(data)).not.toContain("723.45");
+});
+
+it.each([
+  { status: "active", expected: true },
+  { status: "pending_review", expected: true },
+  { status: "draft", expected: false },
+  { status: "paused", expected: false },
+  { suspended: true, expected: false },
+  { price_current: true, expected: false },
+  { listing_valid: false, price: null, expected: false },
+])("limits concurrent price review to valid owner setup tasks (%j)", ({ expected, ...changes }) => {
+  const report = summarizeOnboarding(snapshot([listing("price", {
+    activated: false, payments: false, payout_status: "pending_review", ready_to_activate: false,
+    price_current: false, bookable: false, available: false, ...changes,
+  })]), true);
+  expect(report.followUps[0].ownerPriceReview).toBe(expected);
 });
 
 it("separates pricing rules, launch and date constraints from activation", () => {
