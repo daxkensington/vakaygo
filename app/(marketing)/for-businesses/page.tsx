@@ -4,6 +4,7 @@ import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
 import { ClaimFinder } from "@/components/business/claim-finder";
 import { OperatorGuide } from "@/components/operator/operator-guide";
+import { regionalMarkets, regionalSlugs, registrationLink, type RegionalMarket } from "@/lib/regional-registration";
 import { Search, BadgeCheck, PencilLine, ArrowRight } from "lucide-react";
 export const metadata: Metadata = {
   title: { absolute: "Claim Your Business Listing for Free | VakayGo" },
@@ -23,7 +24,19 @@ const faqs = [
   ["Why is my business already on VakayGo?", "Directory profiles may be created from public business information. A listing does not mean the business has partnered with VakayGo. A verified ownership claim lets the owner manage its profile; it is not a guarantee of service quality."],
   ["What if our contact changed or we want to list a new business?", "Start a business account or contact VakayGo with the listing link and the details that need review. Support may request further ownership proof. Never send passwords or verification codes, and allow time for review."],
 ];
-export default function ForBusinessesPage() {
+const registrationLabels: Record<RegionalMarket, string> = {
+  krabi: "ลงทะเบียน · กระบี่",
+  "koh-samui": "ลงทะเบียน · เกาะสมุย",
+  bangkok: "ลงทะเบียน · กรุงเทพฯ",
+  bali: "Daftar · Bali",
+  "da-nang": "Đăng ký · Đà Nẵng",
+};
+const localLink = "inline-flex min-h-11 items-center rounded-xl border border-teal-200 bg-white px-3 py-2 text-sm font-semibold text-teal-800 hover:border-teal-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700";
+
+export default async function ForBusinessesPage({ searchParams }: { searchParams: Promise<{ via?: string | string[] }> }) {
+  const { via } = await searchParams;
+  const source = via === "partner" || via === "referral" ? via : "direct";
+  const query = source === "direct" ? "" : "?via=" + source;
   return <><Header /><main className="bg-cream-50 pt-24 pb-20">
     <section className="mx-auto max-w-6xl px-6 py-12 md:py-20 grid gap-10 lg:grid-cols-2 lg:items-center">
       <div><p className="text-sm font-bold uppercase tracking-widest text-gold-700">Caribbean · Latin America · Mediterranean</p><h1 className="mt-4 text-4xl md:text-6xl font-bold leading-tight text-navy-800" style={{ fontFamily: "var(--font-display)" }}>Your business.<br />Your story.<br /><span className="text-gold-700">Your listing.</span></h1>
@@ -32,18 +45,32 @@ export default function ForBusinessesPage() {
       <ClaimFinder />
     </section>
     <section className="mx-auto max-w-6xl px-6">
-      <Link href="/for-businesses/phuket" className="flex items-center justify-between gap-4 rounded-2xl border border-teal-200 bg-teal-50 px-6 py-5 text-teal-900 hover:border-teal-500">
-        <div><h2 className="text-lg font-bold">Run a tour or transfer in Phuket?</h2>
-          <p className="mt-1 text-sm">Set up your service online in English or Thai with AI help. <span lang="th">เริ่มสร้างโปรไฟล์ธุรกิจด้วย AI</span></p></div>
-        <ArrowRight aria-hidden="true" className="shrink-0" />
-      </Link>
-      <Link href="/for-businesses/southeast-asia" className="mt-3 flex items-center justify-between gap-4 rounded-2xl border border-navy-100 bg-white px-6 py-5 text-navy-800 hover:border-teal-500">
-        <div><h2 className="text-lg font-bold">Register your business in Southeast Asia</h2>
-          <p className="mt-1 text-sm">Krabi, Koh Samui, Bangkok, Bali and Da Nang · Private registration before launch</p>
-          <p className="mt-1 text-sm text-teal-700">English · <span lang="th">ไทย</span> · <span lang="id">Bahasa Indonesia</span> · <span lang="vi">Tiếng Việt</span></p>
+      <div className="rounded-2xl border border-teal-200 bg-teal-50 text-teal-900 hover:border-teal-500">
+        <Link href={"/for-businesses/phuket" + query} className="flex items-center justify-between gap-4 rounded-xl px-5 pb-3 pt-5 sm:px-6">
+          <div><h2 className="text-lg font-bold">Run a tour or transfer in Phuket?</h2>
+            <p className="mt-1 text-sm">Join the Phuket pilot and prepare a private service profile in English or Thai with optional AI help.</p></div>
+          <ArrowRight aria-hidden="true" className="shrink-0" />
+        </Link>
+        <div className="px-5 pb-5 sm:px-6">
+          <Link href={"/for-businesses/phuket?lang=th" + (source === "direct" ? "" : "&via=" + source)}
+            lang="th" hrefLang="th" className={localLink}>ลงทะเบียนโครงการนำร่องภูเก็ต</Link>
         </div>
-        <ArrowRight aria-hidden="true" className="shrink-0" size={22} />
-      </Link>
+      </div>
+      <div className="mt-3 rounded-2xl border border-navy-100 bg-white text-navy-800 hover:border-teal-500">
+        <Link href={"/for-businesses/southeast-asia" + query} className="flex items-center justify-between gap-4 rounded-xl px-5 pb-3 pt-5 sm:px-6">
+          <div><h2 className="text-lg font-bold">Register your business in Southeast Asia</h2>
+            <p className="mt-1 text-sm">Krabi, Koh Samui, Bangkok, Bali and Da Nang · Private registration before launch</p>
+          </div>
+          <ArrowRight aria-hidden="true" className="shrink-0" size={22} />
+        </Link>
+        <nav aria-label="Early registration in your local language" className="flex flex-wrap gap-2 px-5 pb-5 sm:px-6">
+          {regionalSlugs.map(market => {
+            const { language } = regionalMarkets[market];
+            return <Link key={market} href={registrationLink(market, language, source)} prefetch={false}
+              lang={language} hrefLang={language} className={localLink}>{registrationLabels[market]}</Link>;
+          })}
+        </nav>
+      </div>
       <div className="mt-5"><OperatorGuide market="directory" language="en" /></div>
     </section>
     <section className="mx-auto max-w-6xl px-6 py-10"><h2 className="text-3xl font-bold text-navy-800">From directory listing to owner-managed profile</h2><div className="mt-8 grid gap-6 md:grid-cols-3">{steps.map((step, i) => <article key={step.title} className="rounded-2xl bg-white p-7 border border-cream-200"><step.icon className="text-gold-700" size={28} /><p className="mt-6 text-xs uppercase tracking-wider text-navy-400">Step {i + 1}</p><h3 className="mt-2 text-xl font-bold text-navy-800">{step.title}</h3><p className="mt-3 leading-relaxed text-navy-500">{step.text}</p></article>)}</div></section>

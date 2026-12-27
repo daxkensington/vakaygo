@@ -56,6 +56,8 @@ it("renders a static English page and reads Thai and partner attribution only on
   await render("?lang=th&via=partner&email=private");
   expect(container.querySelector("main")?.lang).toBe("th");
   expect(container.querySelector('[data-guide="phuket"][lang="th"]')).toBeTruthy();
+  expect(container.querySelector('a[href*="southeast-asia"]')?.getAttribute("href"))
+    .toBe("/for-businesses/southeast-asia?market=krabi&lang=th&via=partner");
   expect(container.querySelector("#pilot-form aside")).toBeNull();
   expect(container.textContent).toContain("ภูเก็ต");
   expect(container.textContent).toContain("09:00–17:00");
@@ -86,6 +88,12 @@ it("renders a static English page and reads Thai and partner attribution only on
     .toBe("https://vakaygo.com/for-businesses/phuket?via=referral&lang=th");
   expect(container.querySelector('a[href="mailto:support@vakaygo.com"]')).toBeTruthy();
   expect(container.querySelector('a[href="/privacy"]')).toBeTruthy();
+});
+
+it("leaves contact details and ambiguous sources out of the destination selector", async () => {
+  await render("?via=partner&via=referral&email=private");
+  expect(container.querySelector('a[href*="southeast-asia"]')?.getAttribute("href"))
+    .toBe("/for-businesses/southeast-asia?market=krabi&lang=en");
 });
 
 it("preserves the form during language changes, captures referrals and forwards the honeypot", async () => {

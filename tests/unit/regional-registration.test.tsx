@@ -46,6 +46,58 @@ async function submit() {
   });
 }
 
+const referral = () => container.querySelector<HTMLInputElement>("input[readonly]");
+const copyButton = () => container.querySelector<HTMLButtonElement>('button[type="button"]');
+
+it.each([
+  ["koh-samui", "en", "Koh Samui", "Referral link", "Copy link", "Link copied"],
+  ["krabi", "th", "กระบี่", "ลิงก์แนะนำโครงการ", "คัดลอกลิงก์", "คัดลอกลิงก์แล้ว"],
+  ["bali", "id", "Bali", "Tautan rujukan", "Salin tautan", "Tautan disalin"],
+  ["da-nang", "vi", "Đà Nẵng", "Liên kết giới thiệu", "Sao chép liên kết", "Đã sao chép liên kết"],
+] as const)("copies only a public %s registration link in %s after an explicit click", async (market, language, place, label, action, done) => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  await render(market, language, "partner");
+  expect(referral()).toBeNull();
+  expect(copyButton()).toBeNull();
+  fill();
+  send.mockResolvedValueOnce(Response.json({ success: true }));
+  await submit();
+  const url = `https://vakaygo.com/for-businesses/southeast-asia?market=${market}&lang=${language}&via=referral`;
+  expect(document.activeElement).toBe(container.querySelector("h2"));
+  expect(container.querySelector("h3")?.textContent).toContain(place);
+  expect(referral()?.getAttribute("aria-label")).toBe(label);
+  expect(referral()?.value).toBe(url);
+  expect(copyButton()?.textContent).toBe(action);
+  expect(writeText).not.toHaveBeenCalled();
+  await act(async () => copyButton()!.click());
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
+  expect(copyButton()?.querySelector('[aria-live="polite"]')?.textContent).toBe(done);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(send.mock.calls[0][1].body).source).toBe("partner");
+  await render("bangkok", "en");
+  expect(referral()).toBeNull();
+  expect(input("consent").checked).toBe(false);
+});
+
+it.each(["unavailable", "denied"])("selects a manual link if clipboard access is %s", async reason => {
+  const writeText = vi.fn().mockRejectedValue(new Error("Clipboard blocked"));
+  vi.stubGlobal("navigator", reason === "denied" ? { clipboard: { writeText } } : {});
+  await render("bali", "id");
+  fill();
+  send.mockResolvedValueOnce(Response.json({ success: true }));
+  await submit();
+  await act(async () => copyButton()!.click());
+  const field = referral()!;
+  expect(document.activeElement).toBe(field);
+  expect(field.selectionStart).toBe(0);
+  expect(field.selectionEnd).toBe(field.value.length);
+  expect(field.value).toBe("https://vakaygo.com/for-businesses/southeast-asia?market=bali&lang=id&via=referral");
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("salin secara manual");
+  expect(copyButton()?.textContent).toBe("Salin tautan");
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 it.each([
   ["bangkok", "th", "กรุงเทพฯ", "tour", "สถานีรถไฟฟ้า"],
   ["krabi", "th", "กระบี่", "excursion", "ฤดูกาล"],
@@ -122,8 +174,10 @@ it("retains fields on throttling or unsuccessful responses and retries without a
     .mockResolvedValueOnce(Response.json({ success: true }));
   await submit();
   expect(container.textContent).toContain("Terlalu banyak");
+  expect(referral()).toBeNull();
   await submit();
   expect(container.querySelector("ol")).toBeNull();
+  expect(copyButton()).toBeNull();
   await submit();
   expect(input("businessName").value.trim()).toBe("Local Business");
   await submit();

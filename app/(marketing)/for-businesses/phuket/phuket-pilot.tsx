@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, CarFront, CheckCircle2, Compass, Copy, MapPin, Store } from "lucide-react";
 import { PhuketBay } from "./phuket-bay";
 import { OperatorGuide } from "@/components/operator/operator-guide";
+import { registrationLink, type RegionalSource } from "@/lib/regional-registration";
 import { ServiceProfile, readProfile } from "./service-profile";
 
 const copy = {
@@ -98,15 +99,15 @@ export function PhuketPilot() {
   const [language, setLanguage] = useState<Language>("en");
   const [status, setStatus] = useState<"idle" | "pending" | "success" | "error" | "slow" | "review">("idle");
   const [drafting, setDrafting] = useState(false);
-  const source = useRef<"partner" | "referral" | "direct">("direct");
+  const [source, setSource] = useState<RegionalSource>("direct");
   const t = copy[language];
   const pending = status === "pending";
 
   useEffect(() => {
     function readQuery() {
       const params = new URLSearchParams(window.location.search);
-      const via = params.get("via");
-      source.current = via === "partner" || via === "referral" ? via : "direct";
+      const via = params.getAll("via");
+      setSource(via.length === 1 && (via[0] === "partner" || via[0] === "referral") ? via[0] : "direct");
       setLanguage(params.get("lang") === "th" ? "th" : "en");
     }
     readQuery();
@@ -141,7 +142,7 @@ export function PhuketPilot() {
       const response = await fetch("/api/operator-interest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, businessName, service, language, source: source.current, consent: true, website: read("website"), profile }),
+        body: JSON.stringify({ name, email, businessName, service, language, source, consent: true, website: read("website"), profile }),
       });
       if (response.status === 429) setStatus("slow");
       else setStatus(response.ok && (await response.json())?.success === true ? "success" : "error");
@@ -172,6 +173,11 @@ export function PhuketPilot() {
             <h1 className="text-balance text-4xl leading-tight sm:text-5xl xl:text-6xl">{t.title}</h1>
             <p className="mt-4 text-lg leading-relaxed text-navy-600">{t.intro}</p>
             <p className="mt-3 text-sm leading-relaxed text-navy-600">{t.prepare}</p>
+              <Link className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-teal-800 underline underline-offset-4"
+                prefetch={false} href={registrationLink("krabi", language, source)}>
+                {language === "th" ? "เลือกจุดหมายอื่นในเอเชียตะวันออกเฉียงใต้" : "Choose another destination in Southeast Asia"}
+                <ArrowRight size={16} aria-hidden="true" />
+              </Link>
             <div className="mt-5 hidden overflow-hidden rounded-2xl sm:block"><PhuketBay /></div>
             <div className="mt-5"><OperatorGuide market="phuket" language={language} /></div>
           </section>

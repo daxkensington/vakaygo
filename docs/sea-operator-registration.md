@@ -1,6 +1,6 @@
 # Southeast Asia business registration
 
-Use [the destination picker](https://www.vakaygo.com/for-businesses/southeast-asia) for private setup requests. It defaults to Krabi. Use a destination link when the market is already known.
+Use [the destination picker](https://vakaygo.com/for-businesses/southeast-asia) for private setup requests. It defaults to Krabi. Use a destination link when the market is already known.
 
 | Destination | Path | Local language | Local working hours |
 | --- | --- | --- | --- |
@@ -12,6 +12,8 @@ Use [the destination picker](https://www.vakaygo.com/for-businesses/southeast-as
 | Da Nang | /for-businesses/southeast-asia?market=da-nang&lang=vi | Vietnamese | Ho Chi Minh City |
 
 Use `lang=en` for English. Add `&via=partner` or `&via=referral` for that source. Keep contact details out of URLs and guide questions.
+
+The sitemap lists the two public registration pages. Applications and service drafts stay private. After registration the business can copy a referral link for its market and language. This opens a blank form for the next business, which chooses whether to register and consent.
 
 ## Follow a request
 

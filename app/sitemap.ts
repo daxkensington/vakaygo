@@ -22,6 +22,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${BASE_URL}/about`, changeFrequency: "monthly", priority: 0.7 },
     { url: `${BASE_URL}/services`, changeFrequency: "monthly", priority: 0.7 },
     { url: `${BASE_URL}/for-businesses`, changeFrequency: "monthly", priority: 0.7 },
+    { url: `${BASE_URL}/for-businesses/phuket`, changeFrequency: "monthly", priority: 0.6 },
+    { url: `${BASE_URL}/for-businesses/southeast-asia`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${BASE_URL}/for-restaurants`, changeFrequency: "monthly", priority: 0.7 },
     { url: `${BASE_URL}/terms`, changeFrequency: "yearly", priority: 0.2 },
     { url: `${BASE_URL}/privacy`, changeFrequency: "yearly", priority: 0.2 },
