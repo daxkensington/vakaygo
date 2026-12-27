@@ -10,7 +10,7 @@ import { cookies } from "next/headers";
 
 import { logger } from "@/lib/logger";
 import { getListingBookingEligibility } from "@/server/business-onboarding";
-import { expireBookingCheckout, isBookingCalendarAvailable } from "@/server/booking-checkout-safety";
+import { expireBookingCheckout, isBookingCheckoutAvailable } from "@/server/booking-checkout-safety";
 import { PAYMENT_LINK_MAX_AGE_MS } from "@/lib/booking-payment-eligibility";
 
 function checkoutReturnUrl(outcome: "paid" | "cancelled", bookingNumber: string): string {
@@ -83,12 +83,15 @@ export async function POST(request: Request) {
     const eligibility = await getListingBookingEligibility(booking.listingId, { refreshProvider: true });
     if (!eligibility.eligible || !eligibility.stripeAccountId || eligibility.operatorId !== booking.operatorId) {
       if (booking.checkoutSessionId) await expireBookingCheckout(booking.id, booking.checkoutSessionId);
+      if (eligibility.reason === "price_unconfirmed") {
+        return NextResponse.json({ error: "The business needs to confirm its price. This payment link is no longer available.", code: "PRICE_UNCONFIRMED" }, { status: 409 });
+      }
       return NextResponse.json({ error: "This business is not accepting bookings on VakayGo yet.", code: "BOOKING_UNAVAILABLE" }, { status: 409 });
     }
     const expectedPaymentMode = eligibility.paymentMode === "platform" ? "platform" : "destination";
-    if (!await isBookingCalendarAvailable(booking.id)) {
+    if (!await isBookingCheckoutAvailable(booking.id)) {
       if (booking.checkoutSessionId) await expireBookingCheckout(booking.id, booking.checkoutSessionId);
-      return NextResponse.json({ error: "The business has not made these dates available.", code: "BOOKING_UNAVAILABLE" }, { status: 409 });
+      return NextResponse.json({ error: "These dates or this price are no longer available. Review your unpaid booking before booking again.", code: "BOOKING_UNAVAILABLE" }, { status: 409 });
     }
 
     if (booking.checkoutSessionId) {
@@ -115,7 +118,7 @@ export async function POST(request: Request) {
       const currentPaymentMode = currentEligibility.paymentMode === "platform" ? "platform" : "destination";
       if (!currentEligibility.eligible || !currentEligibility.stripeAccountId || currentEligibility.operatorId !== booking.operatorId
         || currentEligibility.stripeAccountId !== booking.checkoutStripeAccountId || currentPaymentMode !== booking.paymentMode
-        || !await isBookingCalendarAvailable(booking.id)) {
+        || !await isBookingCheckoutAvailable(booking.id)) {
         return rejectReusedCheckout();
       }
       const [currentBooking] = await db.select({ id: bookings.id }).from(bookings).where(and(
@@ -124,6 +127,7 @@ export async function POST(request: Request) {
         isNull(bookings.cancellationRequestedAt), eq(bookings.checkoutSessionId, booking.checkoutSessionId),
         eq(bookings.checkoutStripeAccountId, currentEligibility.stripeAccountId), eq(bookings.paymentMode, currentPaymentMode),
         sql`vakaygo_listing_bookable(${bookings.listingId})`,
+        sql`vakaygo_booking_price_current(${bookings.id})`,
         sql`vakaygo_booking_dates_available(${bookings.listingId},${bookings.startDate},${bookings.endDate},${bookings.guestCount},${bookings.id})`,
         sql`EXISTS (SELECT 1 FROM listings current_listing JOIN listing_onboarding current_onboarding ON current_onboarding.listing_id=current_listing.id
           WHERE current_listing.id=${bookings.listingId} AND current_listing.operator_id=${bookings.operatorId}
@@ -189,7 +193,8 @@ export async function POST(request: Request) {
       checkoutSessionId: session.id, checkoutExpiresAt: new Date(session.expires_at * 1000),
       checkoutStripeAccountId: operatorStripeId,
       operatorEarningsCents, paymentMode: expectedPaymentMode, updatedAt: new Date(),
-    }).where(and(eq(bookings.id,booking.id), eq(bookings.status,"pending"), isNull(bookings.cancellationRequestedAt), sql`vakaygo_listing_bookable(${bookings.listingId})`)).returning({id:bookings.id});
+    }).where(and(eq(bookings.id,booking.id), eq(bookings.status,"pending"), isNull(bookings.cancellationRequestedAt),
+      sql`vakaygo_listing_bookable(${bookings.listingId})`, sql`vakaygo_booking_price_current(${bookings.id})`)).returning({id:bookings.id});
     if (!saved) {
       await expireBookingCheckout(booking.id, session.id);
       createdCheckout = undefined;

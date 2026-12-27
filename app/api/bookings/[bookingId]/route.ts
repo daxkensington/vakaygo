@@ -46,6 +46,7 @@ export async function GET(
         currency: bookings.currency,
         paymentMethod: bookings.paymentMethod,
         paidAt: bookings.paidAt,
+        priceCurrent: sql<boolean>`vakaygo_booking_price_current(${bookings.id})`,
         datesAvailable: sql<boolean>`vakaygo_booking_dates_available(${bookings.listingId},${bookings.startDate},${bookings.endDate},${bookings.guestCount},${bookings.id})`,
         checkoutSessionId: bookings.checkoutSessionId,
         checkoutExpiresAt: bookings.checkoutExpiresAt,
@@ -132,6 +133,7 @@ export async function PATCH(
         travelerId: bookings.travelerId,
         operatorId: bookings.operatorId,
         paymentId: bookings.paymentId,
+        priceCurrent: sql<boolean>`vakaygo_booking_price_current(${bookings.id})`,
         paidAt: bookings.paidAt,
         totalAmount: bookings.totalAmount,
         listingId: bookings.listingId,
@@ -171,6 +173,9 @@ export async function PATCH(
     if (status === "completed" && existing.status !== "confirmed") return NextResponse.json({ error: "Only confirmed bookings can be completed" }, { status: 409 });
 
     if (status === "confirmed" && existing.status !== "confirmed") {
+      if (existing.priceCurrent !== true) {
+        return NextResponse.json({ error: "This price is no longer current. Ask the traveler to start a new request.", code: "PRICE_CHANGED" }, { status: 409 });
+      }
       const eligibility = await getListingBookingEligibility(existing.listingId, { refreshProvider: true });
       if (!eligibility.eligible || eligibility.operatorId !== existing.operatorId) {
         return NextResponse.json({ error: "This business is not accepting bookings on VakayGo yet.", code: "BOOKING_UNAVAILABLE" }, { status: 409 });

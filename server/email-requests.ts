@@ -227,13 +227,14 @@ export async function sendClaimDecision(params: {
   const body = p.approved
     ? `
     <p style="color:#1C2333;margin:0 0 16px">Hi ${esc(p.contactName)},</p>
-    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">Your claim is approved: <strong>${esc(p.listingTitle)}</strong> is now yours on VakayGo.${p.openedDays ? ` We opened the next ${p.openedDays} days for bookings; block any dates you cannot take in your calendar.` : ""}</p>
-    <p style="color:#1C2333;font-weight:600;margin:0 0 8px">Three steps stand between you and your first booking:</p>
+    <p style="color:#4A4F73;margin:0 0 16px;line-height:1.6">Your claim is approved. You now manage <strong>${esc(p.listingTitle)}</strong> on VakayGo.${p.openedDays ? ` We added ${p.openedDays} days to your calendar. Block any dates when you cannot take guests.` : ""}</p>
+    <p style="color:#1C2333;font-weight:600;margin:0 0 8px">Before travelers can book, complete these steps.</p>
     <ol style="padding-left:20px;margin:0 0 16px">
       <li style="${stepStyle}">Confirm your company details and accept the operator terms (about three minutes).</li>
-      <li style="${stepStyle}">Set your price, guest capacity and cancellation policy, and check your open dates.</li>
+      <li style="${stepStyle}">Set your guest capacity and cancellation policy, review your open dates, then save and confirm your prices. Confirm again every 90 days or when prices change.</li>
       <li style="${stepStyle}">Tell us how you want to be paid: Wise, PayPal or bank transfer, or Stripe where supported.</li>
     </ol>
+    <p style="${stepStyle}">Check your setup page for the outcome of payout review and any remaining steps to open bookings.</p>
     <p style="margin:24px 0 0;text-align:center"><a href="${esc(onboardingUrl)}" style="background:#C8912E;color:white;padding:12px 24px;border-radius:12px;text-decoration:none;font-weight:600">Start onboarding</a></p>
     <p style="color:#4A4F73;margin:16px 0 0;line-height:1.6;font-size:14px">Stuck on any step? Reply to this email and a person on our team will help.</p>
     ${p.adminNotes ? `<p style="color:#9A9DB0;font-size:12px;margin:16px 0 0">${esc(p.adminNotes)}</p>` : ""}`
@@ -393,6 +394,32 @@ export async function sendSetupPageEmail(params: SetupPageMail & {
       { eyebrow: "Finish setting up", title, tone: "gold" }
     ),
   });
+}
+
+/** A price review is separate from the three onboarding reminders per step. */
+export async function sendPriceConfirmationReminder(params: {
+  to: string; operatorName: string | null; listingTitle: string;
+  price: string; currency: string; unit: string; initial: boolean;
+  actionUrl: string; signsIn: boolean; stopUrl: string;
+}, delivery: EmailDeliveryOptions) {
+  const p = params;
+  const name = greetingName(p.operatorName);
+  const title = p.listingTitle.trim();
+  const heading = p.initial ? "Confirm your prices" : "Confirm your prices again";
+  return sendEmail({
+    from: FROM, to: p.to, replyTo: TEAM_INBOX,
+    subject: `${heading} for ${title}`,
+    html: shell(`
+      <p style="color:#4A4F73">${name ? `Hi ${esc(name)},` : "Hello,"}</p>
+      <p style="color:#4A4F73;line-height:1.6">New online bookings for <strong>${esc(title)}</strong> are on hold until you confirm your prices. Existing bookings are unchanged.</p>
+      <p style="color:#1C2333">Base price on file: <strong>${esc(p.currency)} ${esc(p.price)} per ${esc(p.unit)}</strong>.</p>
+      <p style="color:#4A4F73;line-height:1.6">Check the amount, what it covers and any prices for specific dates. Save any changes first, then confirm the prices on your listing. Confirmation lasts 90 days or until you change your prices.</p>
+      <p style="text-align:center;margin:24px 0"><a href="${esc(p.actionUrl)}" style="display:inline-block;background:#85591E;color:#FFFFFF;text-decoration:none;padding:14px 28px;border-radius:12px;font-weight:600">Review and confirm prices</a></p>
+      ${p.signsIn ? '<p style="color:#4A4F73;font-size:13px">The button signs you in once. It works for 7 days. Please do not forward this email.</p>' : ""}
+      <p style="color:#4A4F73">Need help? Reply to this email and our team will help.</p>
+      <p style="font-size:13px">${link(p.stopUrl, "Stop setup and price reminders")}</p>`,
+      { eyebrow: "Price review", title, tone: "gold" }),
+  }, delivery);
 }
 
 /** Operator: the one next step to finish onboarding. lib/onboarding-nudges.ts decides which. */

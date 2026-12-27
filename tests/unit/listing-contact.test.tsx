@@ -7,6 +7,7 @@ vi.mock("@/lib/auth-context", () => ({ useAuth: () => auth }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.ComponentProps<"a">) => React.createElement("a", props, children) }));
 import { ContactInfo } from "@/components/listings/contact-info";
 import { ContactOperator } from "@/components/listings/contact-operator";
+import { containsOffPlatformContact } from "@/lib/message-input";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -90,6 +91,37 @@ describe("public business contact", () => {
 });
 
 describe("operator messages", () => {
+  it("sends a price inquiry to the operator only, with the group size and travel date", async () => {
+    auth.user = { id: "traveler" };
+    await render(<ContactOperator {...operatorProps} priceRequest />);
+    await openMessage("We also need a return trip.");
+    for (const [type, value] of [["date", "2099-12-21"], ["number", "4"]]) {
+      const field = container.querySelector(`input[type="${type}"]`)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    expect(container.textContent).toContain("Send price request");
+    expect(fetchMock).not.toHaveBeenCalled();
+    await submitMessage();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/messages");
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body).toMatchObject({ listingId, receiverId: "owner" });
+    expect(body).not.toHaveProperty("bookingId");
+    expect(body.content).toMatch(/current price and availability for 4 guests on .*Dec 21, 2099\?\nWe also need a return trip/);
+    expect(containsOffPlatformContact(body.content)).toBe(false);
+    expect(container.textContent).toContain("Message sent");
+  });
+
+  it("keeps the price-request section on sign-in without sending a message", async () => {
+    const path = listingPath + "#contact-operator";
+    await render(<ContactOperator {...operatorProps} listingPath={path} priceRequest />);
+    expect(container.textContent).toContain("Sign in to ask for a price");
+    expect(container.querySelector("a")?.getAttribute("href")).toBe(`/auth/signin?next=${encodeURIComponent(path)}`);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
   it("returns a guest to the listing after sign-in", async () => {
     await render(<ContactOperator {...operatorProps} />);
     expect(container.querySelector("a")?.getAttribute("href")).toBe(`/auth/signin?next=${encodeURIComponent(listingPath)}`);

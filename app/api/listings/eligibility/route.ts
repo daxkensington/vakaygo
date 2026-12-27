@@ -10,8 +10,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ eligible: false, reason: "not_found" }, { status: 400, headers });
   }
   try {
-    const { eligible, reason } = await getListingBookingEligibility(listingId);
-    return NextResponse.json({ eligible: eligible === true, reason }, { headers });
+    const { eligible, reason, price } = await getListingBookingEligibility(listingId);
+    // ISR can outlive a price edit. Widgets use only the live price when booking is open.
+    return NextResponse.json({ eligible: eligible === true, reason, ...(eligible && price ? { price } : {}) }, { headers });
   } catch {
     return NextResponse.json({ eligible: false, reason: "payments_unavailable" }, { status: 503, headers });
   }

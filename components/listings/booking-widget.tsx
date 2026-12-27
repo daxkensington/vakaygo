@@ -278,7 +278,7 @@ function EligibleBookingWidget({ listing, listingPath, unclaimed = false }: Book
       const data = await res.json();
 
       if (!res.ok) {
-        if (data.code === "BOOKING_UNAVAILABLE") invalidateBookingControls(listing.id);
+        if (data.code === "BOOKING_UNAVAILABLE" || data.code === "PRICE_UNCONFIRMED") invalidateBookingControls(listing.id, data.code);
         setError(data.error || "Booking failed");
         return;
       }
@@ -318,7 +318,7 @@ function EligibleBookingWidget({ listing, listingPath, unclaimed = false }: Book
       const data = await res.json();
 
       if (!res.ok || typeof data.url !== "string") {
-        invalidateBookingControls(listing.id);
+        invalidateBookingControls(listing.id, data.code);
         setError(data.error || "Payment setup failed");
         return;
       }

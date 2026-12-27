@@ -7,7 +7,7 @@ import { constructWebhookEvent } from "@/server/stripe";
 import { checkoutMatchesBooking } from "@/lib/checkout-validation";
 import { queueRejectedPaymentRefund, reconcileProviderRefund } from "@/server/payment-refunds";
 import { logger } from "@/lib/logger";
-import { isBookingCalendarAvailable } from "@/server/booking-checkout-safety";
+import { isBookingCheckoutAvailable } from "@/server/booking-checkout-safety";
 import {
   getListingBookingEligibility, invalidateStripeAccountReadiness,
   refreshStripeAccountReadiness, revokeStripeAccountReadiness,
@@ -31,14 +31,16 @@ export async function POST(request: Request) {
       if (booking.paymentId === paymentId && booking.paidAt) return NextResponse.json({received:true});
       const eligibility = await getListingBookingEligibility(booking.listingId, { refreshProvider: true });
       const expectedPaymentMode = eligibility.paymentMode === "platform" ? "platform" : "destination";
-      const eligible = eligibility.eligible && eligibility.operatorId === booking.operatorId &&
-        eligibility.stripeAccountId === booking.checkoutStripeAccountId && booking.paymentMode === expectedPaymentMode &&
-        await isBookingCalendarAvailable(booking.id);
-      if (!booking.checkoutSessionId && booking.status === "pending" && eligibility.eligible) throw new Error("Checkout persistence pending");
+      const checkoutAvailable = eligibility.eligible && eligibility.operatorId === booking.operatorId &&
+        await isBookingCheckoutAvailable(booking.id);
+      const eligible = checkoutAvailable && eligibility.stripeAccountId === booking.checkoutStripeAccountId && booking.paymentMode === expectedPaymentMode;
+      // A stale quote cannot finish persistence. Route its payment to the refund queue.
+      if (!booking.checkoutSessionId && booking.status === "pending" && checkoutAvailable) throw new Error("Checkout persistence pending");
       if (eligible && booking.status === "pending" && !booking.cancellationRequestedAt && checkoutMatchesBooking(session,booking)) {
         try {
           const [paid] = await db.update(bookings).set({status:"confirmed",paymentId,paymentMethod:"card",paidAt:new Date(),updatedAt:new Date()})
-            .where(and(eq(bookings.id,bookingId),eq(bookings.status,"pending"),eq(bookings.checkoutSessionId,session.id),isNull(bookings.paidAt),isNull(bookings.cancellationRequestedAt),sql`vakaygo_listing_bookable(${bookings.listingId})`))
+            .where(and(eq(bookings.id,bookingId),eq(bookings.status,"pending"),eq(bookings.checkoutSessionId,session.id),isNull(bookings.paidAt),isNull(bookings.cancellationRequestedAt),
+              sql`vakaygo_listing_bookable(${bookings.listingId})`, sql`vakaygo_booking_price_current(${bookings.id})`))
             .returning({id:bookings.id});
           // The database queues one confirmation in the same transaction.
           if (paid) return NextResponse.json({received:true});

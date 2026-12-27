@@ -72,6 +72,7 @@ it.skipIf(process.env.VAKAYGO_DISCOVERY_DB_TESTS !== "true")("matches canonical 
     UPDATE feature_flags SET enabled=true WHERE key='booking_launch_enabled';
     SELECT vakaygo_listing_bookable(target),${expression.sql} INTO canonical,guarded FROM listings WHERE id=target;
     IF canonical OR guarded THEN RAISE EXCEPTION 'Completed but unactivated listing became bookable'; END IF;
+    PERFORM vakaygo_confirm_listing_price(id,actor,price_version) FROM listings WHERE id=target;
     UPDATE listing_onboarding SET activated_at=now() WHERE listing_id=target;
     SELECT vakaygo_listing_bookable(target),${expression.sql} INTO canonical,guarded FROM listings WHERE id=target;
     IF canonical IS DISTINCT FROM true OR guarded IS DISTINCT FROM true THEN RAISE EXCEPTION 'Ready activated listing was lost'; END IF;

@@ -54,6 +54,18 @@ describe("booking controls require current eligibility", () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/listings/eligibility?listingId="), expect.objectContaining({ cache: "no-store" }));
   });
 
+  it("directs travelers to a message instead of a stale price, including transfers and dining", async () => {
+    fetchMock.mockImplementation(() => response({ eligible: false, reason: "price_unconfirmed" }));
+    await render(<>
+      <BookingWidget bookingEligible listing={{ id: listingId, type: "tour", priceAmount: "987", priceCurrency: "USD", priceUnit: "person", avgRating: null, reviewCount: 0, isInstantBook: true }} />
+      <DiningReservation bookingEligible listingId={listingId} listingTitle="Restaurant" operatorId="owner" />
+      <TransferBooking bookingEligible listingId={listingId} listingTitle="Transfer" priceAmount="987" priceUnit="trip" typeData={{}} />
+    </>);
+    expect(container.querySelectorAll('a[href="#contact-operator"]')).toHaveLength(3);
+    expect(container.querySelector("form, input, select")).toBeNull();
+    expect(container.textContent).not.toMatch(/987|Book Now|Book Transfer|Reserve a Table|Pay Now/);
+  });
+
   it("clears an existing payment session on page restoration and never reopens from an older response", async () => {
     let resolveOld: ((value: Response) => void) | undefined;
     fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { resolveOld = resolve; }));

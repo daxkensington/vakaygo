@@ -27,6 +27,7 @@ const claimedListing = async (id: string, title: string) => {
   const claimId = randomUUID(), proofId = randomUUID();
   await db!`INSERT INTO listings(id,operator_id,island_id,type,title,slug,status,price_amount,price_currency,price_unit,max_guests,cancellation_policy)
     VALUES(${id},${ownerId},${islandId},'tour',${title},${`${slug}-${id}`},'active',100,'USD','person',8,'moderate')`;
+  await db!`SELECT vakaygo_confirm_listing_price(id,operator_id,price_version) FROM listings WHERE id=${id}`;
   await db!`INSERT INTO listing_trusted_contacts(listing_id,original_operator_id,phone,source,source_reference) VALUES(${id},${ownerId},${phone},'synthetic','payout-review-integration')`;
   await db!`INSERT INTO listing_claims(id,listing_id,operator_id,status,contact_name,contact_phone) VALUES(${claimId},${id},${ownerId},'approved','Synthetic owner',${phone})`;
   await db!`INSERT INTO listing_claim_verifications(id,listing_id,operator_id,claim_id,target_phone,service_sid,provider_account_id,provider_verification_id,status,provider_approved_at,verified_at)

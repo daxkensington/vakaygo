@@ -20,9 +20,8 @@ type OnboardingTask = {
 };
 
 /**
- * Claimed listings still short of activation, with the next step in the same
- * words as the reminder emails (lib/onboarding-nudges.ts). Travelers can see
- * these listings but cannot book them, which the rest of the dashboard hides.
+ * A price change or expiry can close bookings while activation remains intact.
+ * Put those listings first, ahead of the ordinary setup checklist.
  */
 async function onboardingTasks(userId: string): Promise<OnboardingTask[]> {
   const sql = neon(process.env.DATABASE_URL!);
@@ -31,8 +30,9 @@ async function onboardingTasks(userId: string): Promise<OnboardingTask[]> {
        FROM listing_onboarding n
        JOIN listings l ON l.id=n.listing_id AND l.operator_id=n.operator_id
        JOIN islands i ON i.id=l.island_id
-      WHERE n.operator_id=$1::uuid AND (n.activated_at IS NULL OR n.suspended_at IS NOT NULL)
-      ORDER BY n.created_at ASC LIMIT 10`,
+      WHERE n.operator_id=$1::uuid AND n.suspended_at IS NULL
+        AND (n.activated_at IS NULL OR (l.status='active' AND NOT vakaygo_listing_price_current(l.id)))
+      ORDER BY (n.activated_at IS NOT NULL) DESC, n.created_at ASC LIMIT 10`,
     [userId]
   ) as { id: string; title: string; status: string; island_slug: string }[];
   const tasks: OnboardingTask[] = [];
@@ -49,18 +49,26 @@ async function onboardingTasks(userId: string): Promise<OnboardingTask[]> {
         stripeConnected: status.stripe.connected,
         suspended: status.reason === "suspended",
       });
-      if (step.kind === "done" || step.kind === "blocked") continue;
+      if (step.kind === "blocked") continue;
+      const reviewPrice = !status.priceCurrent && row.status === "active" &&
+        (step.kind === "done" || step.kind === "waiting" || step.stage === "activate");
+      if (step.kind === "done" && !reviewPrice) continue;
       tasks.push({
         listingId: row.id,
         title: row.title,
         islandSlug: row.island_slug,
-        completed: completedSteps(requirements),
-        total: ONBOARDING_CHECKLIST.length,
-        next: describeNextStep(step, {
+        completed: completedSteps(requirements) + (status.priceCurrent ? 1 : 0),
+        total: ONBOARDING_CHECKLIST.length + 1,
+        next: reviewPrice ? {
+          title: "Confirm your prices",
+          detail: "Online bookings are closed. Check your saved price and calendar rates, then confirm them for 90 days. Other booking checks still apply.",
+          actionLabel: "Review prices",
+          href: `/operator/listings/${encodeURIComponent(row.id)}`,
+        } : describeNextStep(step, {
           listingId: row.id, stripeConnected: status.stripe.connected, listingGaps: status.listingGaps,
           agreement: agreementContext(requirements, status.acceptedTermsVersion, status.termsVersion),
         }),
-        waiting: describeWaiting(step),
+        waiting: reviewPrice && step.kind === "waiting" ? "Our team is also reviewing your payout details." : describeWaiting(step),
       });
     } catch (error) {
       logger.warn("Operator onboarding task unavailable", { listingId: row.id, error });
@@ -185,7 +193,7 @@ export async function GET() {
         revenue: parseFloat(m.revenue) || 0,
         count: m.count,
       })),
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     logger.error("Operator stats error", error);
     return NextResponse.json({ error: "Failed to load stats" }, { status: 500 });

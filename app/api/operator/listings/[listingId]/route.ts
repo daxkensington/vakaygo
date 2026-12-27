@@ -18,7 +18,7 @@ export async function GET(_request: Request, context: { params: Promise<{ listin
     const [listing] = await db.select({
       id: listings.id, title: listings.title, slug: listings.slug, type: listings.type, status: listings.status,
       headline: listings.headline, description: listings.description, address: listings.address, parish: listings.parish,
-      priceAmount: listings.priceAmount, priceUnit: listings.priceUnit, typeData: listings.typeData, islandSlug: islands.slug,
+      priceAmount: listings.priceAmount, priceCurrency: listings.priceCurrency, priceUnit: listings.priceUnit, typeData: listings.typeData, islandSlug: islands.slug,
       cancellationPolicy: listings.cancellationPolicy, minStay: listings.minStay, maxStay: listings.maxStay,
       advanceNotice: listings.advanceNotice, maxGuests: listings.maxGuests,
     }).from(listings).innerJoin(islands, eq(listings.islandId, islands.id))

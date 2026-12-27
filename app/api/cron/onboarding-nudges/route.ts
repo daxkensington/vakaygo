@@ -8,7 +8,8 @@ export const maxDuration = 120;
 
 /**
  * GET — Cron (every 4 h): remind claimed businesses of their next onboarding
- * step and the team of reviews it owes. Policy in lib/onboarding-nudges.ts,
+ * step, activated businesses of a missing or expired price confirmation,
+ * and the team of reviews it owes. Policy in lib/onboarding-nudges.ts,
  * delivery in server/onboarding-nudges.ts.
  *
  *   ?dryRun=1  — compute who would be emailed right now; writes and sends nothing.

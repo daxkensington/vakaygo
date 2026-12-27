@@ -6,6 +6,7 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Clock, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { PriceConfirmation } from "@/components/operator/price-confirmation";
 import { isPerBookingUnit } from "@/lib/booking-quantity";
 import { CANCELLATION_POLICIES, cancellationPolicyKey } from "@/lib/cancellation";
 import { signInHref } from "@/lib/claim-return";
@@ -31,13 +32,13 @@ import { calculateTransferUnitPrice, TRANSFER_ROUND_TRIP_MULTIPLIER, TRANSFER_VE
 type Business = { legalName: string; country: string; address: string; representativeName: string };
 type Requirements = Record<"claim" | "business" | "representative" | "terms" | "listing" | "payments" | "activation", boolean>;
 type Status = {
-  listingId: string; canManage: boolean; eligible: boolean; reason: string; bookingsEnabled: boolean;
+  listingId: string; canManage: boolean; eligible: boolean; reason: string; bookingsEnabled: boolean; priceCurrent?: boolean;
   listing: { title: string; slug: string; islandSlug: string; status?: string };
   requirements: Requirements; business: Business; termsVersion: string; acceptedTermsVersion?: string | null;
   allowedPaymentCountries: string[]; stripe: { connected: boolean }; listingGaps?: ListingGaps | null;
   payoutProfile?: { status: "pending_review" | "verified" | "rejected"; revoked: boolean; taxDetailsComplete: boolean; note?: string | null };
 };
-type Listing = { type: string; priceAmount: string | null; priceUnit: string | null; maxGuests: number | null; cancellationPolicy: string | null; openDays?: number | null };
+type Listing = { type: string; priceAmount: string | null; priceCurrency?: string | null; priceUnit: string | null; maxGuests: number | null; cancellationPolicy: string | null; openDays?: number | null };
 type SavedListing = Partial<Pick<Listing, "priceAmount" | "priceUnit" | "maxGuests" | "cancellationPolicy">>;
 type PayoutMethod = "paypal" | "wise" | "bank_wire";
 const payoutChoices = [
@@ -56,7 +57,9 @@ const primary = "inline-flex w-full items-center justify-center gap-2 rounded-xl
 /** The signed-in account may not manage this listing; everything else on the page would be a dead end. */
 class WrongAccount extends Error {}
 
-const money = (value: number) => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+const money = (value: number, currency?: string | null) => currency && currency !== "USD"
+  ? currency + " " + value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  : value.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
 async function send(url: string, method: "PATCH" | "PUT" | "POST", body: unknown) {
   const response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -99,12 +102,12 @@ function SaveRow({ saving, error, disabled = false, text }: { saving: boolean; e
 }
 
 /** What the price turns into for a transfer: the traveler chooses the car and may add the way back. */
-function transferPrices(price: number, unit: string | null): string {
+function transferPrices(price: number, unit: string | null, currency?: string | null): string {
   const [own, ...others] = Object.keys(TRANSFER_VEHICLE_TYPES) as TransferVehicleType[];
   const each = !isPerBookingUnit(unit);
   const cars = others.map(key => {
     const { label: car, multiplier } = TRANSFER_VEHICLE_TYPES[key];
-    return `${key === "suv" ? "an SUV" : key === "luxury" ? "a luxury car" : `a ${car.toLowerCase()}`} (${price > 0 ? money(calculateTransferUnitPrice(price, key, false)) : `${multiplier} times that`})`;
+    return `${key === "suv" ? "an SUV" : key === "luxury" ? "a luxury car" : `a ${car.toLowerCase()}`} (${price > 0 ? money(calculateTransferUnitPrice(price, key, false), currency) : `${multiplier} times that`})`;
   });
   return `This is your price ${each ? "for each passenger in" : "for"} a ${TRANSFER_VEHICLE_TYPES[own].label.toLowerCase()}, one way. Travelers can also choose ${cars.slice(0, -1).join(", ")} or ${cars.at(-1)}${each ? ", also for each passenger" : ""}. A round trip costs ${TRANSFER_ROUND_TRIP_MULTIPLIER} times as much.`;
 }
@@ -135,12 +138,12 @@ function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingI
     }));
   }}>
     <div className="grid grid-cols-2 gap-4">
-      <label className={label}>Price in US dollars<input required type="number" inputMode="decimal" min="1" max="99999999" step="0.01" value={price} onChange={event => setPrice(event.target.value)} className={field} /></label>
+      <label className={label}>{listing.priceCurrency && listing.priceCurrency !== "USD" ? `Price in ${listing.priceCurrency}` : "Price in US dollars"}<input required type="number" inputMode="decimal" min="1" max="99999999" step="0.01" value={price} onChange={event => setPrice(event.target.value)} className={field} /></label>
       <label className={label}>Per<select required value={unit} onChange={event => setUnit(event.target.value)} className={field}>{options.map(value => <option key={value} value={value}>{priceUnitLabel(value)}</option>)}</select></label>
     </div>
-    {commission !== undefined && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">VakayGo keeps {Math.round(commission * 100)}% of each booking. Listing is free.{Number(price) > 0 && <> Before promotions, your estimated earnings are <strong className="text-navy-700">{money(Number(price) * (1 - commission))}</strong> per {unit}.</>}</p>}
+    {commission !== undefined && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">VakayGo keeps {Math.round(commission * 100)}% of each booking. Listing is free.{Number(price) > 0 && <> Before promotions, your estimated earnings are <strong className="text-navy-700">{money(Number(price) * (1 - commission), listing.priceCurrency)}</strong> per {unit}.</>}</p>}
     {dining && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">Travelers see this as your usual price. They send you a table request, which costs nothing: not for them, and not for you.</p>}
-    {listing.type === "transfer" && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">{transferPrices(Number(price), unit)}</p>}
+    {listing.type === "transfer" && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">{transferPrices(Number(price), unit, listing.priceCurrency)}</p>}
     {listing.type === "transport" && unit === "day" && <p className="text-sm text-navy-500">{ONE_DAY_RENTAL}</p>}
     <label className={label}>{listing.type === "stay" ? "Most guests who can stay" : dining ? "Largest group you can seat" : listing.type === "transfer" ? "Most passengers you can take in one day" : "Most guests you can take in one day"}<input required type="number" inputMode="numeric" min="1" max="10000" step="1" value={guests} onChange={event => setGuests(event.target.value)} className={field} /></label>
     {listing.type !== "stay" && !dining && <p className="text-sm text-navy-500">Once that many have booked, the day is full. {isPerBookingUnit(unit) && "Until then, different groups can book the same day. If you take only one group a day, block the day once it is booked. "}You can set a different number for any day in your calendar.</p>}
@@ -168,8 +171,8 @@ function ListingOnFile({ id, listing, waiting, onChange }: { id: string; listing
       <span>{waiting ? `Your listing is with our team for review. ${seen}:` : `${seen}. Is it right?`}</span>
     </h2>
     <ul className="mt-2 list-disc space-y-1 pl-12">
-      <li><strong>{money(price)} per {listing.priceUnit}</strong>{dining ? " as your usual price" : commission !== undefined && <> · Estimated earnings of {money(price * (1 - commission))} before promotions</>}</li>
-      {listing.type === "transfer" && <li>{transferPrices(price, listing.priceUnit)}</li>}
+      <li><strong>{money(price, listing.priceCurrency)} per {listing.priceUnit}</strong>{dining ? " as your usual price" : commission !== undefined && <> · Estimated earnings of {money(price * (1 - commission), listing.priceCurrency)} before promotions</>}</li>
+      {listing.type === "transfer" && <li>{transferPrices(price, listing.priceUnit, listing.priceCurrency)}</li>}
       {listing.type === "transport" && listing.priceUnit === "day" && <li>{ONE_DAY_RENTAL}</li>}
       {dining
         ? <><li>Travelers send you a table request, for up to {guests}. It costs nothing: not for them, and not for you.</li></>
@@ -357,16 +360,19 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
   const fieldsMissing = !!gaps && (gaps.price || gaps.capacity || gaps.policy || gaps.unit === true);
   const listingLive = listingStatus === "active";
   const listingDone = r.listing && (listingLive || inReview);
-  const left = [!listingDone, !companyDone, !payoutDone && !payoutWaiting].filter(Boolean).length;
+  const needsPrice = status.priceCurrent === false || status.reason === "price_unconfirmed";
+  const left = [!listingDone || needsPrice, !companyDone, !payoutDone && !payoutWaiting].filter(Boolean).length;
   const publicPath = `/${status.listing.islandSlug}/${status.listing.slug}`;
   const blocked = suspended || !r.claim;
-  const payoutOnly = !blocked && !payout && !usesStripe && !payoutDone && listingDone && listingLive && companyDone && status.business.country !== "US";
+  const payoutOnly = !blocked && !needsPrice && !payout && !usesStripe && !payoutDone && listingDone && listingLive && companyDone && status.business.country !== "US";
   const canOpen = status.bookingsEnabled && r.payments && !r.activation && left === 0 && !inReview;
 
   return <div className="mx-auto max-w-2xl p-5 sm:p-8">
     <h1 className="text-2xl font-bold text-navy-700 sm:text-3xl">Finish setting up {status.listing.title}</h1>
     {!blocked && <p role="status" className="mt-2 text-navy-500">{
-      status.eligible
+      needsPrice && listingDone
+        ? "Confirm your saved prices before travelers can book. They can still ask for a price by message."
+        : status.eligible
         ? "Your listing is live. Travelers can book it now."
         : left > 0
           ? payoutOnly ? "One thing left. Choose how to receive your earnings." : `${left === 1 ? "One thing" : left === 2 ? "Two things" : "Three things"} left before travelers can book. This page shows only what is missing.`
@@ -391,6 +397,11 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
           : gaps?.openDates
             ? <Part title="Your open dates" intro="Mark the days you can take guests. Travelers can only book open dates."><Link href={`/operator/listings/${id}/calendar`} className={primary}>Open the calendar<ArrowRight size={16} aria-hidden="true" /></Link></Part>
             : <Part title="Your listing" intro={listingLive ? "Something on your listing page still needs to be corrected before it can be booked." : "Your listing is not published. Publish it from its page."}><Link href={`/operator/listings/${id}`} className={primary}>Open your listing<ArrowRight size={16} aria-hidden="true" /></Link></Part>}
+
+      {listingDone && !editing && <div className="mt-5">
+        <PriceConfirmation key={JSON.stringify([listingId, listing.priceAmount, listing.priceUnit, listing.priceCurrency])}
+          listingId={listingId} listingType={listing.type} title={status.listing.title} onConfirmed={load} />
+      </div>}
 
       {companyDone
         ? <Done>Company details and terms are done.</Done>

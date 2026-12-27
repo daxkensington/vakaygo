@@ -129,7 +129,7 @@ export default function OperatorDashboard() {
         </p>
       </div>
 
-      {/* Finish setting up — claimed listings travelers can see but not book yet */}
+      {/* New listings and existing listings that need renewed price confirmation */}
       {stats?.onboarding && stats.onboarding.length > 0 && (
         <section
           aria-labelledby="finish-setup-heading"
@@ -144,7 +144,7 @@ export default function OperatorDashboard() {
                 Finish setting up
               </h2>
               <p className="text-sm text-navy-500">
-                Travelers can see {stats.onboarding.length === 1 ? "this listing" : "these listings"} but cannot book yet.
+                {stats.onboarding.length === 1 ? "This listing needs" : "These listings need"} attention before travelers can book.
               </p>
             </div>
           </div>
@@ -243,8 +243,8 @@ export default function OperatorDashboard() {
           <p className="text-2xl font-bold text-navy-700">
             {stats?.activeListings ?? 0}
           </p>
-          <p className="text-sm text-navy-400 mt-1">Active Listings</p>
-          <p className="text-xs text-navy-300 mt-2">Published &amp; live</p>
+          <p className="text-sm text-navy-400 mt-1">Published listings</p>
+          <p className="text-xs text-navy-400 mt-2">Includes listings with bookings closed</p>
         </div>
       </div>
 
@@ -396,7 +396,7 @@ export default function OperatorDashboard() {
                 step: "3",
                 title: "Set price, capacity and open dates",
                 description:
-                  "Travelers can only book when a price, guest capacity, cancellation policy, and open dates are set. Add at least 5 photos while you are there.",
+                    "Save your price, guest capacity, cancellation policy and open dates. Confirm your prices every 90 days and after changes.",
                 action: "Set Pricing",
                 href: "/operator/listings",
                 icon: DollarSign,

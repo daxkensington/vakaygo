@@ -78,6 +78,7 @@ export type ListingDetail = {
   islandName: string;
   claimVerified?: boolean;
   bookingEligible?: boolean;
+  bookingEligibilityReason?: string;
   operatorName: string | null;
   operatorAvatar: string | null;
   operatorId: string;
@@ -148,6 +149,10 @@ export function ListingDetailClient({
   const [listing, setListing] = useState<ListingDetail | null>(initialListing);
   const bookingState = useCurrentBookingEligibility(listing?.id);
   const bookingEligible = bookingState.eligible === true;
+  const priceRequest = listing?.claimVerified === true && !bookingEligible && (
+    bookingState.reason === "price_unconfirmed" ||
+    (bookingState.reason === "checking" && listing.bookingEligibilityReason === "price_unconfirmed")
+  );
   // During SSR and initial live-eligibility fetch, avoid flashing "Bookings unavailable"
   // for a listing the server already confirmed as bookable (payment controls stay gated on live check).
   const displayBookingEligible = bookingEligible || (bookingState.reason === "checking" && listing?.bookingEligible === true);
@@ -276,13 +281,17 @@ export function ListingDetailClient({
   const showMap =
     mapPair !== null && Number.isFinite(mapLat) && Number.isFinite(mapLng);
 
-  const price = listing.priceAmount ? parseFloat(listing.priceAmount) : 0;
+  // Re-read confirmed rates after an edit, even when this page came from ISR.
+  const pricedListing = bookingState.price ? {
+    ...listing, priceAmount: bookingState.price.amount, priceCurrency: bookingState.price.currency, priceUnit: bookingState.price.unit,
+  } : listing;
+  const price = pricedListing.priceAmount ? parseFloat(pricedListing.priceAmount) : 0;
   const phoneAction = bookingEligible
     ? {
         targetId: "booking",
         label: listing.type === "dining" ? "Reserve a table" : "Check dates",
         note: price > 0
-          ? `From ${formatCurrency(price, listing.priceCurrency || "USD")}${listing.priceUnit ? ` / ${listing.priceUnit}` : ""}`
+          ? `From ${formatCurrency(price, pricedListing.priceCurrency || "USD")}${pricedListing.priceUnit ? ` / ${pricedListing.priceUnit}` : ""}`
           : "Request a date",
       }
     : displayBookingEligible || publicAttraction
@@ -290,7 +299,7 @@ export function ListingDetailClient({
       : !listing.claimVerified
         ? { targetId: "listing-inquiry-mobile", label: "Ask availability", note: "No account needed" }
         : listing.operatorId
-          ? { targetId: "contact-operator", label: "Message", note: "Ask this business a question" }
+          ? { targetId: "contact-operator", label: priceRequest ? "Ask for a price" : "Message", note: priceRequest ? "Price on request" : "Ask this business a question" }
           : null;
 
   return (
@@ -410,7 +419,7 @@ export function ListingDetailClient({
                       slug: listing.slug,
                       island: listing.islandSlug,
                       type: listing.type,
-                      price: bookingEligible ? listing.priceAmount || undefined : undefined,
+                      price: bookingEligible ? pricedListing.priceAmount || undefined : undefined,
                       bookingEligible,
                     };
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -615,7 +624,8 @@ export function ListingDetailClient({
                 <h2 className="text-xl font-bold text-navy-700">Useful information</h2>
                 <h3 className="mt-5 font-semibold text-navy-700">Where is {listing.title}?</h3>
                 <p className="mt-2 text-navy-500">{listing.address || cleanLocationLabel(listing.parish, listing.islandName)}</p>
-                {!displayBookingEligible && !publicAttraction && <><h3 className="mt-5 font-semibold text-navy-700">Can I book this listing on VakayGo?</h3><p className="mt-2 text-navy-500">Online bookings and payments are currently unavailable. You can save this listing or register interest while planning your trip. Interest and inquiries are not reservations and do not unlock direct operator contact details.</p></>}
+                {priceRequest ? <><h3 className="mt-5 font-semibold text-navy-700">How do I get a current price?</h3><p className="mt-2 text-navy-500"><a href="#contact-operator" className="font-semibold text-gold-700 underline">Ask the business</a> about your dates and group size. You can book online once the business confirms its price and your dates are available.</p></> :
+                  !displayBookingEligible && !publicAttraction && <><h3 className="mt-5 font-semibold text-navy-700">Can I book this listing on VakayGo?</h3><p className="mt-2 text-navy-500">Online bookings and payments are currently unavailable. You can save this listing or register interest while planning your trip. Interest and inquiries are not reservations and do not unlock direct operator contact details.</p></>}
                 {!listing.claimVerified && !publicAttraction && <><h3 className="mt-5 font-semibold text-navy-700">Does this business manage its VakayGo listing?</h3><p className="mt-2 text-navy-500">Ownership has not been verified on VakayGo. Business information may need updating. If you own or represent this business, <Link className="font-semibold text-gold-700 underline" href={claimStartHref(listing.id, Boolean(user))}>start a free listing claim</Link>.</p></>}
               </section>
 
@@ -755,12 +765,17 @@ export function ListingDetailClient({
               {/* Contact Operator */}
               {listing.claimVerified && listing.operatorId && (
                 <div id="contact-operator" className="mt-8 scroll-mt-24">
+                  {priceRequest && <div className="mb-3">
+                    <h2 className="text-xl font-bold text-navy-700">Price on request</h2>
+                    <p className="mt-2 text-sm text-navy-600">Ask the business for a current price and availability. Sending a message won’t reserve a date or charge you.</p>
+                  </div>}
                   <ContactOperator
                     operatorId={listing.operatorId}
                     operatorName={String(listing.operatorName || listing.title || "Operator")}
                     listingId={listing.id}
                     listingTitle={listing.title}
-                    listingPath={`/${listing.islandSlug}/${listing.slug}`}
+                    priceRequest={priceRequest}
+                    listingPath={`/${listing.islandSlug}/${listing.slug}#contact-operator`}
                   />
                 </div>
               )}
@@ -814,7 +829,15 @@ export function ListingDetailClient({
             </div>
 
             {/* Right Sidebar — Type-Specific Booking Widget */}
-            {!bookingEligible && publicAttraction ? null : !bookingEligible ? (
+            {priceRequest ? (
+              <aside id="booking" aria-label="Price on request" className="hidden lg:block lg:col-span-1">
+                <div className="sticky top-24 rounded-2xl border border-cream-200 bg-white p-6 shadow-[var(--shadow-card)]">
+                  <h2 className="text-xl font-bold text-navy-700">Price on request</h2>
+                  <p className="mt-2 text-sm text-navy-600">The business needs to confirm its price before online booking opens.</p>
+                  <a href="#contact-operator" className="mt-4 block rounded-xl bg-gold-700 px-4 py-3 text-center font-semibold text-white hover:bg-gold-800">Ask for a price</a>
+                </div>
+              </aside>
+            ) : !bookingEligible && publicAttraction ? null : !bookingEligible ? (
               <aside aria-label={!listing.claimVerified ? "Listing inquiry" : "Listing interest"} className={!listing.claimVerified ? "hidden lg:block lg:col-span-1" : "lg:col-span-1"}>
                 <div className="sticky top-24">
                   {!listing.claimVerified ? (
@@ -850,13 +873,13 @@ export function ListingDetailClient({
               <div id="booking" className="scroll-mt-24 lg:col-span-1">
                 <div className="sticky top-24">
                   <TransferBooking
-                    priceCurrency={listing.priceCurrency}
+                    priceCurrency={pricedListing.priceCurrency}
                     bookingEligible={bookingEligible}
                     operatorId={listing.operatorId}
                     listingId={listing.id}
                     listingTitle={listing.title}
-                    priceAmount={listing.priceAmount}
-                    priceUnit={listing.priceUnit}
+                    priceAmount={pricedListing.priceAmount}
+                    priceUnit={pricedListing.priceUnit}
                     maxGuests={listing.maxGuests}
                     typeData={listing.typeData}
                     unclaimed={!listing.claimVerified}
@@ -866,7 +889,7 @@ export function ListingDetailClient({
             ) : (
               <div id="booking" className="scroll-mt-24 lg:contents">
                 <BookingWidget
-                  listing={listing}
+                  listing={pricedListing}
                   listingPath={`/${listing.islandSlug}/${listing.slug}#booking`}
                   bookingEligible={bookingEligible}
                   unclaimed={!listing.claimVerified}

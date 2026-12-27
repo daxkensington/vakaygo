@@ -2,10 +2,26 @@
 import { expect, it, vi } from "vitest";
 const sendEmail = vi.hoisted(() => vi.fn<(message: { to: string; subject: string; html: string; replyTo?: string }) => Promise<{ data: { id: string } }>>(async () => ({ data: { id: "synthetic-mail" } })));
 vi.mock("@/server/mail-client", () => ({ sendEmail }));
-import { sendOnboardingNudge, sendOnboardingReviewReminderToTeam, sendSetupPageEmail } from "@/server/email-requests";
+import { sendOnboardingNudge, sendOnboardingReviewReminderToTeam, sendPriceConfirmationReminder, sendSetupPageEmail } from "@/server/email-requests";
 import { describeNextStep } from "@/lib/onboarding-nudges";
 
 const hostile = '<img src=x onerror="alert(1)">Tours';
+
+it("asks owners to review prices explicitly and passes through the delivery guard", async () => {
+  const delivery = { idempotencyKey: "synthetic-price", beforeSend: vi.fn() };
+  await sendPriceConfirmationReminder({
+    to: "owner@example.invalid", operatorName: "Owner", listingTitle: hostile, currency: "USD", price: "65.00",
+    unit: "person", initial: false, actionUrl: "https://vakaygo.com/operator/listings/one",
+    stopUrl: "https://vakaygo.com/stop", signsIn: false,
+  }, delivery);
+  expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ subject: `Confirm your prices again for ${hostile}` }), delivery);
+  const html = sendEmail.mock.calls.at(-1)![0].html;
+  expect(html).toContain("USD 65.00 per person");
+  expect(html).toContain("90 days");
+  expect(html).toContain("Stop setup and price reminders");
+  expect(html).not.toMatch(/<img|signs you in|Reminder 1 of/);
+  sendEmail.mockClear();
+});
 
 it("says the button signs in only when it is a one-time setup link", async () => {
   const next = describeNextStep({ kind: "stage", stage: "agreement_update" }, { listingId: "11111111-1111-4111-8111-111111111111", stripeConnected: false })!;

@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   candidates: [] as Record<string, unknown>[],
-  capabilities: { agreement_stage: true, setup_links: true } as { agreement_stage: boolean; setup_links: boolean } | "error",
+  capabilities: { agreement_stage: true, setup_links: true } as { agreement_stage: boolean; setup_links: boolean; price_reminders?: boolean } | "error",
   inserted: [] as unknown[][],
   deleted: 0,
   /** Listings another run has already claimed. */
@@ -11,6 +11,11 @@ const state = vi.hoisted(() => ({
   updateFails: false,
   setupPageMail: false,
   recontact: false,
+  priceReady: true,
+  sendPrice: vi.fn(async (_mail: { actionUrl: string; initial: boolean }, delivery: { idempotencyKey: string; beforeSend: () => Promise<void> }) => {
+    await delivery.beforeSend();
+    return { data: { id: "synthetic-price-mail" } };
+  }),
   sendSetupPage: vi.fn<(params: SetupPageMail & { listingTitle: string; actionUrl: string; signInUrl: string; signsIn: boolean; nudgeNumber: number; final: boolean }) => Promise<{ data: { id: string } }>>(async () => ({ data: { id: "synthetic-mail" } })),
   send: vi.fn<(params: { actionUrl: string; signsIn?: boolean; next: { title: string }; nudgeNumber: number; final: boolean }) => Promise<{ data: { id: string } }>>(async () => ({ data: { id: "synthetic-mail" } })),
 }));
@@ -18,6 +23,7 @@ vi.mock("@neondatabase/serverless", () => ({
   neon: () => ({
     query: async (text: string, values: unknown[] = []) => {
       if (text.includes("pg_get_constraintdef")) { if (state.capabilities === "error") throw new Error("offline"); return [state.capabilities]; }
+      if (text.includes("SELECT l.id FROM listings l JOIN users u")) return state.priceReady ? [{ id: values[0] }] : [];
       if (text.includes("FROM feature_flags")) {
         if (values[0] === "operator_setup_page_mail_enabled" && state.setupPageMail) return [{ enabled: true }];
         if (values[0] === "operator_setup_page_recontact_enabled" && state.recontact) return [{ enabled: true }];
@@ -35,7 +41,7 @@ vi.mock("@neondatabase/serverless", () => ({
 vi.mock("@/lib/env", () => ({ env: { AUTH_SECRET: "synthetic-signing-secret-of-at-least-32-chars" } }));
 vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("@/server/business-onboarding", () => ({ OPERATOR_TERMS_VERSION: "2026-10-27" }));
-vi.mock("@/server/email-requests", () => ({ sendOnboardingNudge: state.send, sendSetupPageEmail: state.sendSetupPage, sendOnboardingReviewReminderToTeam: vi.fn() }));
+vi.mock("@/server/email-requests", () => ({ sendOnboardingNudge: state.send, sendSetupPageEmail: state.sendSetupPage, sendPriceConfirmationReminder: state.sendPrice, sendOnboardingReviewReminderToTeam: vi.fn() }));
 vi.mock("@/server/notifications", () => ({ createNotification: vi.fn() }));
 vi.mock("@/server/email-identity", () => ({ establishEmailIdentity: vi.fn() }));
 
@@ -71,6 +77,8 @@ beforeEach(() => {
   vi.stubEnv("DATABASE_URL", "postgres://synthetic.invalid/db");
   vi.stubEnv("APP_URL", "https://vakaygo.com");
   state.recontact = false;
+  state.priceReady = true;
+  state.sendPrice.mockClear();
   state.candidates = [reaccept()]; state.capabilities = { agreement_stage: true, setup_links: true }; state.inserted = []; state.deleted = 0; state.taken = []; state.updateFails = false; state.setupPageMail = false; state.send.mockClear(); state.sendSetupPage.mockClear();
 });
 
@@ -144,6 +152,71 @@ const send = async (at: Date) => {
   try { const run = runOnboardingNudges({ now: at }); await vi.advanceTimersByTimeAsync(SEND_SPACING_MS * 4); return await run; } finally { vi.useRealTimers(); }
 };
 
+const priceReview = (over: Record<string, unknown> = {}) => {
+  state.capabilities = { agreement_stage: true, setup_links: true, price_reminders: true };
+  return quietSpa({ activated_at: "2026-11-01T00:00:00Z", payout_status: "verified", price_currency: "USD", price_cycle_id: listingId, ...over });
+};
+
+it("previews and reserves one initial price review before another listing's ordinary reminder", async () => {
+  state.setupPageMail = true;
+  state.candidates = [priceReview(), reaccept({ listing_id: "second" })];
+  const preview = await runOnboardingNudges({ now: newsDay, dryRun: true });
+  expect(preview.wouldSend).toEqual([expect.objectContaining({ listingId, stage: "price_confirmation", nudgeNumber: 1 })]);
+  expect(preview.skipped).toEqual({ operator_recently_nudged: 1 });
+  expect(state.inserted).toEqual([]);
+  expect(state.sendPrice).not.toHaveBeenCalled();
+  expect((await send(newsDay)).sent).toHaveLength(1);
+  expect(state.inserted).toEqual([[listingId, operatorId, "price_confirmation", "owner@example.invalid", newsDay.toISOString(), listingId]]);
+  const [mail, delivery] = state.sendPrice.mock.calls[0];
+  expect(mail).toMatchObject({ initial: true, price: "110.00", currency: "USD", unit: "person", signsIn: true });
+  expect(new URL(mail.actionUrl).searchParams.get("next")).toBe(`/operator/listings/${listingId}`);
+  expect(delivery.idempotencyKey).toBe("price-reminder-99999999-9999-4999-8999-999999999999");
+  expect(state.send).not.toHaveBeenCalled();
+  expect(state.sendSetupPage).not.toHaveBeenCalled();
+});
+
+it("uses the expired confirmation id as the renewal cycle and respects a lost send reservation", async () => {
+  const previous = "77777777-7777-4777-8777-777777777777";
+  state.candidates = [priceReview({ price_cycle_id: previous, can_use_link: false })];
+  await send(newsDay);
+  expect(state.inserted[0][5]).toBe(previous);
+  expect(state.sendPrice.mock.calls[0][0]).toMatchObject({ initial: false, actionUrl: `https://vakaygo.com/operator/listings/${listingId}` });
+  state.taken = [listingId];
+  expect((await send(new Date("2027-01-12T14:15:00Z"))).skipped).toEqual({ claimed_elsewhere: 1 });
+  expect(state.sendPrice).toHaveBeenCalledTimes(1);
+});
+
+it("honors opt-outs, claim checks, working hours and recent reminders for price reviews", async () => {
+  for (const [over, reason] of [
+    [{ opted_out: true }, "opted_out"], [{ email_verified: false }, "email_unverified"],
+    [{ claim_valid: false }, "not_actionable"], [{ operator_last_nudged_at: "2026-12-29T10:00:00Z" }, "operator_recently_nudged"],
+    [{ history: [{ stage: "activate", sentAt: "2026-12-28T10:00:00Z" }] }, "recently_nudged"],
+  ] as const) {
+    state.candidates = [priceReview(over)];
+    expect((await send(newsDay)).skipped).toEqual({ [reason]: 1 });
+  }
+  state.candidates = [priceReview()];
+  for (const date of ["2026-12-27T14:15:00Z", "2026-12-29T04:15:00Z"]) {
+    expect((await send(new Date(date))).outsideHours).toHaveLength(1);
+  }
+  expect(state.inserted).toEqual([]);
+  expect(state.sendPrice).not.toHaveBeenCalled();
+});
+
+it("releases a stale price claim before dispatch but retains an uncertain provider handoff", async () => {
+  state.candidates = [priceReview()];
+  state.priceReady = false;
+  expect((await send(newsDay)).failed).toHaveLength(1);
+  expect(state.deleted).toBe(1);
+  state.priceReady = true;
+  state.sendPrice.mockImplementationOnce(async (_mail, delivery) => {
+    await delivery.beforeSend();
+    throw new Error("synthetic timeout");
+  });
+  expect((await send(newsDay)).failed).toHaveLength(1);
+  expect(state.deleted).toBe(1);
+});
+
 it.each([
   { setupPageMail: false, recontact: false },
   { setupPageMail: true, recontact: false },
@@ -178,6 +251,22 @@ it("uses the same email for ordinary reminders once it is on", async () => {
   state.setupPageMail = true; state.candidates = [quietSpa({ history: [], operator_last_nudged_at: null, other_listing_open: true })];
   await send(new Date("2026-12-28T14:15:00Z"));
   expect(state.sendSetupPage.mock.calls[0][0]).toMatchObject({ nudgeNumber: 1, final: false, hadReminders: false, saidLast: false, otherListingOpen: true });
+});
+
+it("includes an outstanding price check inside the ordinary setup reminder with no extra delivery", async () => {
+  state.capabilities = { agreement_stage: true, setup_links: true, price_reminders: true };
+  state.setupPageMail = true;
+  state.candidates = [quietSpa({ price_current: false, history: [], operator_last_nudged_at: null })];
+  expect((await send(newsDay)).sent).toHaveLength(1);
+  expect(state.sendSetupPage.mock.calls[0][0].items).toEqual(["how you'd like to be paid", "confirmation of your saved prices"]);
+  expect(state.sendPrice).not.toHaveBeenCalled();
+  state.setupPageMail = false;
+  expect((await send(newsDay)).sent).toHaveLength(1);
+  expect(state.send.mock.calls[0][0]).toMatchObject({
+    checklist: expect.arrayContaining([{ label: "Confirm saved prices every 90 days or when prices change", done: false }]),
+    completed: 5, total: 7,
+  });
+  expect(state.sendPrice).not.toHaveBeenCalled();
 });
 
 it("gives a business that has only just claimed its 48 hours, and never tells it that setup got shorter", async () => {

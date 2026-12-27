@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { getListingBookingEligibility } from "@/server/business-onboarding";
-import { expireBookingCheckout, isBookingCalendarAvailable } from "@/server/booking-checkout-safety";
+import { expireBookingCheckout, isBookingCheckoutAvailable } from "@/server/booking-checkout-safety";
 import { verifyStripePlatformIdentity } from "@/server/stripe";
 import { logger } from "@/lib/logger";
 
@@ -21,7 +21,8 @@ export async function GET(request: Request) {
     const candidates = await q`SELECT id,listing_id,operator_id,status,checkout_session_id,checkout_stripe_account_id,payment_mode,cancellation_requested_at
       FROM bookings WHERE paid_at IS NULL AND checkout_session_id IS NOT NULL
         AND (checkout_expires_at IS NULL OR checkout_expires_at>now())
-      ORDER BY CASE WHEN status<>'pending' OR cancellation_requested_at IS NOT NULL
+      ORDER BY CASE WHEN vakaygo_booking_price_current(id) IS NOT TRUE THEN -1
+        WHEN status<>'pending' OR cancellation_requested_at IS NOT NULL
         OR NOT vakaygo_listing_bookable(listing_id)
         OR NOT vakaygo_booking_dates_available(listing_id,start_date,end_date,guest_count,id)
         OR payment_mode IS DISTINCT FROM 'destination'
@@ -39,7 +40,7 @@ export async function GET(request: Request) {
           const eligible = booking.status === "pending" && !booking.cancellation_requested_at && eligibility.eligible
             && eligibility.operatorId === booking.operator_id && !!eligibility.stripeAccountId
             && eligibility.stripeAccountId === booking.checkout_stripe_account_id && booking.payment_mode === expectedPaymentMode
-            && await isBookingCalendarAvailable(booking.id);
+            && await isBookingCheckoutAvailable(booking.id);
           if (eligible) { result.eligible++; return; }
           const outcome = await expireBookingCheckout(booking.id, booking.checkout_session_id);
           if (outcome === "paid") result.paid++;

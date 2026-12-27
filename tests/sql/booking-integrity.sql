@@ -19,6 +19,7 @@ UPDATE feature_flags SET enabled=true WHERE key='booking_launch_enabled';
 INSERT INTO listing_onboarding(listing_id,operator_id,verified_claim_id,business_legal_name,business_country,business_address,representative_name,authority_accepted_at,terms_version,terms_accepted_at,stripe_account_id,provider_environment,platform_account_id,provider_country,charges_enabled,payouts_enabled,details_submitted,card_payments_active,transfers_active,provider_checked_at,activated_at)
  VALUES('20000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001','Synthetic company','CA','Synthetic address for database tests','Synthetic representative',now(),'2026-10-27',now(),'acct_sqloperator','test','acct_sqlplatform','CA',true,true,true,true,true,now(),now());
 
+SELECT vakaygo_confirm_listing_price(id,operator_id,price_version) FROM listings WHERE id='20000000-0000-4000-8000-000000000001';
 CREATE FUNCTION audit_book(n text, d date, guests integer DEFAULT 1) RETURNS void LANGUAGE sql AS $$
  INSERT INTO bookings(booking_number,traveler_id,operator_id,listing_id,start_date,guest_count,subtotal,service_fee,total_amount,currency,payment_method)
  VALUES(n,'10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001',d,guests,65*guests,6.5*guests,71.5*guests,'USD','card');
@@ -175,6 +176,7 @@ INSERT INTO listing_onboarding(listing_id,operator_id,verified_claim_id,business
 INSERT INTO availability(listing_id,date,spots,spots_remaining,is_blocked)
  SELECT l.id,'2099-12-09',8,8,false FROM listings l WHERE l.id IN ('20000000-0000-4000-8000-000000000010','20000000-0000-4000-8000-000000000011');
 
+SELECT vakaygo_confirm_listing_price(id,operator_id,price_version) FROM listings WHERE id IN ('20000000-0000-4000-8000-000000000010','20000000-0000-4000-8000-000000000011');
 DO $$ BEGIN
  INSERT INTO bookings(booking_number,traveler_id,operator_id,listing_id,start_date,guest_count,subtotal,service_fee,total_amount,currency,payment_method,transfer_vehicle_type,transfer_round_trip)
  VALUES('audit-transfer','10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000010','2099-12-09',2,252,0,252,'USD','card','suv',true);
@@ -208,6 +210,7 @@ END $$;
 -- Migration 0023: a calendar override prices its own date only; per-booking units are not multiplied by guests.
 INSERT INTO availability(listing_id,date,spots,spots_remaining,price_override,is_blocked)
  VALUES('20000000-0000-4000-8000-000000000011','2099-12-10',8,8,80,false),('20000000-0000-4000-8000-000000000011','2099-12-11',8,8,NULL,false);
+SELECT vakaygo_confirm_listing_price(id,operator_id,price_version) FROM listings WHERE id='20000000-0000-4000-8000-000000000011';
 DO $$ BEGIN
  INSERT INTO bookings(booking_number,traveler_id,operator_id,listing_id,start_date,guest_count,subtotal,total_amount,currency,payment_method)
  VALUES('audit-override-date','10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000011','2099-12-10',2,160,160,'USD','card');
@@ -223,8 +226,63 @@ DO $$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM bookings WHERE booking_number='audit-other-date' AND status='pending')
  THEN RAISE EXCEPTION 'An override on another date still forced a price request'; END IF;
  UPDATE listings SET price_unit='event' WHERE id='20000000-0000-4000-8000-000000000011';
+ PERFORM vakaygo_confirm_listing_price(id,operator_id,price_version) FROM listings WHERE id='20000000-0000-4000-8000-000000000011';
  INSERT INTO bookings(booking_number,traveler_id,operator_id,listing_id,start_date,guest_count,subtotal,total_amount,currency,payment_method)
  VALUES('audit-per-event','10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000011','2099-12-11',3,65,65,'USD','card');
  IF NOT EXISTS(SELECT 1 FROM bookings WHERE booking_number='audit-per-event' AND subtotal=65)
  THEN RAISE EXCEPTION 'A per-event price was multiplied by guests'; END IF;
 END $$;
+
+-- Owner review, stale snapshots and checkout links. Keep downstream fixtures unchanged.
+BEGIN;
+DO $$
+DECLARE
+ target uuid:='20000000-0000-4000-8000-000000000001';
+ actor uuid:='10000000-0000-4000-8000-000000000001';
+ original uuid; receipt uuid; held uuid;
+BEGIN
+ SELECT price_version INTO original FROM listings WHERE id=target;
+ SELECT vakaygo_confirm_listing_price(target,actor,original) INTO receipt;
+ IF receipt IS NULL OR (SELECT count(*) FROM listing_price_confirmations WHERE listing_id=target)<>1
+ THEN RAISE EXCEPTION 'Retrying must return the same receipt'; END IF;
+ IF vakaygo_confirm_listing_price(target,'10000000-0000-4000-8000-000000000002',original) IS NOT NULL
+ THEN RAISE EXCEPTION 'Another user confirmed a price'; END IF;
+ UPDATE listings SET headline='Harmless content change' WHERE id=target;
+ UPDATE availability SET spots_remaining=1 WHERE listing_id=target AND date='2099-12-29';
+ IF NOT vakaygo_listing_bookable(target) THEN RAISE EXCEPTION 'Capacity or content edit reset pricing'; END IF;
+ PERFORM audit_book('price-link','2099-12-29');
+ SELECT id INTO held FROM bookings WHERE booking_number='price-link';
+ IF NOT vakaygo_booking_price_current(held) THEN RAISE EXCEPTION 'Pending charge lacks its exact receipt'; END IF;
+ UPDATE listing_price_confirmations SET confirmed_at=now()-interval '2160 hours',expires_at=now() WHERE id=receipt;
+ IF vakaygo_listing_bookable(target) OR vakaygo_booking_price_current(held)
+ THEN RAISE EXCEPTION 'Expired price stayed payable'; END IF;
+ BEGIN
+   PERFORM audit_book('expired-price','2099-12-30');
+   RAISE EXCEPTION 'Booking succeeded with expired price';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE 'VG_BOOKING:%' THEN RAISE; END IF; END;
+ PERFORM vakaygo_confirm_listing_price(target,actor,original);
+ IF NOT vakaygo_listing_bookable(target) OR vakaygo_booking_price_current(held)
+ THEN RAISE EXCEPTION 'Renewal must reopen new bookings only'; END IF;
+ BEGIN
+   UPDATE bookings SET status='confirmed',paid_at=now() WHERE id=held;
+   RAISE EXCEPTION 'Old payment link revived';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE 'VG_BOOKING:%price%' THEN RAISE; END IF; END;
+ UPDATE bookings SET status='cancelled' WHERE id=held;
+ UPDATE listings SET price_amount=66 WHERE id=target;
+ UPDATE listings SET price_amount=65 WHERE id=target;
+ IF vakaygo_listing_price_current(target) OR vakaygo_confirm_listing_price(target,actor,original) IS NOT NULL
+ THEN RAISE EXCEPTION 'Changing the price back restored the old review'; END IF;
+ SELECT price_version INTO original FROM listings WHERE id=target;
+ PERFORM vakaygo_confirm_listing_price(target,actor,original);
+ UPDATE availability SET price_override=70 WHERE listing_id=target AND date='2099-12-30';
+ IF vakaygo_listing_bookable(target) OR vakaygo_confirm_listing_price(target,actor,original) IS NOT NULL
+ THEN RAISE EXCEPTION 'Unreviewed seasonal price became payable'; END IF;
+ SELECT vakaygo_confirm_listing_price(id,actor,price_version) INTO receipt FROM listings WHERE id=target;
+ IF NOT EXISTS(SELECT 1 FROM listing_price_confirmations WHERE id=receipt AND price_amount=65
+   AND price_unit='person' AND price_currency='USD' AND operator_id=actor
+   AND overrides::jsonb @> '[{"date":"2099-12-30","price":"70.00"}]'::jsonb)
+ THEN RAISE EXCEPTION 'Receipt did not preserve the calendar'; END IF;
+ DELETE FROM availability WHERE listing_id=target AND date='2099-12-30';
+ IF vakaygo_listing_bookable(target) THEN RAISE EXCEPTION 'Deleted seasonal price kept approval'; END IF;
+END $$;
+ROLLBACK;

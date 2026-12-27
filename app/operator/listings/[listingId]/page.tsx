@@ -20,6 +20,7 @@ import { BOOKABLE_PRICE_UNITS, bookingFieldGaps, isBookablePriceUnit, priceUnitL
 import Link from "next/link";
 import PhotoUploader from "@/components/operator/photo-uploader";
 import { AIDescriptionButton } from "@/components/operator/ai-description-button";
+import { PriceConfirmation } from "@/components/operator/price-confirmation";
 
 type ListingData = {
   id: string;
@@ -32,6 +33,7 @@ type ListingData = {
   address: string | null;
   parish: string | null;
   priceAmount: string | null;
+  priceCurrency?: string | null;
   priceUnit: string | null;
   islandSlug: string;
   cancellationPolicy: string | null;
@@ -182,7 +184,9 @@ export default function EditListingPage() {
       const data = await res.json();
       if (res.status === 401) return;
       if (!res.ok) throw new Error(data.error || "Your changes could not be saved. Please try again.");
-      setListing(current => current ? { ...current, title, headline, description, address, parish, status, typeData: { ...current.typeData, included: includedItems, excluded: excludedItems, meetingPoint } } : current);
+      setListing(current => current ? { ...current, title, headline, description, address, parish, status,
+        priceAmount: price || null, priceUnit: priceUnit || current.priceUnit,
+        typeData: { ...current.typeData, included: includedItems, excluded: excludedItems, meetingPoint } } : current);
       setSaved(true);
       saveTimer.current = setTimeout(() => setSaved(false), 8000);
     } catch (cause) {
@@ -250,6 +254,9 @@ export default function EditListingPage() {
     );
   }
 
+  const currency = listing.priceCurrency || "USD";
+  const unitPrefix = currency === "USD" ? "$" : currency + " ";
+  const priceChanged = price !== (listing.priceAmount || "") || priceUnit !== (listing.priceUnit || "");
   return (
     <div className="max-w-3xl mx-auto">
       <div className="flex items-center justify-between mb-8">
@@ -278,6 +285,11 @@ export default function EditListingPage() {
         <Link href={`/operator/onboarding/${listing.id}`} className="inline-block font-semibold text-gold-700">Continue business onboarding</Link>
         <Link href={`/operator/listings/${listing.id}/calendar`} className="inline-block font-semibold text-gold-700">Open dates and calendar</Link>
       </div>
+      {listing.status !== "draft" && <div className="mb-5 scroll-mt-24" id="confirm-prices">
+        <h2 className="mb-2 font-semibold text-navy-700 [overflow-wrap:anywhere]">{listing.title}</h2>
+        <PriceConfirmation key={JSON.stringify([listing.id, listing.priceAmount, listing.priceUnit])}
+          listingId={listing.id} listingType={listing.type} title={listing.title} editing unsaved={priceChanged || saving} />
+      </div>}
       <form onSubmit={handleSave} className="space-y-6">
         <fieldset disabled={saving} className="space-y-6 min-w-0">
         {/* Status */}
@@ -688,15 +700,16 @@ export default function EditListingPage() {
           <h2 className="font-bold text-navy-700 mb-4">Pricing</h2>
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label htmlFor="edit-price" className="block text-sm font-medium text-navy-600 mb-1.5">Price (USD)</label>
+              <label htmlFor="edit-price" className="block text-sm font-medium text-navy-600 mb-1.5">Price ({currency})</label>
               <div className="relative">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-navy-400">$</span>
                 <input
                 id="edit-price"
                   type="number"
+                  step="0.01"
+                  inputMode="decimal"
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
-                  className="w-full pl-8 pr-4 py-3 rounded-xl bg-cream-50 text-navy-700 outline-none focus:ring-2 focus:ring-gold-500/50"
+                  className="w-full scroll-mt-32 px-4 py-3 rounded-xl bg-cream-50 text-navy-700 outline-none focus:ring-2 focus:ring-gold-500/50"
                 />
               </div>
             </div>
@@ -718,15 +731,15 @@ export default function EditListingPage() {
             <div className="mt-4 p-4 bg-cream-50 rounded-xl text-sm">
               <div className="flex justify-between">
                 <span className="text-navy-400">Your price</span>
-                <span className="text-navy-700 font-medium">${parseFloat(price || "0").toFixed(2)}</span>
+                <span className="text-navy-700 font-medium">{unitPrefix}{parseFloat(price || "0").toFixed(2)}</span>
               </div>
               <div className="flex justify-between mt-1">
                 <span className="text-navy-400">VakayGo commission ({((CATEGORY_RATES[listing?.type || "tour"]?.operatorFee || 0.05) * 100).toFixed(0)}%)</span>
-                <span className="text-navy-700">-${(parseFloat(price || "0") * (CATEGORY_RATES[listing?.type || "tour"]?.operatorFee || 0.05)).toFixed(2)}</span>
+                <span className="text-navy-700">-{unitPrefix}{(parseFloat(price || "0") * (CATEGORY_RATES[listing?.type || "tour"]?.operatorFee || 0.05)).toFixed(2)}</span>
               </div>
               <div className="flex justify-between mt-1 pt-2 border-t border-cream-200 font-semibold">
                 <span className="text-navy-700">You earn</span>
-                <span className="text-teal-600">${(parseFloat(price || "0") * (1 - (CATEGORY_RATES[listing?.type || "tour"]?.operatorFee || 0.05))).toFixed(2)}</span>
+                <span className="text-teal-600">{unitPrefix}{(parseFloat(price || "0") * (1 - (CATEGORY_RATES[listing?.type || "tour"]?.operatorFee || 0.05))).toFixed(2)}</span>
               </div>
             </div>
           )}
@@ -942,6 +955,9 @@ export default function EditListingPage() {
           </div>
         )}
 
+        {listing.status !== "draft" && <p className="text-sm text-navy-600">
+          {priceChanged ? "Save your changes first, then confirm the new prices." : <a href="#confirm-prices" className="font-semibold text-teal-700 underline">Review and confirm saved prices</a>}
+        </p>}
         {/* Save */}
         <div className="flex items-center justify-between">
           <button
