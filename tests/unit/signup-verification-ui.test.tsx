@@ -40,6 +40,75 @@ it("carries a listing claim through signup and into inbox verification", async (
   expect(router.push).toHaveBeenCalledExactlyOnceWith("/auth/verify-email?claim=20000000-0000-4000-8000-000000000009");
 });
 
+const listingId = "20000000-0000-4000-8000-000000000009";
+const preview = (id: string, title: string, claimVerified = false) => Response.json({
+  listing: { id, title, slug: "harbor-kayaks", islandName: "Grenada", islandSlug: "grenada", claimVerified },
+});
+const renderSignup = async (query: string) => {
+  navigation.query = query;
+  await act(async () => root.render(<SignUpPage />));
+};
+
+it.each([`claim=${listingId}`, `role=traveler&claim=${listingId}`, `next=/operator/claim/${listingId}`])(
+  "shows the listing and sign-in before both signup options and keeps a business account for %s", async query => {
+    const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+    fetchMock.mockResolvedValueOnce(preview(listingId, "Harbor Kayaks"));
+    await renderSignup(query);
+    const text = container.textContent!;
+    expect(text).toContain("You are claiming Harbor Kayaks in Grenada");
+    expect(text).toContain("Use your business email");
+    expect(text).toContain("email code, text, call or team review");
+    expect(text).toContain("Claiming does not enable bookings");
+    expect(text).not.toContain("Change role");
+    expect(container.querySelector(`a[href="/auth/signin?next=/operator/claim/${listingId}"]`)?.textContent).toBe("Sign in to continue");
+    expect(text.indexOf("Harbor Kayaks")).toBeLessThan(text.indexOf("Continue with Google"));
+    expect(text.indexOf("Sign in to continue")).toBeLessThan(text.indexOf("Continue with Google"));
+    expect(text.indexOf("Sign in to continue")).toBeLessThan(text.indexOf("Full Name"));
+    await act(async () => Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("Continue with Google"))!.click());
+    const google = new URL(assign.mock.calls[0][0]);
+    expect(google.pathname).toBe("/api/auth/google");
+    expect(Object.fromEntries(google.searchParams)).toEqual({ role: "operator", claim: listingId });
+    await submit();
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ role: "operator", claimListingId: listingId });
+    expect(router.push).toHaveBeenCalledExactlyOnceWith(`/auth/verify-email?claim=${listingId}`);
+  },
+);
+
+it("clears the previous listing immediately and ignores a late response after navigation", async () => {
+  const second = "20000000-0000-4000-8000-000000000010";
+  const third = "20000000-0000-4000-8000-000000000011";
+  let finish!: (value: Response) => void;
+  fetchMock.mockResolvedValueOnce(preview(listingId, "First business"))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(preview(third, "Current business", true));
+  await renderSignup(`claim=${listingId}`);
+  expect(container.textContent).toContain("First business");
+  await renderSignup(`claim=${second}`);
+  expect(container.textContent).not.toContain("First business");
+  await renderSignup(`claim=${third}`);
+  expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true);
+  await act(async () => finish(preview(second, "Stale business")));
+  expect(container.textContent).toContain("Already claimed Current business");
+  expect(container.textContent).not.toContain("Stale business");
+  expect(container.textContent).not.toContain("claim instantly");
+  await renderSignup("");
+  expect(container.textContent).not.toContain("Current business");
+  expect(container.textContent).toContain("How will you use VakayGo?");
+});
+
+it("keeps traveler signup available outside a claim and resets the role for a new claim even if lookup fails", async () => {
+  await renderSignup("claim=invalid");
+  await act(async () => Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("Traveler"))!.click());
+  expect(container.textContent).toContain("Signing up as a traveler");
+  expect(container.textContent).toContain("Change role");
+  expect(fetchMock).not.toHaveBeenCalled();
+  fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  await renderSignup(`claim=${listingId}`);
+  expect(container.textContent).not.toContain("Change role");
+  await submit();
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ role: "operator", claimListingId: listingId });
+});
+
 it("keeps a claim listing when a signed-out visitor chooses sign up", async () => {
   navigation.query = "next=/operator/claim/20000000-0000-4000-8000-000000000009";
   await act(async () => root.render(<SignInPage />));
