@@ -82,6 +82,8 @@ type Context = {
   listing_id: string; operator_id: string; title: string; slug: string; island_slug: string; listing_status: string;
   onboarding: Onboarding | null; payout_profile?: PayoutProfile | null; claim_valid: boolean; listing_valid: boolean; db_bookable: boolean; launch_enabled: boolean;
   config_environment: string | null; config_platform: string | null; config_countries: string[];
+  price_current: boolean; ready_except_price: boolean;
+  price_amount: string; price_currency: string; price_unit: string;
   /** Which parts of vakaygo_listing_setup_valid hold, so the operator is told exactly what is missing. */
   has_price?: boolean | null; has_capacity?: boolean | null; has_policy?: boolean | null; has_open_dates?: boolean | null; has_price_unit?: boolean | null;
 };
@@ -100,6 +102,8 @@ async function context(listingId: string): Promise<Context | undefined> {
      AND v.operator_id=l.operator_id AND n.operator_id=l.operator_id AND v.status='verified' AND v.verified_at IS NOT NULL
      AND v.provider_approved_at IS NOT NULL AND v.provider_verification_id IS NOT NULL AND v.revoked_at IS NULL) claim_valid,
    vakaygo_listing_setup_valid(l.id) listing_valid,vakaygo_listing_bookable(l.id) db_bookable,
+   vakaygo_listing_price_current(l.id) price_current,vakaygo_listing_ready_except_price(l.id) ready_except_price,
+   l.price_amount::text price_amount,l.price_currency,l.price_unit,
    coalesce((SELECT enabled FROM feature_flags WHERE key='booking_launch_enabled'),false) launch_enabled,
    c.environment config_environment,c.platform_account_id config_platform,c.allowed_countries config_countries
    FROM listings l JOIN islands i ON i.id=l.island_id LEFT JOIN listing_onboarding n ON n.listing_id=l.id
@@ -178,6 +182,7 @@ function reasonFor(ctx: Context): string {
     && Date.now() - Date.parse(ctx.onboarding.provider_checked_at) >= PROVIDER_READINESS_TTL_MS ? "payments_stale" : "payments_unavailable";
   if (!r.activation) return "not_activated";
   if (process.env.BOOKINGS_ENABLED !== "true" || !ctx.launch_enabled) return "bookings_disabled";
+  if (ctx.price_current !== true) return ctx.ready_except_price ? "price_unconfirmed" : "onboarding_incomplete";
   return ctx.db_bookable ? "ready" : "onboarding_incomplete";
 }
 export async function bookingLaunchEnabled(): Promise<boolean> {
@@ -192,6 +197,7 @@ export async function bookingLaunchEnabled(): Promise<boolean> {
 }
 export async function getListingBookingEligibility(listingId: string, options: { refreshProvider?: boolean } = {}): Promise<{
   eligible: boolean; reason: string; operatorId: string | null; stripeAccountId: string | null; paymentMode?: "destination" | "platform";
+  price?: { amount: string; unit: string; currency: string };
 }> {
   const closed = { eligible: false, reason: "bookings_disabled", operatorId: null, stripeAccountId: null };
   if (!UUID.test(listingId)) return { ...closed, reason: "not_found" };
@@ -204,6 +210,7 @@ export async function getListingBookingEligibility(listingId: string, options: {
     return {
       eligible: reason === "ready",
       reason,
+      ...(reason === "ready" ? { price: { amount: ctx.price_amount, unit: ctx.price_unit, currency: ctx.price_currency } } : {}),
       operatorId: ctx.operator_id,
       stripeAccountId: ctx.onboarding?.stripe_account_id || (usePlatformEscrow ? ctx.config_platform : null),
       ...(usePlatformEscrow ? { paymentMode: "platform" as const } : {}),
@@ -231,7 +238,7 @@ export async function getOnboardingStatus(listingId: string, operatorId: string,
       ? { price: !ctx.has_price, capacity: !ctx.has_capacity, policy: !ctx.has_policy, openDates: !ctx.has_open_dates,
           ...(typeof ctx.has_price_unit === "boolean" ? { unit: !ctx.has_price_unit } : {}) } : null,
     state: reason === "ready" ? "ready" : !r.claim ? "unclaimed" : !r.business || !r.terms || !r.representative ? "onboarding_incomplete" : "onboarding_pending",
-    eligible: reason === "ready", reason, requirements: r,
+    eligible: reason === "ready", reason, requirements: r, priceCurrent: ctx.price_current === true,
     bookingsEnabled: process.env.BOOKINGS_ENABLED === "true" && ctx.launch_enabled && deploymentMatchesConfiguration(ctx.config_environment, ctx.config_platform, ctx.config_countries),
     business: { legalName: n?.business_legal_name || "", country: n?.business_country || "", address: n?.business_address || "", representativeName: n?.representative_name || "" },
     termsVersion: OPERATOR_TERMS_VERSION,

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { bookingPaymentEligible } from "@/lib/booking-payment-eligibility";
 
 const now = Date.parse("2026-10-16T18:00:00Z");
-const booking = { status: "pending", paidAt: null, cancellationRequestedAt: null, operatorId: "operator", datesAvailable: true,
+const booking = { status: "pending", paidAt: null, cancellationRequestedAt: null, operatorId: "operator", datesAvailable: true, priceCurrent: true,
   checkoutSessionId: "cs_current", checkoutExpiresAt: new Date(now + 60000), checkoutStripeAccountId: "acct_current", paymentMode: "platform" };
 const eligibility = { eligible: true, operatorId: "operator", stripeAccountId: "acct_current", paymentMode: "platform" as const };
 
@@ -18,7 +18,7 @@ describe("booking payment resumption", () => {
   it.each([
     { checkoutStripeAccountId: "acct_old" }, { checkoutExpiresAt: new Date(now) }, { checkoutExpiresAt: null },
     { paidAt: new Date(now) }, { cancellationRequestedAt: new Date(now) }, { status: "requested" }, { status: "cancelled" },
-    { datesAvailable: false }, { operatorId: "old-owner" },
+    { datesAvailable: false }, { priceCurrent: false }, { operatorId: "old-owner" },
   ])("closes invalid booking states %j", update => {
     expect(bookingPaymentEligible({ ...booking, ...update }, eligibility, now)).toBe(false);
   });

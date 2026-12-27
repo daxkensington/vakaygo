@@ -17,7 +17,10 @@ it("welcomes an approved claim with the three remaining steps and a link to that
   expect(message.html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;Tours");
   expect(message.html).toContain(`href="https://vakaygo.com/operator/setup/${listingId}"`);
   expect(message.html).toContain("Start onboarding");
-  expect(message.html).toContain("We opened the next 90 days for bookings");
+  expect(message.html).toContain("We added 90 days to your calendar");
+  expect(message.html).not.toContain("days for bookings");
+  expect(message.html).toContain("save and confirm your prices");
+  expect(message.html).toContain("every 90 days");
   expect(message.html).toContain("Confirm your company details and accept the operator terms");
   expect(message.html).toContain("Tell us how you want to be paid");
   expect(message.html).not.toContain("/operator/listings\"");
@@ -27,7 +30,7 @@ it("skips the open-dates line when the listing already had availability and fall
   sendEmail.mockClear();
   await sendClaimDecision({ to: "owner@example.invalid", contactName: "Ronnie", listingTitle: "Faro a Colón", approved: true, adminNotes: "Approved by admin review", openedDays: 0 });
   const [message] = sendEmail.mock.calls[0];
-  expect(message.html).not.toContain("We opened the next");
+  expect(message.html).not.toContain("days to your calendar");
   expect(message.html).toContain('href="https://vakaygo.com/operator/listings"');
   expect(message.html).toContain("Approved by admin review");
 });

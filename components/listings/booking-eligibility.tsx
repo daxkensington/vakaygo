@@ -4,9 +4,14 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 
+type BookingState = {
+  listingId: string; eligible: boolean; reason: string;
+  price?: { amount: string; unit: string; currency: string };
+};
+
 /** Cached listing data is informational. Only a fresh API response enables controls. */
 export function useCurrentBookingEligibility(listingId?: string) {
-  const [state, setState] = useState({ listingId: "", eligible: false, reason: "checking" });
+  const [state, setState] = useState<BookingState>({ listingId: "", eligible: false, reason: "checking" });
   const sequence = useRef(0);
   const invalidatePending = useCallback(() => { ++sequence.current; }, []);
   const refresh = useCallback(async () => {
@@ -18,7 +23,9 @@ export function useCurrentBookingEligibility(listingId?: string) {
       const response = await fetch(`/api/listings/eligibility?listingId=${encodeURIComponent(listingId)}`, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
       const data = await response.json();
       const eligible = response.ok && data.eligible === true;
-      if (sequence.current === request) setState({ listingId, eligible, reason: typeof data.reason === "string" ? data.reason : "unavailable" });
+      const price = eligible && typeof data.price?.amount === "string" && Number(data.price.amount) > 0
+        && typeof data.price.unit === "string" && typeof data.price.currency === "string" ? data.price : undefined;
+      if (sequence.current === request) setState({ listingId, eligible, price, reason: response.ok && typeof data.reason === "string" ? data.reason : "unavailable" });
       return sequence.current === request && eligible;
     } catch {
       if (sequence.current === request) setState({ listingId, eligible: false, reason: "unavailable" });
@@ -33,9 +40,10 @@ export function useCurrentBookingEligibility(listingId?: string) {
       void refresh();
     };
     const rejected = (event: Event) => {
-      if ((event as CustomEvent<{ listingId: string }>).detail?.listingId !== listingId) return;
+      const detail = (event as CustomEvent<{ listingId: string; code?: string }>).detail;
+      if (detail?.listingId !== listingId) return;
       invalidatePending();
-      setState({ listingId: listingId || "", eligible: false, reason: "unavailable" });
+      setState({ listingId: listingId || "", eligible: false, reason: detail?.code === "PRICE_UNCONFIRMED" ? "price_unconfirmed" : "unavailable" });
     };
     void Promise.resolve().then(refresh);
     window.addEventListener("vakaygo:booking-unavailable", rejected);
@@ -53,11 +61,12 @@ export function useCurrentBookingEligibility(listingId?: string) {
     };
   }, [listingId, refresh, invalidatePending]);
 
-  return { eligible: state.listingId === listingId && state.eligible === true, reason: state.reason, refresh };
+  const current = state.listingId === listingId;
+  return { eligible: current && state.eligible === true, reason: current ? state.reason : "checking", price: current ? state.price : undefined, refresh };
 }
 
-export function invalidateBookingControls(listingId: string) {
-  window.dispatchEvent(new CustomEvent("vakaygo:booking-unavailable", { detail: { listingId } }));
+export function invalidateBookingControls(listingId: string, code?: string) {
+  window.dispatchEvent(new CustomEvent("vakaygo:booking-unavailable", { detail: { listingId, code } }));
 }
 
 export function BookingUnavailableNotice({ listingId, operatorId, unclaimed = false }: {
@@ -86,6 +95,13 @@ export function BookingEligibilityGate({ bookingEligible, listingId, operatorId,
   bookingEligible?: boolean; listingId: string; operatorId?: string; unclaimed?: boolean; children: ReactNode;
 }) {
   const current = useCurrentBookingEligibility(bookingEligible === true && unclaimed !== true ? listingId : undefined);
+  if (!current.eligible && current.reason === "price_unconfirmed" && !unclaimed) {
+    return <aside className="rounded-2xl border border-cream-200 bg-white p-6" aria-label="Booking availability">
+      <h2 className="text-lg font-bold text-navy-700">Price on request</h2>
+      <p className="mt-2 text-sm text-navy-600">Online payment is closed until the business confirms its price.</p>
+      <a href="#contact-operator" className="mt-3 inline-block font-semibold text-gold-700 underline">Ask for a price</a>
+    </aside>;
+  }
   if (bookingEligible !== true || unclaimed === true || !current.eligible) return <BookingUnavailableNotice listingId={listingId} operatorId={operatorId} unclaimed={unclaimed} />;
   return children;
 }

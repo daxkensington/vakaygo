@@ -2,9 +2,10 @@
 
 import { operatorFetch as fetch } from "@/lib/operator-session";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ClaimFinder } from "@/components/business/claim-finder";
+import { PriceConfirmation, savedPriceText } from "@/components/operator/price-confirmation";
 import {
   Plus,
   Search,
@@ -29,6 +30,8 @@ type MyListing = {
   type: string;
   status: string;
   priceAmount: string | null;
+  priceCurrency: string | null;
+  priceConfirmed: boolean;
   priceUnit: string | null;
   avgRating: string | null;
   reviewCount: number | null;
@@ -57,6 +60,10 @@ export default function ListingsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [error, setError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const showSavedPrice = useCallback((id: string, { priceAmount, priceCurrency, priceUnit, current }: Pick<MyListing, "priceAmount" | "priceCurrency" | "priceUnit"> & { current: boolean }) => {
+    setListings(rows => rows.map(row => row.id === id ? { ...row, priceAmount, priceCurrency, priceUnit, priceConfirmed: current } : row));
+  }, []);
 
   useEffect(() => {
     let active = true; const controller = new AbortController();
@@ -161,8 +168,8 @@ export default function ListingsPage() {
                 </div>
 
                 {/* Info */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
+                <div className="min-w-0 flex-1 basis-40">
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
                     <h3 className="font-semibold text-navy-700 truncate">
                       {listing.title}
                     </h3>
@@ -170,7 +177,7 @@ export default function ListingsPage() {
                       {listing.status.replace("_", " ")}
                     </span>
                   </div>
-                  <div className="flex items-center gap-3 text-xs text-navy-400">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-navy-400">
                     <span className="capitalize">{listing.type}</span>
                     <span>·</span>
                     <span>{listing.islandName}</span>
@@ -186,14 +193,14 @@ export default function ListingsPage() {
                     {listing.priceAmount && parseFloat(listing.priceAmount) > 0 && (
                       <>
                         <span>·</span>
-                        <span>${parseFloat(listing.priceAmount).toFixed(0)}/{listing.priceUnit}</span>
+                        <span>{savedPriceText(listing)}</span>
                       </>
                     )}
                   </div>
                 </div>
 
                 {/* Actions */}
-                <div className="flex w-full sm:w-auto items-center gap-2 shrink-0">
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                   {listing.status === "active" && <Link
                     href={`/${listing.islandSlug}/${listing.slug}`}
                     className="w-9 h-9 bg-cream-50 rounded-lg flex items-center justify-center text-navy-400 hover:text-navy-600 hover:bg-cream-100 transition-colors"
@@ -220,6 +227,18 @@ export default function ListingsPage() {
                     <Edit size={16} />
                   </Link>
                 </div>
+                <div className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-cream-200 pt-3">
+                  <p className={`text-sm font-medium ${listing.priceConfirmed ? "text-teal-700" : "text-gold-800"}`}>
+                    {listing.priceConfirmed ? "Prices confirmed" : "Confirm prices to accept online bookings"}
+                  </p>
+                  <button type="button" aria-expanded={reviewId === listing.id}
+                    aria-label={`${reviewId === listing.id ? "Close prices" : "Review prices"} for ${listing.title}`}
+                    onClick={() => setReviewId(reviewId === listing.id ? null : listing.id)}
+                    className="min-h-10 rounded-lg border border-gold-300 bg-gold-50 px-3 py-2 text-sm font-semibold text-gold-800 hover:bg-gold-100">
+                    {reviewId === listing.id ? "Close prices" : listing.priceConfirmed ? "Review prices" : "Review and confirm"}
+                  </button>
+                </div>
+                {reviewId === listing.id && <PriceConfirmation listingId={listing.id} listingType={listing.type} title={listing.title} onLoaded={showSavedPrice} />}
               </div>
             );
           })}

@@ -97,7 +97,7 @@ function EligibleTransferBooking({ listingId, priceAmount, priceCurrency, maxGue
 
       const data = await res.json();
       if (!res.ok) {
-        if (data.code === "BOOKING_UNAVAILABLE") invalidateBookingControls(listingId);
+        if (data.code === "BOOKING_UNAVAILABLE" || data.code === "PRICE_UNCONFIRMED") invalidateBookingControls(listingId, data.code);
         setError(data.error || "Failed");
         return;
       }
@@ -131,7 +131,7 @@ function EligibleTransferBooking({ listingId, priceAmount, priceCurrency, maxGue
       });
       const data = await res.json();
       if (!res.ok || typeof data.url !== "string") {
-        invalidateBookingControls(listingId);
+        invalidateBookingControls(listingId, data.code);
         setError(data.error || "Payment setup failed");
         return;
       }

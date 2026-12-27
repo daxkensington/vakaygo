@@ -115,7 +115,8 @@ export async function GET(request: Request) {
         const claimed = await db
           .update(bookings)
           .set({ recoveryEmailSentAt: now })
-          .where(and(eq(bookings.id, b.id), isNull(bookings.recoveryEmailSentAt), eq(bookings.status, "pending"), sql`vakaygo_listing_bookable(${bookings.listingId})`))
+          .where(and(eq(bookings.id, b.id), isNull(bookings.recoveryEmailSentAt), eq(bookings.status, "pending"),
+            sql`vakaygo_listing_bookable(${bookings.listingId})`, sql`vakaygo_booking_price_current(${bookings.id})`))
           .returning({ id: bookings.id });
         if (claimed.length === 0) continue;
         try {

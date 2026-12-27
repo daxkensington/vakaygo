@@ -18,6 +18,7 @@ const listing = (id: string, changes: Partial<Listing> = {}): Listing => ({
   id, title: id, island: "Grenada", slug: id, destination: "grenada", type: "tour", status: "active",
   visible: true, bookable: true, available: true, paid_supported: true, custom_pricing: false,
   suspended: false, us_registered: false, company: true, representative: true, terms: true, previous_terms: true,
+  price_current: true, price_reminded: false,
   listing_valid: true, open_dates: true, price: 100, unit: "person", guests: 6, policy: "moderate",
   stripe: false, payments: true, activated: true, payout_status: "verified", revoked: false, ready_to_activate: true,
   opted_out: false, history: [], inquiries: 0, interests: 0, ...changes,
@@ -71,6 +72,17 @@ it("does not present database failure as a zero count or disclose the underlying
   expect(result.headers.get("cache-control")).toContain("no-store");
   expect(await result.text()).not.toContain("sensitive");
   expect(JSON.stringify(state.log.mock.calls)).not.toContain("sensitive");
+});
+
+it.each([true, false])("identifies an otherwise ready listing waiting on owner price review and tracks this cycle (%s)", sent => {
+  const report = summarizeOnboarding(snapshot([listing("rate", {
+    price_current: false, price_reminded: sent, bookable: false, available: false,
+    history: [{ stage: "price_confirmation", at: "2026-01-01T12:00:00Z" }],
+  })]), true);
+  expect(report).toMatchObject({ bookablePaid: 0, followUps: [{
+    nextParty: "operator", nextAction: "Confirm prices", missing: ["Current price confirmation"],
+    reminderLimit: 1, reminders: Number(sent), reminderStatus: sent ? "Price reminder sent" : "Price reminder pending",
+  }] });
 });
 
 it("separates pricing rules, launch and date constraints from activation", () => {

@@ -120,6 +120,31 @@ module.exports = async function eligibilityRegressions({load,dbFor,mocksFor,requ
     }}));
     await assert.rejects(service.expireBookingCheckout(bookingId,'cs_unrelated'),/identity mismatch/);assert.equal(expired,0);
   });
+  for (const type of ['tour','dining','transfer']) await check('Unconfirmed price cannot create any booking for '+type,async()=>{
+    const db=dbFor({listings:[{...listing,type}],bookings:[]});
+    const h=load('app/api/bookings/route.ts',mocksFor(db,{'@/server/business-onboarding':unavailable('price_unconfirmed')}));
+    const response=await h.POST(request({listingId,startDate:'2099-12-01',guestCount:1,...(type==='dining'?{reservationType:'table'}:{})}));
+    assert.equal(response.status,409);assert.equal((await response.json()).code,'PRICE_UNCONFIRMED');assert.equal(db.writes.length,0);
+  });
+  await check('A stale quote cannot create checkout even after listing reconfirmation',async()=>{
+    const db=dbFor({bookings:[{...pending(),checkoutSessionId:null,priceCurrent:false}]});let created=0;
+    const h=load('app/api/payments/create-checkout/route.ts',mocksFor(db,{'@/server/stripe':{createCheckoutSession:async()=>{created++;}}}));
+    assert.equal((await h.POST(request({bookingId}))).status,409);assert.equal(created,0);assert.equal(db.writes.length,0);
+  });
+  for (const checkoutSessionId of ['cs_test',null]) await check('A payment for a replaced quote is refunded without confirmation, saved session '+!!checkoutSessionId,async()=>{
+    const db=dbFor({bookings:[{...pending(),checkoutSessionId,priceCurrent:false}]});let refunded=0;
+    const h=load('app/api/payments/webhook/route.ts',mocksFor(db,{
+      '@/server/stripe':{constructWebhookEvent:()=>complete()},'@/server/payment-refunds':{queueRejectedPaymentRefund:async()=>{refunded++;}}
+    }));
+    assert.equal((await h.POST(request({},'POST',true))).status,200);assert.equal(refunded,1);assert.equal(db.writes.length,0);
+  });
+  await check('A current payment racing checkout persistence asks the provider to retry',async()=>{
+    const db=dbFor({bookings:[{...pending(),checkoutSessionId:null}]});let refunded=0;
+    const h=load('app/api/payments/webhook/route.ts',mocksFor(db,{
+      '@/server/stripe':{constructWebhookEvent:()=>complete()},'@/server/payment-refunds':{queueRejectedPaymentRefund:async()=>{refunded++;}}
+    }));
+    assert.equal((await h.POST(request({},'POST',true))).status,500);assert.equal(refunded,0);assert.equal(db.writes.length,0);
+  });
   await check('Unpublished booking dates cannot create a payment link',async()=>{
     const db=dbFor({bookings:[{...pending(),checkoutSessionId:null,datesAvailable:false}]});let created=0;
     const h=load('app/api/payments/create-checkout/route.ts',mocksFor(db,{'@/server/stripe':{createCheckoutSession:async()=>{created++;}}}));

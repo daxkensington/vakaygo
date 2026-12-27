@@ -17,7 +17,8 @@ export async function GET(request: Request) {
   for (const job of jobs) {
     try {
       const [b] = await q`SELECT b.*, l.title, l.type_data, u.email, u.name, u.phone, o.email AS operator_email,
-        vakaygo_listing_bookable(l.id) AS booking_eligible
+        CASE WHEN b.status IN ('pending','requested') THEN vakaygo_listing_bookable(l.id) AND vakaygo_booking_price_current(b.id)
+          ELSE vakaygo_listing_ready_except_price(l.id) END AS booking_eligible
         FROM bookings b JOIN listings l ON l.id=b.listing_id JOIN users u ON u.id=b.traveler_id JOIN users o ON o.id=b.operator_id WHERE b.id=${job.booking_id}`;
       if (!b) throw new Error("Booking missing from outbox");
       const refundFailed = ["failed","canceled"].includes(b.refund_status);

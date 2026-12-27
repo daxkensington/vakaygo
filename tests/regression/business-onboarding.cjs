@@ -25,6 +25,7 @@ const baseEnv = { DATABASE_URL:"postgresql://synthetic.invalid/test",BOOKINGS_EN
 function readyContext() {
   return { listing_id:id,operator_id:operator,title:"Synthetic business",slug:"synthetic",island_slug:"synthetic",
     listing_status:"active",claim_valid:true,listing_valid:true,db_bookable:true,launch_enabled:true,
+    price_current:true,ready_except_price:true,price_amount:"95.00",price_currency:"USD",price_unit:"person",
     config_environment:"test",config_platform:"acct_platform",config_countries:["CA"],
     onboarding:{ listing_id:id,operator_id:operator,verified_claim_id:"verified",business_legal_name:"Synthetic Ltd",
       business_country:"CA",business_address:"123 Synthetic Road",representative_name:"Synthetic Operator",
@@ -75,6 +76,17 @@ test("fully verified and activated business is eligible only with both launch ga
   for(const env of [{BOOKINGS_ENABLED:"false"},{BOOKINGS_ENABLED:""},{STRIPE_PLATFORM_ACCOUNT_ID:""},{STRIPE_SECRET_KEY:"sk_live_synthetic"},{STRIPE_CONNECT_COUNTRIES:""}]) {
     assert.equal((await load({env}).api.getListingBookingEligibility(id)).eligible,false);
   }
+});
+test("only a missing price on an otherwise ready listing surfaces a price request",async()=>{
+  const context=readyContext();context.price_current=false;context.db_bookable=false;
+  const {api}=load({context});
+  const result=await api.getListingBookingEligibility(id);
+  assert.equal(result.eligible,false);assert.equal(result.reason,"price_unconfirmed");assert.equal(result.price,undefined);
+  assert.equal((await api.getOnboardingStatus(id,operator)).priceCurrent,false);
+  context.ready_except_price=false;
+  assert.equal((await api.getListingBookingEligibility(id)).reason,"onboarding_incomplete");
+  context.launch_enabled=false;
+  assert.equal((await api.getListingBookingEligibility(id)).reason,"bookings_disabled");
 });
 test("legacy ownership and editable JSON cannot establish a verified claim",async()=>{
   const ctx=readyContext();ctx.onboarding=null;ctx.claim_valid=false;ctx.type_data={unclaimed:false,claimedAt:new Date().toISOString(),claimId:"forged"};

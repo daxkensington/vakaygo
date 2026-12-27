@@ -33,6 +33,7 @@ INSERT INTO operator_payout_profiles(listing_id,operator_id,payout_method,payout
 INSERT INTO availability(listing_id,date,spots,spots_remaining,is_blocked)
  SELECT l.id,current_date+offs,4,4,false FROM listings l CROSS JOIN generate_series(120,125) offs WHERE l.island_id=990018;
 
+SELECT vakaygo_confirm_listing_price(id,operator_id,price_version) FROM listings WHERE island_id=990018;
 -- Migration 0028: confirmed tax details or a US form signed earlier is enough; neither is not.
 DO $tax$
 DECLARE direct uuid := '72000000-0000-4000-8000-000000000002'; refused boolean := false;

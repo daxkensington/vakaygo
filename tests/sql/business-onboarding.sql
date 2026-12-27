@@ -89,6 +89,9 @@ BEGIN
  IF NOT vakaygo_activate_listing(target,actor) THEN RAISE EXCEPTION 'Complete setup should activate while global offer remains closed'; END IF;
  IF vakaygo_listing_bookable(target) THEN RAISE EXCEPTION 'Global launch flag still blocks activated business'; END IF;
  UPDATE feature_flags SET enabled=true WHERE key='booking_launch_enabled';
+ IF vakaygo_listing_bookable(target) THEN RAISE EXCEPTION 'Imported rate was never confirmed'; END IF;
+ UPDATE users SET email_verified=true WHERE id=actor;
+ PERFORM vakaygo_confirm_listing_price(id,actor,price_version) FROM listings WHERE id=target;
  IF NOT vakaygo_listing_bookable(target) THEN RAISE EXCEPTION 'Complete activated launched fixture should be eligible'; END IF;
  UPDATE listing_onboarding SET provider_checked_at=now()-interval '16 minutes' WHERE listing_id=target;
  IF vakaygo_listing_bookable(target) THEN RAISE EXCEPTION 'Expired provider readiness must close'; END IF;

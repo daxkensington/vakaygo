@@ -40,6 +40,7 @@ module.exports = async function checkoutSafetyRegressions({load,dbFor,mocksFor,c
     assert.deepEqual(t.counts(),{reads:1,expired:0,created:0,eligibilityReads:2});assert.equal(t.db.writes.length,0);
     const sql=[];const visit=condition=>{if(condition?.op==='sql')sql.push(condition.text);for(const child of condition?.args||[])visit(child);};visit(t.conditions.at(-1));
     assert.ok(sql.some(text=>text.includes('vakaygo_listing_bookable')));
+    assert.ok(sql.some(text=>text.includes('vakaygo_booking_price_current')));
     assert.ok(sql.some(text=>text.includes('vakaygo_booking_dates_available')));
     assert.ok(sql.some(text=>text.includes('current_listing.operator_id')&&text.includes('current_onboarding.stripe_account_id')&&text.includes('platform_account_id')));
   });
@@ -49,6 +50,7 @@ module.exports = async function checkoutSafetyRegressions({load,dbFor,mocksFor,c
     ['a changed payment rail',({eligibility})=>{eligibility.paymentMode='platform';}],
     ['a changed provider account',({eligibility})=>{eligibility.stripeAccountId='acct_replacement';}],
     ['a blocked booking calendar',({row})=>{row.datesAvailable=false;}],
+    ['a replaced price confirmation',({row})=>{row.priceCurrent=false;}],
     ['a cancellation request',({row})=>{row.cancellationRequestedAt=new Date();}],
     ['a cancelled status',({row})=>{row.status='cancelled';}],
     ['an already paid booking',({row})=>{row.paidAt=new Date();row.paymentId='pi_preserved';}],

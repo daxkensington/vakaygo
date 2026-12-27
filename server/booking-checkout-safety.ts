@@ -4,11 +4,15 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { bookings } from "@/drizzle/schema";
 import { expireCheckoutSession, retrieveCheckoutSession, verifyStripePlatformIdentity } from "@/server/stripe";
 
-export async function isBookingCalendarAvailable(bookingId: string): Promise<boolean> {
+/** Reconfirming today's listing price cannot revalidate yesterday's checkout. */
+export async function isBookingCheckoutAvailable(bookingId: string): Promise<boolean> {
   const db = drizzle(neon(process.env.DATABASE_URL!));
-  const [booking] = await db.select({ datesAvailable: sql<boolean>`vakaygo_booking_dates_available(${bookings.listingId},${bookings.startDate},${bookings.endDate},${bookings.guestCount},${bookings.id})` })
+  const [booking] = await db.select({
+    priceCurrent: sql<boolean>`vakaygo_booking_price_current(${bookings.id})`,
+    datesAvailable: sql<boolean>`vakaygo_booking_dates_available(${bookings.listingId},${bookings.startDate},${bookings.endDate},${bookings.guestCount},${bookings.id})`,
+  })
     .from(bookings).where(eq(bookings.id, bookingId)).limit(1);
-  return booking?.datesAvailable === true;
+  return booking?.priceCurrent === true && booking.datesAvailable === true;
 }
 
 /** Only expire a persisted booking's own hosted payment link. */

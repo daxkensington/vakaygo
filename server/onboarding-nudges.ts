@@ -7,22 +7,22 @@ import { signInHref } from "@/lib/claim-return";
 import { checkRecipientSendingWindow, isRestDay } from "@/lib/outreach-timezone";
 import {
   adminReviewDue, agreementContext, beforeSetupPage, completedSteps, decideNudge, describeNextStep, listingGapsFromFlags, nextOnboardingStep, priceOnFile, setupPageItems, setupPageNewsDue, snapshotFromOnboardingRow,
-  NUDGE_MAX_PER_STAGE, ONBOARDING_CHECKLIST, SETUP_ITEM, type NudgeSkipReason, type OnboardingStage, type SetupPageMail,
+  NUDGE_MAX_PER_STAGE, NUDGE_MIN_GAP_MS, NUDGE_OPERATOR_GAP_MS, ONBOARDING_CHECKLIST, SETUP_ITEM,
+  type NudgeSkipReason, type OnboardingStage, type SetupPageMail,
 } from "@/lib/onboarding-nudges";
 import { CATEGORY_RATES } from "@/lib/pricing";
 import { OPERATOR_TERMS_VERSION } from "@/server/business-onboarding";
-import { sendOnboardingNudge, sendOnboardingReviewReminderToTeam, sendSetupPageEmail } from "@/server/email-requests";
+import { sendOnboardingNudge, sendOnboardingReviewReminderToTeam, sendPriceConfirmationReminder, sendSetupPageEmail } from "@/server/email-requests";
 import { createNotification } from "@/server/notifications";
 import { createSetupLinkToken, setupLinkUrl } from "@/server/operator-setup-link";
 
 /**
  * Operator onboarding nudges — the I/O half of lib/onboarding-nudges.ts.
  *
- * Every 4 hours the cron asks for every claimed listing that is not activated,
- * works out the next step and whether a reminder is due, and emails the
- * business inside its own daytime hours. The reminder row is inserted BEFORE
- * the mail goes out (the unique index is the claim) and deleted if the
- * provider rejects it, so an overlapping run can never double-send.
+ * Every 4 hours the cron checks incomplete listings and previously activated
+ * listings that only need a price confirmation. Each send first reserves a
+ * reminder row. For a price reminder the reservation covers the whole cycle
+ * and survives uncertain provider responses.
  *
  * Payout profiles and listings that have waited on VakayGo's own review for
  * two days get the team one reminder a week, with an in-app note to admins.
@@ -122,6 +122,7 @@ export const nudgesEnabled = () => flagEnabled(NUDGE_FEATURE_FLAG);
 
 type CandidateRow = {
   listing_id: string; operator_id: string; title: string; listing_status: string;
+  price_cycle_id: string | null; price_currency: string; price_current: boolean | null;
   listing_type: string; price_amount: string | null; price_unit: string | null; max_guests: number | null; other_listing_open: boolean;
   island_slug: string; island_name: string; island_timezone: string | null;
   operator_email: string; operator_name: string | null; business_name: string | null; email_verified: boolean; can_use_link: boolean;
@@ -138,9 +139,25 @@ type CandidateRow = {
   history: { stage: string; sentAt: string }[];
 };
 
-async function candidates(): Promise<CandidateRow[]> {
+// Renewal is keyed to the most recent confirmation, even when the price is unchanged.
+// A listing without any prior confirmation uses its own id for the initial prompt.
+const latestPrice = `LEFT JOIN LATERAL (
+  SELECT c.id,c.expires_at FROM listing_price_confirmations c
+  WHERE c.listing_id=l.id AND c.operator_id=l.operator_id
+  ORDER BY c.confirmed_at DESC,c.id DESC LIMIT 1
+) pc ON true`;
+
+async function candidates(priceReminders: boolean, now: Date): Promise<CandidateRow[]> {
+  const priceDue = priceReminders ? `OR (
+    n.activated_at IS NOT NULL AND i.is_active AND vakaygo_listing_ready_except_price(l.id)
+    AND (NOT vakaygo_listing_price_current(l.id) OR pc.expires_at<=$1::timestamptz)
+    AND NOT EXISTS (SELECT 1 FROM operator_onboarding_nudges h WHERE h.listing_id=l.id
+      AND h.operator_id=l.operator_id AND h.price_cycle_id=coalesce(pc.id,l.id))
+  )` : "";
   return query<CandidateRow>(`
     SELECT l.id listing_id,l.operator_id,l.title,l.status listing_status,
+      ${priceReminders ? "CASE WHEN n.activated_at IS NOT NULL THEN coalesce(pc.id,l.id) END" : "NULL::uuid"} price_cycle_id,
+      l.price_currency,${priceReminders ? "vakaygo_listing_price_current(l.id)" : "NULL::boolean"} price_current,
       l.type::text listing_type,l.price_amount::text price_amount,l.price_unit,l.max_guests,
       EXISTS(SELECT 1 FROM listing_onboarding o WHERE o.operator_id=l.operator_id AND o.listing_id<>l.id AND vakaygo_listing_bookable(o.listing_id)) other_listing_open,
       i.slug island_slug,i.name island_name,i.timezone island_timezone,
@@ -167,10 +184,39 @@ async function candidates(): Promise<CandidateRow[]> {
     JOIN users u ON u.id=l.operator_id
     JOIN islands i ON i.id=l.island_id
     LEFT JOIN operator_payout_profiles p ON p.listing_id=l.id AND p.operator_id=l.operator_id
-    WHERE n.suspended_at IS NULL AND n.activated_at IS NULL
+    ${priceReminders ? latestPrice : ""}
+    WHERE n.suspended_at IS NULL AND (n.activated_at IS NULL ${priceDue})
       AND u.role IN ('operator','admin')
       AND lower(u.email) NOT IN ('unclaimed@vakaygo.com','demo@vakaygo.com')
-    ORDER BY n.updated_at ASC LIMIT 200`);
+    ORDER BY (n.activated_at IS NOT NULL) DESC,n.updated_at ASC,l.id LIMIT 200`, priceReminders ? [now.toISOString()] : []);
+}
+
+type ReminderStage = OnboardingStage | "price_confirmation";
+function priceReminderDecision(row: CandidateRow, operatorLast: number | null, now: Date):
+  { send: false; reason: NudgeSkipReason } | { send: true; stage: "price_confirmation"; nudgeNumber: 1; final: true } {
+  if (!row.activated_at || !row.claim_valid || row.suspended_at || row.listing_status !== "active") return { send: false, reason: "not_actionable" };
+  if (row.opted_out) return { send: false, reason: "opted_out" };
+  if (!row.email_verified) return { send: false, reason: "email_unverified" };
+  if (!row.operator_email?.includes("@")) return { send: false, reason: "no_email" };
+  if (row.history.some(entry => now.getTime() - Date.parse(entry.sentAt) < NUDGE_MIN_GAP_MS)) return { send: false, reason: "recently_nudged" };
+  if (operatorLast !== null && now.getTime() - operatorLast < NUDGE_OPERATOR_GAP_MS) return { send: false, reason: "operator_recently_nudged" };
+  return { send: true, stage: "price_confirmation", nudgeNumber: 1, final: true };
+}
+
+/** The owner may have confirmed, changed the price or opted out while the job was running. */
+async function verifyPriceReminder(row: CandidateRow, to: string) {
+  const [eligible] = await query<{ id: string }>(`
+    SELECT l.id FROM listings l JOIN users u ON u.id=l.operator_id JOIN islands i ON i.id=l.island_id
+    ${latestPrice}
+    WHERE l.id=$1::uuid AND l.operator_id=$2::uuid AND lower(trim(u.email))=$3 AND u.email_verified
+      AND i.is_active AND coalesce(pc.id,l.id)=$4::uuid AND l.price_amount=$5::numeric
+      AND l.price_currency=$6 AND l.price_unit=$7
+      AND vakaygo_listing_ready_except_price(l.id) AND NOT vakaygo_listing_price_current(l.id)
+      AND vakaygo_listing_claim_verified(l.id)
+      AND EXISTS (SELECT 1 FROM feature_flags WHERE key='operator_onboarding_nudges_enabled' AND enabled)
+      AND NOT EXISTS (SELECT 1 FROM operator_onboarding_nudge_optouts WHERE operator_id=l.operator_id)`,
+    [row.listing_id, row.operator_id, to, row.price_cycle_id, row.price_amount, row.price_currency, row.price_unit]);
+  if (!eligible) throw new Error("Price reminder no longer eligible");
 }
 
 /**
@@ -178,30 +224,32 @@ async function candidates(): Promise<CandidateRow[]> {
  * to the stage CHECK and the one-time sign-in marker; a git deploy applies no
  * migration, so each run asks instead of assuming.
  */
-export interface NudgeCapabilities { agreementStage: boolean; setupLinks: boolean }
+export interface NudgeCapabilities { agreementStage: boolean; setupLinks: boolean; priceReminders: boolean }
 export async function nudgeCapabilities(): Promise<NudgeCapabilities> {
   try {
-    const [row] = await query<{ agreement_stage: boolean; setup_links: boolean }>(`
+    const [row] = await query<{ agreement_stage: boolean; setup_links: boolean; price_reminders: boolean }>(`
       SELECT EXISTS(SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
                WHERE t.relname='operator_onboarding_nudges' AND c.contype='c'
                  AND pg_get_constraintdef(c.oid) LIKE '%agreement_update%') agreement_stage,
              EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
-               AND table_name='operator_onboarding_nudges' AND column_name='signin_used_at') setup_links`);
-    return { agreementStage: row?.agreement_stage === true, setupLinks: row?.setup_links === true };
+               AND table_name='operator_onboarding_nudges' AND column_name='signin_used_at') setup_links,
+             EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
+               AND table_name='operator_onboarding_nudges' AND column_name='price_cycle_id') price_reminders`);
+    return { agreementStage: row?.agreement_stage === true, setupLinks: row?.setup_links === true, priceReminders: row?.price_reminders === true };
   } catch (error) {
     logger.warn("Onboarding nudge capabilities unavailable", { error });
-    return { agreementStage: false, setupLinks: false };
+    return { agreementStage: false, setupLinks: false, priceReminders: false };
   }
 }
 
 export interface NudgeRunResult {
   dryRun: boolean;
   candidates: number;
-  sent: { listingId: string; title: string; stage: OnboardingStage; to: string; nudgeNumber: number }[];
+  sent: { listingId: string; title: string; stage: ReminderStage; to: string; nudgeNumber: number }[];
   /** Dry run only: who would have been emailed right now. */
-  wouldSend: { listingId: string; title: string; stage: OnboardingStage; to: string; nudgeNumber: number; localTime: string; setupPage?: SetupPageMail }[];
+  wouldSend: { listingId: string; title: string; stage: ReminderStage; to: string; nudgeNumber: number; localTime: string; setupPage?: SetupPageMail }[];
   skipped: Partial<Record<NudgeSkipReason | "claimed_elsewhere", number>>;
-  outsideHours: { listingId: string; stage: OnboardingStage; localTime: string; timeZone: string }[];
+  outsideHours: { listingId: string; stage: ReminderStage; localTime: string; timeZone: string }[];
   failed: { listingId: string; error: string }[];
   team: { items: number; sent: boolean; dueListings: string[] };
 }
@@ -212,11 +260,12 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
   const dryRun = options.dryRun === true;
   const origin = appOrigin();
   const previewSetup = dryRun && options.setupPageMail === true;
-  const [rows, capabilities, setupPageMail, recontact] = await Promise.all([
-    candidates(), nudgeCapabilities(),
+  const [capabilities, setupPageMail, recontact] = await Promise.all([
+    nudgeCapabilities(),
     previewSetup ? true : flagEnabled(SETUP_PAGE_MAIL_FLAG),
     previewSetup ? options.previewRecontact === true : flagEnabled(SETUP_PAGE_RECONTACT_FLAG),
   ]);
+  const rows = await candidates(capabilities.priceReminders, now);
   const result: NudgeRunResult = { dryRun, candidates: rows.length, sent: [], wouldSend: [], skipped: {}, outsideHours: [], failed: [], team: { items: 0, sent: false, dueListings: [] } };
   const skip = (reason: keyof NudgeRunResult["skipped"]) => { result.skipped[reason] = (result.skipped[reason] || 0) + 1; };
   const nudgedOperators = new Map<string, number>();
@@ -244,8 +293,10 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
       history, operatorLastNudgedAt: operatorLast === null ? null : new Date(operatorLast),
     };
     const listingGaps = listingGapsFromFlags({ hasPrice: row.has_price, hasCapacity: row.has_capacity, hasPolicy: row.has_policy, hasOpenDates: row.has_open_dates, hasPriceUnit: row.has_price_unit });
-    const items = setupPageMail && !PAID_ANOTHER_WAY.has(row.business_country || "") ? setupPageItems(snapshot, listingGaps) : null;
-    let decision = decideNudge(input, now);
+    const priceReminder = capabilities.priceReminders && !!row.price_cycle_id;
+    const items = !priceReminder && setupPageMail && !PAID_ANOTHER_WAY.has(row.business_country || "") ? setupPageItems(snapshot, listingGaps) : null;
+    if (items && row.price_current === false) items.push("confirmation of your saved prices");
+    let decision = priceReminder ? priceReminderDecision(row, operatorLast, now) : decideNudge(input, now);
     let news = false;
     if (recontact && !decision.send && items && step.kind === "stage" && setupPageNewsDue(input, now)) {
       const nudgeNumber = history.filter(entry => entry.stage === step.stage).length + 1;
@@ -257,7 +308,8 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
       listingId: row.listing_id, stripeConnected: snapshot.stripeConnected, listingGaps,
       agreement: agreementContext(snapshot.requirements, row.terms_accepted_at ? row.terms_version : null, OPERATOR_TERMS_VERSION),
     });
-    if (!content) { skip("not_actionable"); continue; }
+    const href = priceReminder ? `/operator/listings/${row.listing_id}` : content?.href;
+    if (!href) { skip("not_actionable"); continue; }
     const setupPage: SetupPageMail | undefined = items ? {
       items,
       onFile: priceOnFile({ priceAmount: row.price_amount, priceUnit: row.price_unit, maxGuests: row.max_guests }, listingGaps),
@@ -282,7 +334,12 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
     }
 
     // Claim first; only the winner sends.
-    const claimed = await query<{ id: string }>(
+    const claimed = priceReminder ? await query<{ id: string }>(
+      `INSERT INTO operator_onboarding_nudges(listing_id,operator_id,stage,recipient,sent_on,sent_at,price_cycle_id)
+       VALUES($1::uuid,$2::uuid,$3,$4,($5::timestamptz)::date,$5::timestamptz,$6::uuid)
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [row.listing_id, row.operator_id, decision.stage, to, now.toISOString(), row.price_cycle_id],
+    ) : await query<{ id: string }>(
       `INSERT INTO operator_onboarding_nudges(listing_id,operator_id,stage,recipient,sent_on,sent_at)
        VALUES($1::uuid,$2::uuid,$3,$4,($5::timestamptz)::date,$5::timestamptz)
        ON CONFLICT (listing_id,stage,sent_on) DO NOTHING RETURNING id`,
@@ -292,26 +349,35 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
     if (!claimed.length) { skip("claimed_elsewhere"); continue; }
     // The button signs the business in (one use, seven days) when the database can record that use and the account may use such a link.
     const setupToken = capabilities.setupLinks && row.can_use_link
-      ? createSetupLinkToken({ nudgeId: claimed[0].id, operatorId: row.operator_id, sessionVersion: Number(row.session_version), sentAt: now, next: content.href })
+      ? createSetupLinkToken({ nudgeId: claimed[0].id, operatorId: row.operator_id, sessionVersion: Number(row.session_version), sentAt: now, next: href })
       : null;
     const { nudgeNumber, final } = decision;
+    let priceDispatchStarted = false;
     try {
       const common = {
         to, operatorName: row.operator_name || row.business_name, listingTitle: row.title, nudgeNumber, final,
-        actionUrl: setupToken ? setupLinkUrl(origin, setupToken, content.href) : origin + content.href,
+        actionUrl: setupToken ? setupLinkUrl(origin, setupToken, href) : origin + href,
         signsIn: setupToken !== null,
         stopUrl: nudgeStopUrl(row.operator_id, origin),
       };
-      const delivery = await paced(() => setupPage ? sendSetupPageEmail({
+      const checklist = ONBOARDING_CHECKLIST.map(item => ({ label: item.label, done: snapshot.requirements[item.key] === true }));
+      if (typeof row.price_current === "boolean") checklist.push({ label: "Confirm saved prices every 90 days or when prices change", done: row.price_current });
+      const delivery = await paced(() => priceReminder ? sendPriceConfirmationReminder({
+        ...common, price: row.price_amount!, currency: row.price_currency, unit: row.price_unit!,
+        initial: row.price_cycle_id === row.listing_id,
+      }, {
+        idempotencyKey: `price-reminder-${claimed[0].id}`,
+        beforeSend: async () => { await verifyPriceReminder(row, to); priceDispatchStarted = true; },
+      }) : setupPage ? sendSetupPageEmail({
         ...common, ...setupPage,
-        signInUrl: origin + signInHref(null, { method: "email", next: content.href }),
+        signInUrl: origin + signInHref(null, { method: "email", next: href }),
       }) : sendOnboardingNudge({
         ...common,
         islandName: row.island_name,
-        next: content,
-        checklist: ONBOARDING_CHECKLIST.map(item => ({ label: item.label, done: snapshot.requirements[item.key] === true })),
-        completed: completedSteps(snapshot.requirements),
-        total: ONBOARDING_CHECKLIST.length,
+        next: content!,
+        checklist,
+        completed: completedSteps(snapshot.requirements) + Number(row.price_current === true),
+        total: checklist.length,
       }));
       const messageId = delivery?.data?.id;
       // The mail is out: losing its id must not delete the row, or the next run would send it again.
@@ -319,8 +385,12 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
         .catch(error => logger.warn("Onboarding nudge message id not saved", { listingId: row.listing_id, error }));
       result.sent.push({ listingId: row.listing_id, title: row.title, stage: decision.stage, to, nudgeNumber: decision.nudgeNumber });
     } catch (error) {
-      await query("DELETE FROM operator_onboarding_nudges WHERE id=$1::uuid", [claimed[0].id]).catch(() => undefined);
-      nudgedOperators.delete(row.operator_id);
+      // A timeout after a price send may mean the provider accepted it. Never
+      // start a new send for this cycle without resolving that uncertainty.
+      if (!priceDispatchStarted) {
+        await query("DELETE FROM operator_onboarding_nudges WHERE id=$1::uuid", [claimed[0].id]).catch(() => undefined);
+        nudgedOperators.delete(row.operator_id);
+      }
       logger.error("Onboarding nudge failed", { listingId: row.listing_id, stage: decision.stage, error });
       result.failed.push({ listingId: row.listing_id, error: error instanceof Error ? error.message : "send failed" });
     }

@@ -431,6 +431,7 @@ export const listings = pgTable(
     priceAmount: decimal("price_amount", { precision: 10, scale: 2 }),
     priceCurrency: varchar("price_currency", { length: 8 }).default("USD"),
     priceUnit: varchar("price_unit", { length: 32 }),
+    priceVersion: uuid("price_version").defaultRandom().notNull(),
     priceFrom: boolean("price_from").default(false),
     // Type-specific data stored as JSON
     typeData: json("type_data").$type<Record<string, unknown>>(),
@@ -548,6 +549,7 @@ export const bookings = pgTable(
   "bookings",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    priceConfirmationId: uuid("price_confirmation_id"),
     bookingNumber: varchar("booking_number", { length: 32 }).notNull().unique(),
     travelerId: uuid("traveler_id")
       .notNull()
@@ -1408,8 +1410,25 @@ export const outreachWebhookProofs = pgTable("outreach_webhook_proofs", {
   verifiedAt: timestamp("verified_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// ─── OPERATOR ONBOARDING NUDGES ───────────────────────────────
-// Reminders to claimed businesses that stalled before activation (lib/onboarding-nudges.ts).
+export const listingPriceConfirmations = pgTable("listing_price_confirmations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  listingId: uuid("listing_id").notNull().references(() => listings.id, { onDelete: "cascade" }),
+  operatorId: uuid("operator_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  version: uuid("version").notNull(),
+  priceAmount: decimal("price_amount", { precision: 10, scale: 2 }).notNull(),
+  priceCurrency: varchar("price_currency", { length: 8 }).notNull(),
+  priceUnit: varchar("price_unit", { length: 32 }).notNull(),
+  listingType: varchar("listing_type", { length: 32 }).notNull(),
+  overrides: json("overrides").$type<Array<{ date: string; price: string }>>().notNull(),
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, t => [
+  index("listing_price_confirmations_lookup").on(t.listingId, t.operatorId, t.confirmedAt.desc()),
+  check("listing_price_confirmations_price_amount_check", sql.raw("price_amount > 0")),
+  check("listing_price_confirmations_check", sql.raw("expires_at = confirmed_at + interval '2160 hours'")),
+]);
+
+// Setup reminders and price renewals for claimed businesses.
 export const operatorOnboardingNudges = pgTable("operator_onboarding_nudges", {
   id: uuid("id").defaultRandom().primaryKey(),
   listingId: uuid("listing_id").notNull().references(() => listings.id, { onDelete: "cascade" }),
@@ -1419,12 +1438,15 @@ export const operatorOnboardingNudges = pgTable("operator_onboarding_nudges", {
   sentOn: date("sent_on").notNull().defaultNow(),
   sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
   providerMessageId: varchar("provider_message_id", { length: 128 }),
+  priceCycleId: uuid("price_cycle_id"),
   // When the reminder's one-time sign-in button was used (migration 0022); null = unused.
   signinUsedAt: timestamp("signin_used_at", { withTimezone: true }),
 }, t => [
   uniqueIndex("operator_onboarding_nudges_daily_unique").on(t.listingId, t.stage, t.sentOn),
   index("operator_onboarding_nudges_listing_idx").on(t.listingId, t.sentAt),
-  check("operator_onboarding_nudges_stage_check", sql.raw("stage in ('business_details','agreement_update','listing_setup','payout_setup','payout_rejected','activate','admin_review')")),
+  uniqueIndex("operator_onboarding_nudges_price_cycle_unique").on(t.listingId, t.operatorId, t.priceCycleId),
+  check("operator_onboarding_nudges_price_cycle_check", sql.raw("(stage='price_confirmation') = (price_cycle_id IS NOT NULL)")),
+  check("operator_onboarding_nudges_stage_check", sql.raw("stage in ('business_details','agreement_update','listing_setup','payout_setup','payout_rejected','activate','admin_review','price_confirmation')")),
 ]);
 
 export const operatorOnboardingNudgeOptouts = pgTable("operator_onboarding_nudge_optouts", {

@@ -70,7 +70,7 @@ function request(body,method='POST',sig=false){return new Request('https://audit
 async function check(name,fn){const details=await fn();results.push({name,passed:true,...details});}
 
 const bookingId="11111111-1111-4111-8111-111111111111",listingId="22222222-2222-4222-8222-222222222222";
-const pending=()=>({id:bookingId,status:"pending",bookingNumber:"VG-TEST",travelerId:"traveler",operatorId:"operator",listingId,startDate:new Date("2099-12-01"),guestCount:1,totalAmount:"71.50",currency:"USD",checkoutSessionId:"cs_test",checkoutStripeAccountId:"acct_eligible",paymentMode:"destination",datesAvailable:true,paidAt:null,paymentId:null,cancellationRequestedAt:null,createdAt:new Date()});
+const pending=()=>({id:bookingId,status:"pending",bookingNumber:"VG-TEST",travelerId:"traveler",operatorId:"operator",listingId,startDate:new Date("2099-12-01"),guestCount:1,totalAmount:"71.50",currency:"USD",checkoutSessionId:"cs_test",checkoutStripeAccountId:"acct_eligible",paymentMode:"destination",datesAvailable:true,priceCurrent:true,paidAt:null,paymentId:null,cancellationRequestedAt:null,createdAt:new Date()});
 const complete=(extra={})=>({id:"evt_same",type:"checkout.session.completed",data:{object:{id:"cs_test",payment_intent:"pi_test",amount_total:7150,currency:"usd",payment_status:"paid",metadata:{bookingId},...extra}}});
 (async()=>{
  await check("Duplicate payment changes the booking once",async()=>{

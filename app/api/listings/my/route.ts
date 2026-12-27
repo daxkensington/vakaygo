@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import { listings, islands } from "@/drizzle/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { requireOperator } from "@/server/admin-auth";
 
 import { logger } from "@/lib/logger";
@@ -21,6 +21,8 @@ export async function GET() {
         type: listings.type,
         status: listings.status,
         priceAmount: listings.priceAmount,
+        priceCurrency: listings.priceCurrency,
+        priceConfirmed: sql<boolean>`vakaygo_listing_price_current(${listings.id})`,
         priceUnit: listings.priceUnit,
         maxGuests: listings.maxGuests,
         avgRating: listings.avgRating,

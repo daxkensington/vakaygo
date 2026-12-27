@@ -67,7 +67,7 @@ describe("payment readiness and payment return", () => {
   });
   it("stops offering Pay Now once checkout would refuse it (23 h)", () => {
     const now = Date.parse("2026-12-02T12:00:00Z");
-    const booking = { status: "pending", paidAt: null, cancellationRequestedAt: null, operatorId: "o", datesAvailable: true, checkoutSessionId: null, checkoutExpiresAt: null, checkoutStripeAccountId: null, paymentMode: null };
+    const booking = { status: "pending", paidAt: null, cancellationRequestedAt: null, operatorId: "o", datesAvailable: true, priceCurrent: true, checkoutSessionId: null, checkoutExpiresAt: null, checkoutStripeAccountId: null, paymentMode: null };
     const eligibility = { eligible: true, operatorId: "o", stripeAccountId: "acct_x" };
     expect(bookingPaymentEligible({ ...booking, createdAt: new Date(now - PAYMENT_LINK_MAX_AGE_MS + 60_000) }, eligibility, now)).toBe(true);
     expect(bookingPaymentEligible({ ...booking, createdAt: new Date(now - PAYMENT_LINK_MAX_AGE_MS - 60_000) }, eligibility, now)).toBe(false);

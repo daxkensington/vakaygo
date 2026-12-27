@@ -138,7 +138,8 @@ export async function getListingDetail(slug: string, islandSlug?: string) {
         .from(media)
         .where(and(eq(media.listingId, s.id), eq(media.isPrimary, true)))
         .limit(1);
-      return { ...s, ...(isQuarantinedLocation(s) ? { latitude: null, longitude: null } : {}), image: getImageUrl(img?.url) || null };
+    return { ...s, priceAmount: s.bookingEligible ? s.priceAmount : null,
+      ...(isQuarantinedLocation(s) ? { latitude: null, longitude: null } : {}), image: getImageUrl(img?.url) || null };
     })
   );
 
@@ -155,6 +156,9 @@ export async function getListingDetail(slug: string, islandSlug?: string) {
       typeData: sanitizedTypeData,
       images,
       bookingEligible: eligibility.eligible === true,
+      priceAmount: eligibility.eligible ? eligibility.price?.amount ?? listing.priceAmount : null,
+      priceCurrency: eligibility.price?.currency ?? listing.priceCurrency,
+      priceUnit: eligibility.price?.unit ?? listing.priceUnit,
       bookingEligibilityReason: eligibility.reason,
       isInstantBook: eligibility.eligible === true && listing.isInstantBook === true,
     },

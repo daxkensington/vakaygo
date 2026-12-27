@@ -79,7 +79,7 @@ export default function AdminPayoutProfilesPage() {
       setNotice(decision !== "verified"
         ? `${profile.listingTitle} is asked to check the details and send them again.`
         : data.warning || (data.listingActivated
-          ? `Approved. ${profile.listingTitle} is switched on for bookings, and the owner is told by email.`
+          ? `Payout details approved for ${profile.listingTitle}. Online bookings also require current price confirmation and all other checks to pass.`
           : `Approved. ${profile.listingTitle} can't be booked yet because something else is still missing. The owner is told by email where to finish.`));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed");

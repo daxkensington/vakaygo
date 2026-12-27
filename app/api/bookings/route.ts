@@ -111,6 +111,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "This listing is not available for booking" }, { status: 409 });
     }
     const eligibility = await getListingBookingEligibility(listing.id, { refreshProvider: true });
+    if (eligibility.reason === "price_unconfirmed") {
+      return NextResponse.json({ error: "Ask the business for its current price. No reservation or payment was made.", code: "PRICE_UNCONFIRMED" }, { status: 409 });
+    }
     if (!eligibility.eligible || eligibility.operatorId !== listing.operatorId) {
       return NextResponse.json({ error: "This business is not accepting bookings on VakayGo yet.", code: "BOOKING_UNAVAILABLE" }, { status: 409 });
     }
@@ -375,6 +378,7 @@ export async function GET(request: Request) {
         listingSlug: listings.slug,
         islandSlug: islands.slug,
         paidAt: bookings.paidAt,
+        priceCurrent: sql<boolean>`vakaygo_booking_price_current(${bookings.id})`,
         datesAvailable: sql<boolean>`vakaygo_booking_dates_available(${bookings.listingId},${bookings.startDate},${bookings.endDate},${bookings.guestCount},${bookings.id})`,
         checkoutSessionId: bookings.checkoutSessionId,
         checkoutExpiresAt: bookings.checkoutExpiresAt,
