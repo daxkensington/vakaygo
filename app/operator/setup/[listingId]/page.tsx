@@ -152,8 +152,8 @@ function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingI
     {dining && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">Travelers see this as your usual price. They send you a table request, which costs nothing: not for them, and not for you.</p>}
     {listing.type === "transfer" && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">{transferPrices(Number(price), unit, listing.priceCurrency)}</p>}
     {listing.type === "transport" && unit === "day" && <p className="text-sm text-navy-500">{ONE_DAY_RENTAL}</p>}
-    <label className={label}>{listing.type === "stay" ? "Most guests who can stay" : dining ? "Largest group you can seat" : listing.type === "transfer" ? "Most passengers you can take in one day" : "Most guests you can take in one day"}<input required type="number" inputMode="numeric" min="1" max="10000" step="1" value={guests} onChange={event => setGuests(event.target.value)} className={field} /></label>
-    {listing.type !== "stay" && !dining && <p className="text-sm text-navy-500">Once that many have booked, the day is full. {isPerBookingUnit(unit) && "Until then, different groups can book the same day. If you take only one group a day, block the day once it is booked. "}You can set a different number for any day in your calendar.</p>}
+    <label className={label}>{listing.type === "stay" ? "Most guests who can stay" : dining ? "Largest group you can seat" : listing.type === "transfer" ? "Most passengers per booking" : "Most guests per booking"}<input required type="number" inputMode="numeric" min="1" max="10000" step="1" value={guests} onChange={event => setGuests(event.target.value)} className={field} /></label>
+    {listing.type !== "stay" && !dining && <p className="text-sm text-navy-500">This is also the default number of spots per day. You can set a different daily limit in your calendar. {isPerBookingUnit(unit) && "Different groups can share the day’s spots. If you take only one group a day, block the day once it is booked."}</p>}
     {askPolicy && <label className={label}>Cancellation policy<select required value={policy} onChange={event => setPolicy(event.target.value)} className={field}>
       <option value="">Choose one</option>
       {(["flexible", "moderate", "strict", "non_refundable"] as const).map(value => <option key={value} value={value}>{value === "non_refundable" ? "Non-refundable" : value.charAt(0).toUpperCase() + value.slice(1)}: {CANCELLATION_POLICIES[value].summary}</option>)}
@@ -170,7 +170,8 @@ function ListingOnFile({ id, listing, waiting, onChange }: { id: string; listing
   const price = Number(listing.priceAmount);
   const commission = CATEGORY_RATES[listing.type]?.operatorFee;
   const dining = listing.type === "dining";
-  const guests = `${Number(listing.maxGuests).toLocaleString("en-US")} ${listing.maxGuests === 1 ? "guest" : "guests"}`;
+  const guest = listing.type === "transfer" ? "passenger" : "guest";
+  const guests = `${Number(listing.maxGuests).toLocaleString("en-US")} ${guest}${listing.maxGuests === 1 ? "" : "s"}`;
   const seen = dining ? "This is what travelers will see" : "This is what travelers will book";
   return <section aria-label="What travelers can book" className="mt-5 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-sm text-navy-700">
     <h2 className="flex items-center gap-3 font-medium">
@@ -184,7 +185,7 @@ function ListingOnFile({ id, listing, waiting, onChange }: { id: string; listing
       {dining
         ? <><li>Travelers send you a table request, for up to {guests}. It costs nothing: not for them, and not for you.</li></>
         : <>
-          <li>Up to {guests}{listing.type === "stay" ? "" : " a day"}{listing.type !== "stay" && isPerBookingUnit(listing.priceUnit) && ". Different groups can book the same day until that number is reached."}</li>
+          <li>Up to {guests}{listing.type !== "stay" && <> per booking. Your calendar sets the daily limit.{isPerBookingUnit(listing.priceUnit) && " Different groups can share the day’s spots."}</>}</li>
           <li>{CANCELLATION_POLICIES[cancellationPolicyKey(listing.cancellationPolicy)].details.join(" ")}</li>
         </>}
       <li>{typeof listing.openDays === "number" && listing.openDays < 90 ? `${listing.openDays} of the next 90 days ${listing.openDays === 1 ? "is" : "are"} open` : "The next 90 days are open unless you block them"}</li>

@@ -1,6 +1,7 @@
 "use client";
 
 import { operatorFetch as fetch } from "@/lib/operator-session";
+import { TransferCapacityReview } from "@/components/operator/transfer-capacity-review";
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
@@ -117,7 +118,10 @@ function notOpenYet(day: AvailabilityDay | undefined) {
 export default function OperatorCalendarPage() {
   const params = useParams();
   const listingId = params.listingId as string;
+  return <ListingCalendar key={listingId} listingId={listingId} />;
+}
 
+function ListingCalendar({ listingId }: { listingId: string }) {
   const today = new Date();
   const todayStr = toDateString(today.getFullYear(), today.getMonth(), today.getDate());
 
@@ -149,6 +153,8 @@ export default function OperatorCalendarPage() {
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [reviewingCapacity, setReviewingCapacity] = useState(false);
+  const [capacityRevision, setCapacityRevision] = useState(0);
 
   /* iCal sync */
   const [icalToken, setIcalToken] = useState<string | null>(null);
@@ -268,7 +274,7 @@ export default function OperatorCalendarPage() {
 
   /* ── iCal import handler ── */
   async function handleIcalImport() {
-    if (!icalImportInput.trim()) return;
+    if (reviewingCapacity || !icalImportInput.trim()) return;
     setIcalSyncing(true);
     setIcalError("");
     setIcalSyncResult(null);
@@ -294,6 +300,7 @@ export default function OperatorCalendarPage() {
       setIcalError("Failed to connect to server");
     } finally {
       setIcalSyncing(false);
+      setCapacityRevision(n => n + 1);
     }
   }
 
@@ -317,6 +324,7 @@ export default function OperatorCalendarPage() {
 
   /* ── Month navigation ── */
   function prevMonth() {
+    if (reviewingCapacity) return;
     if (month === 0) { setMonth(11); setYear(year - 1); }
     else setMonth(month - 1);
     setSelectedDates(new Set());
@@ -325,6 +333,7 @@ export default function OperatorCalendarPage() {
   }
 
   function nextMonth() {
+    if (reviewingCapacity) return;
     if (month === 11) { setMonth(0); setYear(year + 1); }
     else setMonth(month + 1);
     setSelectedDates(new Set());
@@ -334,7 +343,7 @@ export default function OperatorCalendarPage() {
 
   /* ── Day click / multi-select ── */
   function handleDayMouseDown(dateStr: string, isPast: boolean, e: React.MouseEvent) {
-    if (isPast) return;
+    if (reviewingCapacity || loadingCal || loadFailed || isPast) return;
     e.preventDefault();
 
     if (e.shiftKey && lastShiftClick.current) {
@@ -377,7 +386,7 @@ export default function OperatorCalendarPage() {
   }
 
   function handleDayMouseEnter(dateStr: string, isPast: boolean) {
-    if (!isDragging || isPast || !dragStart) return;
+    if (reviewingCapacity || loadingCal || loadFailed || !isDragging || isPast || !dragStart) return;
     const allDays = buildDayList();
     const startIdx = allDays.indexOf(dragStart);
     const endIdx = allDays.indexOf(dateStr);
@@ -436,7 +445,7 @@ export default function OperatorCalendarPage() {
   }
 
   async function savePanel() {
-    if (!panel || panel.dates.length === 0) return;
+    if (reviewingCapacity || loadingCal || loadFailed || !panel || panel.dates.length === 0) return;
     setSaving(true);
     setSaveSuccess(false);
     setSaveError("");
@@ -487,6 +496,7 @@ export default function OperatorCalendarPage() {
       setSaveError("Availability could not be saved. Check your connection and try again.");
     } finally {
       setSaving(false);
+      setCapacityRevision(n => n + 1);
     }
   }
 
@@ -494,6 +504,14 @@ export default function OperatorCalendarPage() {
     setSelectedDates(new Set());
     setPanel(null);
     setSaveError("");
+  }
+
+  async function refreshAfterCapacityChange() {
+    clearSelection();
+    lastShiftClick.current = null;
+    setDragStart(null);
+    setIsDragging(false);
+    await fetchAvailability();
   }
 
   /* ── Build grid cells ── */
@@ -615,8 +633,14 @@ export default function OperatorCalendarPage() {
         </div>
       </div>
 
-      {/* Main content: calendar + side panel. On a phone the panel follows the calendar and the rest comes after it. */}
-      <div className="flex gap-6 items-start flex-col lg:flex-row">
+      {listing.type === "transfer" && listing.maxGuests !== null && listing.maxGuests >= 2 && listing.maxGuests <= 7 && (
+        <TransferCapacityReview key={capacityRevision} listingId={listingId}
+          editing={panel !== null} unavailable={saving || icalSyncing || loadingCal || loadFailed}
+          open={reviewingCapacity} onOpenChange={setReviewingCapacity} onRefresh={refreshAfterCapacityChange} />
+      )}
+
+      {/* Keep the two calendar editors mutually exclusive while the owner reviews a batch. */}
+      <div inert={reviewingCapacity} className="flex gap-6 items-start flex-col lg:flex-row">
         {/* Calendar card */}
         <div className="contents lg:block lg:flex-1 lg:min-w-0">
           <div className="order-1 w-full bg-white rounded-2xl shadow-[var(--shadow-card)] p-5">

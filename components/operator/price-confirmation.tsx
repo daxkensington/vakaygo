@@ -14,6 +14,7 @@ type PriceSnapshot = SavedPrice & {
   expiresAt: string | null;
   current: boolean;
   hasActivePricingRules: boolean;
+  transferCapacity?: { maxGuests: number; days: number; lowestSpots: number } | null;
   overrides: { date: string; price: string }[];
   history: (SavedPrice & { confirmedAt: string })[];
 };
@@ -24,6 +25,7 @@ type Props = {
   title: string;
   editing?: boolean;
   unsaved?: boolean;
+  capacityChanged?: boolean;
   outdated?: boolean;
   onConfirmed?: () => void;
   onLoaded?: (listingId: string, price: PriceSnapshot) => void;
@@ -69,8 +71,28 @@ function NextPriceStep({ listingId }: { listingId: string }) {
   </div>;
 }
 
+function PassengerCapacity({ summary, listingId }: { summary: PriceSnapshot["transferCapacity"]; listingId: string }) {
+  if (!summary) return null;
+  const { maxGuests, days, lowestSpots } = summary;
+  if (!Number.isInteger(maxGuests) || maxGuests < 2 || maxGuests > TRANSFER_VEHICLE_TYPES.minivan.maxPassengers ||
+      !Number.isInteger(days) || days < 1 || days > 90 ||
+      !Number.isInteger(lowestSpots) || lowestSpots < 1 || lowestSpots >= maxGuests) return null;
+  const spots = `${lowestSpots} passenger ${lowestSpots === 1 ? "spot" : "spots"}`;
+  return <aside aria-label="Passenger capacity" className="mt-3 rounded-lg border border-gold-200 bg-white px-3 pt-3 text-navy-700">
+    <p>Your listing allows up to <strong>{maxGuests} passengers per booking</strong>. In the next 90 days,{" "}
+      {days === 1 ? `one unbooked date has only ${spots} for the whole day.`
+        : `${days} unbooked dates have a lower daily limit, as low as ${spots}.`} Confirming prices leaves those limits unchanged.</p>
+    <Link className={textLink} href={`/operator/listings/${encodeURIComponent(listingId)}/calendar#passenger-capacity`}>Review passenger spots</Link>
+  </aside>;
+}
+
+// Discard the previous listing's saved rates and calendar advice during navigation.
+export function PriceConfirmation(props: Props) {
+  return <SavedPricePanel key={props.listingId} {...props} />;
+}
+
 /** Each confirmation covers exactly the saved snapshot the owner reviewed. Never replay a write on retry. */
-export function PriceConfirmation({ listingId, listingType, title, editing, unsaved, outdated, onConfirmed, onLoaded }: Props) {
+function SavedPricePanel({ listingId, listingType, title, editing, unsaved, capacityChanged, outdated, onConfirmed, onLoaded }: Props) {
   const id = encodeURIComponent(listingId);
   const endpoint = `/api/operator/listings/${id}/price-confirmation`;
   const [price, setPrice] = useState<PriceSnapshot | null>(null);
@@ -146,6 +168,8 @@ export function PriceConfirmation({ listingId, listingType, title, editing, unsa
       <p className="mt-1">Confirm every 90 days and after changing prices or calendar rates. {requests
         ? listingType === "dining" ? "Table reservations remain free requests." : "Your custom pricing rules still require a booking request."
         : "All other booking checks still apply."}</p>
+      {valid && listingType === "transfer" && !requests && !error && !unsaved && !capacityChanged && !outdated && !saving &&
+        <PassengerCapacity summary={price.transferCapacity} listingId={listingId} />}
       {price.overrides.length > 0 ? <details open className="mt-3 rounded-lg bg-white px-3 py-2">
         <summary className="cursor-pointer font-semibold">{price.overrides.length} {price.overrides.length === 1 ? "date with a different price" : "dates with different prices"}</summary>
         <ul tabIndex={0} aria-label="Calendar prices" className="mt-2 max-h-44 overflow-y-auto divide-y divide-cream-200 text-sm tabular-nums">

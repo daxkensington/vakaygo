@@ -58,9 +58,9 @@ it("asks for the missing price with the group size on file beside it, then shows
   await render();
   expect(container.textContent).toContain("Two things left");
   const price = part("Your price")!;
-  expect(Array.from(price.querySelectorAll("label")).map(item => item.childNodes[0].textContent)).toEqual(["Price in US dollars", "Per", "Most guests you can take in one day"]);
+  expect(Array.from(price.querySelectorAll("label")).map(item => item.childNodes[0].textContent)).toEqual(["Price in US dollars", "Per", "Most guests per booking"]);
   expect(control(price, "Most guests").value).toBe("8");
-  expect(price.textContent).toContain("Once that many have booked, the day is full.");
+  expect(price.textContent).toContain("You can set a different daily limit in your calendar.");
   expect(part("Your company")).toBeNull();
   expect(price.textContent).toContain("VakayGo keeps 15% of each booking. Listing is free.");
   await type(control(price, "Price in US dollars"), "80");
@@ -72,7 +72,7 @@ it("asks for the missing price with the group size on file beside it, then shows
   expect(writes).toEqual([{ url: `/api/listings/${listingId}/update`, method: "PATCH", body: { expectedPrice: { amount: null, currency: null, unit: null }, priceAmount: 80, priceUnit: "person", maxGuests: 8 } }]);
   expect(part("Your price")).toBeNull(); expect(container.textContent).toContain("One thing left");
   const onFile = part("What travelers can book")!;
-  expect(onFile.textContent).toContain("$80.00 per person · Estimated earnings of $68.00 before promotions"); expect(onFile.textContent).toContain("Up to 8 guests a day");
+  expect(onFile.textContent).toContain("$80.00 per person · Estimated earnings of $68.00 before promotions"); expect(onFile.textContent).toContain("Up to 8 guests per booking. Your calendar sets the daily limit.");
   expect(onFile.textContent).toContain("The next 90 days are open unless you block them");
   // The whole refund rule, not only its first line.
   expect(onFile.textContent).toContain("50% refund from 5 days to more than 24 hours before start.");
@@ -100,7 +100,7 @@ it("says that a price for the whole trip does not keep other groups off that day
   listing = { ...editable, type: "excursion", priceAmount: "350.00", priceUnit: "trip", maxGuests: 10, openDays: 12 };
   await render();
   const onFile = part("What travelers can book")!;
-  expect(onFile.textContent).toContain("Up to 10 guests a day. Different groups can book the same day until that number is reached.");
+  expect(onFile.textContent).toContain("Up to 10 guests per booking. Your calendar sets the daily limit. Different groups can share the day’s spots.");
   expect(onFile.textContent).toContain("12 of the next 90 days are open");
   await click(onFile.querySelector("button")!);
   expect(part("What travelers can book")!.textContent).toContain("If you take only one group a day, block the day once it is booked.");
@@ -167,7 +167,8 @@ it("tells a transfer business what its one price turns into", async () => {
   const price = part("Your price")!;
   expect(price.textContent).toContain("1.4 times that"); await type(control(price, "Price"), "45");
   expect(price.textContent).toContain("your price for a sedan, one way. Travelers can also choose an SUV ($63.00), a minivan ($76.50) or a luxury car ($99.00). A round trip costs 1.8 times as much.");
-  expect(labels(price).at(-1)).toBe("Most passengers you can take in one day");
+  expect(labels(price).at(-1)).toBe("Most passengers per booking");
+  expect(price.textContent).toContain("This is also the default number of spots per day");
 });
 
 it("counts guests a night, not a day, for a place to stay", async () => {

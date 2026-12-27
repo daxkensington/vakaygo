@@ -331,8 +331,9 @@ export default function EditListingPage() {
       </div>
       {listing.status !== "draft" && <div className="mb-5 scroll-mt-24 rounded-xl focus-visible:outline-teal-600" id="confirm-prices" ref={reviewPanel} tabIndex={-1}>
         <h2 className="mb-2 font-semibold text-navy-700 [overflow-wrap:anywhere]">{listing.title}</h2>
-        <PriceConfirmation key={JSON.stringify([listing.id, listing.priceAmount, listing.priceCurrency, listing.priceUnit])}
+        <PriceConfirmation key={JSON.stringify([listing.id, listing.priceAmount, listing.priceCurrency, listing.priceUnit, listing.maxGuests])}
           listingId={listing.id} listingType={listing.type} title={listing.title} editing unsaved={priceChanged || saving}
+          capacityChanged={maxGuests !== String(listing.maxGuests ?? "")}
           outdated={outdated} onLoaded={rememberRate} />
         {rateConflict}
       </div>}

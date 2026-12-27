@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { requireOperator } from "@/server/admin-auth";
 import { assertListingId, onboardingErrorResponse } from "@/server/business-onboarding";
 import { revalidateListing } from "@/lib/revalidate-listing";
+import { transferCapacitySummary } from "@/server/transfer-capacity";
 
 type Context = { params: Promise<{ listingId: string }> };
 const headers = { "Cache-Control": "private, no-store" };
@@ -25,6 +26,7 @@ export async function GET(_request: Request, context: Context) {
       SELECT l.price_amount::text "priceAmount",l.price_currency "priceCurrency",l.price_unit "priceUnit",
         l.price_version AS version, vakaygo_price_overrides(l.id) AS overrides,
         vakaygo_listing_price_current(l.id) AS current,
+        ${transferCapacitySummary} AS "transferCapacity",
         EXISTS(SELECT 1 FROM pricing_rules r WHERE r.listing_id=l.id AND r.is_active) AS "hasActivePricingRules",
         (SELECT coalesce(json_agg(h ORDER BY h."confirmedAt" DESC),'[]'::json) FROM (
           SELECT c.confirmed_at "confirmedAt",c.expires_at "expiresAt",c.price_amount::text "priceAmount",
