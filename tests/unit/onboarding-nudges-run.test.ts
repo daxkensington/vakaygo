@@ -203,6 +203,17 @@ it("honors opt-outs, claim checks, working hours and recent reminders for price 
   expect(state.sendPrice).not.toHaveBeenCalled();
 });
 
+it("keeps setup reminders inside 09:00 through 16:59 where the operator works", async () => {
+  state.candidates = [priceReview({ island_timezone: "Asia/Bangkok" })];
+  for (const [utc, count] of [["01:59", 0], ["02:00", 1], ["09:59", 1], ["10:00", 0], ["11:15", 0]] as const) {
+    const result = await runOnboardingNudges({ dryRun: true, now: new Date(`2026-12-29T${utc}:00Z`) });
+    expect(result.wouldSend).toHaveLength(count);
+    expect(result.outsideHours).toHaveLength(1 - count);
+  }
+  expect(state.inserted).toEqual([]);
+  expect(state.sendPrice).not.toHaveBeenCalled();
+});
+
 it("releases a stale price claim before dispatch but retains an uncertain provider handoff", async () => {
   state.candidates = [priceReview()];
   state.priceReady = false;

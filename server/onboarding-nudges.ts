@@ -5,6 +5,7 @@ import { logger } from "@/lib/logger";
 import { TEAM_INBOX } from "@/lib/booking-request";
 import { signInHref } from "@/lib/claim-return";
 import { checkRecipientSendingWindow, isRestDay } from "@/lib/outreach-timezone";
+import { withinOperatorHours } from "@/lib/outreach-campaign-policy";
 import {
   adminReviewDue, agreementContext, beforeSetupPage, completedSteps, decideNudge, describeNextStep, listingGapsFromFlags, nextOnboardingStep, priceOnFile, setupPageItems, setupPageNewsDue, snapshotFromOnboardingRow,
   NUDGE_MAX_PER_STAGE, NUDGE_MIN_GAP_MS, NUDGE_OPERATOR_GAP_MS, ONBOARDING_CHECKLIST, SETUP_ITEM,
@@ -322,7 +323,7 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
 
     // Daytime on a working day where the business is: the destination's zone first, then its registered country.
     const window = checkRecipientSendingWindow({ timeZoneOverride: row.island_timezone, islandSlug: row.island_slug, country: row.business_country, email: row.operator_email }, now);
-    if (!window.allowed || isRestDay(now, window.timeZone)) {
+    if (!window.allowed || !withinOperatorHours(window.localHour, window.localMinute) || isRestDay(now, window.timeZone)) {
       result.outsideHours.push({ listingId: row.listing_id, stage: decision.stage, localTime: window.localTimeFormatted, timeZone: window.timeZone });
       continue;
     }

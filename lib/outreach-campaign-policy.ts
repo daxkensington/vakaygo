@@ -26,14 +26,20 @@ export function outreachRateHold(count: number, accepted: number, absoluteLimit:
   return accepted < OUTREACH_RATE_HOLD_MIN_SAMPLE ? count >= absoluteLimit : count / accepted >= rateLimit;
 }
 
+/** Local business outreach and owner setup reminders share a 09:00–17:00 window. */
+export function withinOperatorHours(hour: number, minute: number): boolean {
+  const minutes = hour * 60 + minute;
+  return minutes >= 540 && minutes < 1020;
+}
+
 export function checkCampaignSendingWindow(islandSlug: string, now = new Date()) {
   const timeZone = DESTINATION_TIMEZONES[islandSlug.trim().toLowerCase()];
   if (!timeZone || !Number.isFinite(now.getTime())) return { allowed: false, timeZone: null, localTime: null };
   try {
     const parts = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", hourCycle: "h23", hour: "2-digit", minute: "2-digit" }).formatToParts(now);
     const get = (name: string) => parts.find(part => part.type === name)?.value || "";
-    const minutes = Number(get("hour")) * 60 + Number(get("minute"));
-    return { allowed: ["Mon", "Tue", "Wed", "Thu", "Fri"].includes(get("weekday")) && minutes >= 540 && minutes < 1020,
+    return { allowed: ["Mon", "Tue", "Wed", "Thu", "Fri"].includes(get("weekday")) &&
+      withinOperatorHours(Number(get("hour")), Number(get("minute"))),
       timeZone, localTime: `${get("hour")}:${get("minute")}` };
   } catch { return { allowed: false, timeZone: null, localTime: null }; }
 }
