@@ -92,11 +92,14 @@ describe("everything left on the setup page", () => {
   });
 
   it("shows a price only when a traveler could be charged it", () => {
-    expect(priceOnFile({ priceAmount: "1450.00", priceUnit: "night", maxGuests: 20 }, none)).toBe("$1,450 per night, up to 20 guests");
-    expect(priceOnFile({ priceAmount: "85.50", priceUnit: "person", maxGuests: null }, { ...none, capacity: true })).toBe("$85.50 per person");
-    expect(priceOnFile({ priceAmount: "110", priceUnit: "person", maxGuests: 1 }, none)).toBe("$110 per person, up to 1 guest");
-    expect(priceOnFile({ priceAmount: null, priceUnit: "trip", maxGuests: 10000 }, { ...none, price: true })).toBeNull();
-    expect(priceOnFile({ priceAmount: "85", priceUnit: "stuff", maxGuests: 2 }, { ...none, unit: true })).toBeNull();
+    expect(priceOnFile({ priceCurrency: "USD", priceAmount: "1450.00", priceUnit: "night", maxGuests: 20 }, none)).toBe("$1,450 per night, up to 20 guests");
+    expect(priceOnFile({ priceAmount: "78.25", priceCurrency: "cad", priceUnit: "trip", maxGuests: 4 }, none)).toBe("CAD 78.25 per trip, up to 4 guests");
+    expect(priceOnFile({ priceAmount: "250000", priceCurrency: "IDR", priceUnit: "person", maxGuests: null }, none)).toBe("IDR 250,000 per person");
+    expect(priceOnFile({ priceAmount: "75", priceCurrency: null, priceUnit: "day", maxGuests: null }, none)).toBeNull();
+    expect(priceOnFile({ priceCurrency: "USD", priceAmount: "85.50", priceUnit: "person", maxGuests: null }, { ...none, capacity: true })).toBe("$85.50 per person");
+    expect(priceOnFile({ priceCurrency: "USD", priceAmount: "110", priceUnit: "person", maxGuests: 1 }, none)).toBe("$110 per person, up to 1 guest");
+    expect(priceOnFile({ priceCurrency: "USD", priceAmount: null, priceUnit: "trip", maxGuests: 10000 }, { ...none, price: true })).toBeNull();
+    expect(priceOnFile({ priceCurrency: "USD", priceAmount: "85", priceUnit: "stuff", maxGuests: 2 }, { ...none, unit: true })).toBeNull();
   });
 
   it("greets a person or a business by what they typed, never by a sentence", () => {

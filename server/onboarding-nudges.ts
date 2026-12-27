@@ -309,11 +309,11 @@ export async function runOnboardingNudges(options: { now?: Date; dryRun?: boolea
       listingId: row.listing_id, stripeConnected: snapshot.stripeConnected, listingGaps,
       agreement: agreementContext(snapshot.requirements, row.terms_accepted_at ? row.terms_version : null, OPERATOR_TERMS_VERSION),
     });
-    const href = priceReminder ? `/operator/listings/${row.listing_id}` : content?.href;
+    const href = priceReminder ? `/operator/listings/${row.listing_id}#confirm-prices` : content?.href;
     if (!href) { skip("not_actionable"); continue; }
     const setupPage: SetupPageMail | undefined = items ? {
       items,
-      onFile: priceOnFile({ priceAmount: row.price_amount, priceUnit: row.price_unit, maxGuests: row.max_guests }, listingGaps),
+      onFile: priceOnFile({ priceAmount: row.price_amount, priceCurrency: row.price_currency, priceUnit: row.price_unit, maxGuests: row.max_guests }, listingGaps),
       feePercent: row.listing_type === "dining" ? 0 : Math.round((CATEGORY_RATES[row.listing_type] || CATEGORY_RATES.tour).operatorFee * 100),
       payoutReview: !snapshot.requirements.payments,
       hadReminders: history.some(entry => beforeSetupPage(entry.sentAt)),

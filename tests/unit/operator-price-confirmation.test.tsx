@@ -2,6 +2,8 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PriceConfirmation } from "@/components/operator/price-confirmation";
+import { operatorSignInHref } from "@/lib/operator-session";
+import { safeAuthNext } from "@/lib/auth-return";
 import ListingsPage from "@/app/operator/listings/page";
 import EditListingPage from "@/app/operator/listings/[listingId]/page";
 import FinishSetupPage from "@/app/operator/setup/[listingId]/page";
@@ -88,6 +90,20 @@ it("offers read retry and refuses a missing price", async () => {
   await click("Reload prices");
   expect(container.textContent).toContain("Save your price and unit");
   expect(button(action)).toBeUndefined();
+});
+
+it("returns a signed-out reminder visitor to saved prices without confirming on arrival", async () => {
+  const destination = `/operator/listings/${listingId}#confirm-prices`;
+  window.history.replaceState(null, "", destination);
+  const signIn = new URL(operatorSignInHref(window.location.pathname), window.location.origin);
+  const next = safeAuthNext(signIn.searchParams.get("next"));
+  expect(next).toBe(destination);
+  window.history.replaceState(null, "", next);
+  request.mockResolvedValueOnce(Response.json({ listing })).mockResolvedValueOnce(Response.json(saved));
+  await render(<EditListingPage />);
+  expect(document.activeElement?.id).toBe("confirm-prices");
+  expect(button(action)?.disabled).toBe(false);
+  expect(request.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["GET", "GET"]);
 });
 
 it("guides a reminder visitor to save price edits before confirming a fresh snapshot", async () => {

@@ -1,10 +1,12 @@
 import React, { act, Suspense } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.ComponentProps<"a">) => React.createElement("a", props, children) }));
 const auth = vi.hoisted(() => ({ user: { email: "someone@example.invalid" } as { email: string } | null, signOut: vi.fn(async () => undefined) }));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => auth }));
 import FinishSetupPage from "@/app/operator/setup/[listingId]/page";
+import OperatorTermsPage from "@/app/operator/onboarding/terms/page";
 import { ALLOWED_PAYOUT_CURRENCIES, validatePayoutProfileInput } from "@/server/payout-profiles";
 import { PAYOUT_CURRENCY_OPTIONS } from "@/lib/payout-options";
 import { OPERATOR_TERMS_VERSION } from "@/lib/operator-terms";
@@ -247,6 +249,7 @@ it("fills only empty company fields on request and requires fresh review without
   await click(boxes[0]); await click(boxes[1]); await submit(form);
   expect(writes).toEqual([{ url: `/api/operator/onboarding/${listingId}`, method: "PATCH", body: {
     business: { ...company, legalName: "Keep this name", country: "BB" },
+    expectedBusiness: { ...base.business, country: "BB" },
     authorityAccepted: true, termsAccepted: true, termsVersion: OPERATOR_TERMS_VERSION,
   } }]);
 });
@@ -275,10 +278,20 @@ it("asks a business that accepted earlier terms only to accept the new version",
   await render();
   const terms = part("The operator terms")!;
   expect(terms.textContent).toContain("updated after you accepted them"); expect(labels(terms)).toHaveLength(2);
+  expect(terms.textContent).toContain("1 Example Road, Grenada");
+  const standalone = document.createElement("div");
+  standalone.innerHTML = renderToStaticMarkup(<OperatorTermsPage />);
+  standalone.querySelector("a")!.remove();
+  standalone.querySelector("h1")!.remove();
+  const details = terms.querySelector("details")!;
+  await click(details.querySelector("summary")!);
+  expect(details.open).toBe(true);
+  expect(details.querySelector("div")?.textContent).toEqual(standalone.textContent);
+  expect(terms.querySelector('a[href="/operator/onboarding/terms"]')?.getAttribute("target")).toBe("_blank");
   const boxes = terms.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
   expect([boxes[0].checked, boxes[1].checked]).toEqual([true, false]);
   await click(boxes[1]); await submit(terms);
-  expect(writes[0]).toEqual({ url: `/api/operator/onboarding/${listingId}`, method: "PATCH", body: { business: company, authorityAccepted: true, termsAccepted: true, termsVersion: OPERATOR_TERMS_VERSION } });
+  expect(writes[0]).toEqual({ url: `/api/operator/onboarding/${listingId}`, method: "PATCH", body: { business: company, expectedBusiness: company, authorityAccepted: true, termsAccepted: true, termsVersion: OPERATOR_TERMS_VERSION } });
 });
 
 it("clears the acceptance when the terms changed while the page was open", async () => {
@@ -290,6 +303,47 @@ it("clears the acceptance when the terms changed while the page was open", async
   const terms = part("The operator terms")!;
   expect(terms.querySelector('[role="alert"]')?.textContent).toContain("accept the current operator terms");
   expect(terms.textContent).toContain("version 2027-02-01"); expect(terms.querySelectorAll("input")[1].checked).toBe(false);
+  expect(terms.querySelector("details")).toBeNull();
+  expect(terms.querySelectorAll("input")[1].disabled).toBe(true);
+  await submit(terms);
+  expect(writes).toHaveLength(1);
+});
+
+it("reloads changed company details after a conflict and requires fresh confirmations", async () => {
+  status.requirements = { ...status.requirements, business: true, representative: true }; status.business = company;
+  await render();
+  const terms = part("The operator terms")!;
+  await click(terms.querySelectorAll("input")[1]);
+  onWrite = () => {
+    status.business = { ...company, country: "BB", address: "2 New Road" };
+    return Response.json({ error: "Company details changed" }, { status: 409 });
+  };
+  await submit(terms);
+  expect(terms.textContent).toContain("2 New Road, Barbados");
+  expect(terms.textContent).toContain("Check both boxes again");
+  const boxes = terms.querySelectorAll("input");
+  expect(Array.from(boxes, box => box.checked)).toEqual([false, false]);
+  onWrite = () => undefined;
+  await click(boxes[1]); await submit(terms);
+  expect(writes).toHaveLength(1);
+  await click(boxes[0]); await submit(terms);
+  expect(writes[1].body).toMatchObject({ business: status.business, expectedBusiness: status.business });
+});
+
+it("blocks another attempt when a conflict cannot be refreshed", async () => {
+  status.requirements = { ...status.requirements, business: true, representative: true }; status.business = company;
+  await render();
+  const terms = part("The operator terms")!;
+  await click(terms.querySelectorAll("input")[1]);
+  onWrite = () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new Error("offline"));
+    return Response.json({}, { status: 409 });
+  };
+  await submit(terms);
+  expect(terms.textContent).toContain("Reload setup");
+  expect(Array.from(terms.querySelectorAll("input")).every(box => box.disabled && !box.checked)).toBe(true);
+  await submit(terms);
+  expect(writes).toHaveLength(1);
 });
 
 it("sends payout details the server accepts, with the company's name and country filled in", async () => {

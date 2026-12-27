@@ -357,11 +357,14 @@ export function setupPageItems(s: OnboardingSnapshot, gaps: ListingGaps | null):
 }
 
 /** What a traveler would pay today. Much of it came with the listing, so the owner is shown it before going live. */
-export function priceOnFile(listing: { priceAmount: string | number | null; priceUnit: string | null; maxGuests: number | null }, gaps: ListingGaps | null): string | null {
+export function priceOnFile(listing: { priceAmount: string | number | null; priceCurrency: string | null; priceUnit: string | null; maxGuests: number | null }, gaps: ListingGaps | null): string | null {
   const price = Number(listing.priceAmount);
   const guests = Number(listing.maxGuests);
-  if (!gaps || gaps.price || gaps.unit || !(price > 0) || !listing.priceUnit) return null;
-  const amount = price.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: Number.isInteger(price) ? 0 : 2 });
+  const currency = listing.priceCurrency?.trim().toUpperCase();
+  if (!gaps || gaps.price || gaps.unit || !Number.isFinite(price) || price <= 0 || !listing.priceUnit || !currency || !/^[A-Z]{3}$/.test(currency)) return null;
+  const amount = (currency === "USD" ? "$" : currency + " ") + price.toLocaleString("en-US", {
+    minimumFractionDigits: Number.isInteger(price) ? 0 : 2, maximumFractionDigits: 2,
+  });
   return `${amount} per ${listing.priceUnit}${guests > 0 ? `, up to ${guests.toLocaleString("en-US")} ${guests === 1 ? "guest" : "guests"}` : ""}`;
 }
 

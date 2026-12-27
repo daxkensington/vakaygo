@@ -318,6 +318,38 @@ test("an enabled saved country can continue provider setup while bookings remain
   assert.equal(linked.urls.returnUrl,`https://synthetic.example.invalid/operator/onboarding/${id}?stripe=success`);
 });
 
+const savedCompany={legalName:"Synthetic Ltd",country:"CA",address:"123 Synthetic Road",representativeName:"Synthetic Operator"};
+const acceptedCompany={business:savedCompany,expectedBusiness:savedCompany,authorityAccepted:true,termsAccepted:true,termsVersion:"2026-10-27"};
+test("unchanged company details and current terms do not pause bookings or expire checkouts",async()=>{
+  const h=load({context:readyContext()});
+  const status=await h.api.saveOnboarding(id,operator,acceptedCompany);
+  assert.equal(status.eligible,true);
+  assert.equal(h.calls.some(c=>c.text.includes("UPDATE listing_onboarding")),false);
+  assert.deepEqual(h.expired,[]);
+  assert.deepEqual(h.invalidated,[]);
+});
+test("company acceptance requires all four fields as originally reviewed, including for an update to terms only",async()=>{
+  const ctx=readyContext();ctx.onboarding.terms_version="2026-09-06";
+  const h=load({context:ctx});
+  for(const expectedBusiness of [undefined,null,{},...Object.keys(savedCompany).map(key=>({...savedCompany,[key]:"Stale"}))]){
+    await assert.rejects(h.api.saveOnboarding(id,operator,{...acceptedCompany,expectedBusiness}),e=>e.status===409);
+  }
+  assert.equal(h.calls.some(c=>c.text.includes("UPDATE listing_onboarding")),false);
+  assert.deepEqual(h.expired,[]);
+});
+test("the agreement update rechecks company, terms and verified claim at write time",async()=>{
+  const ctx=readyContext();ctx.onboarding.terms_version="2026-09-06";
+  const h=load({query:async(sql,params)=>{
+    if(!sql.includes("UPDATE listing_onboarding n SET business_legal_name"))return [ctx];
+    for(const field of ["business_legal_name","business_country","business_address","representative_name"])assert.ok(sql.includes("coalesce(n."+field+",'')="));
+    assert.ok(sql.includes("n.terms_version IS NOT DISTINCT FROM $12"));
+    assert.ok(sql.includes("n.verified_claim_id=$13"));
+    assert.deepEqual(Array.from(params).slice(7),[...Object.values(savedCompany),"2026-09-06","verified"]);
+    return [];
+  }});
+  await assert.rejects(h.api.saveOnboarding(id,operator,acceptedCompany),e=>e.status===409);
+  assert.deepEqual(h.expired,[]);assert.deepEqual(h.invalidated,[]);
+});
 test("actual worldwide company details can be saved without enabling a payment route",async()=>{
   const ctx=readyContext();ctx.onboarding.stripe_account_id=null;
   const h=load({query:async(sql,params)=>{
@@ -327,7 +359,7 @@ test("actual worldwide company details can be saved without enabling a payment r
     }
     return [ctx];
   }});
-  const result=await h.api.saveOnboarding(id,operator,{business:{legalName:"Worldwide company",country:"jp",address:"123 Synthetic Road",representativeName:"Synthetic Operator"},
+  const result=await h.api.saveOnboarding(id,operator,{expectedBusiness:savedCompany,business:{legalName:"Worldwide company",country:"jp",address:"123 Synthetic Road",representativeName:"Synthetic Operator"},
     authorityAccepted:true,termsAccepted:true,termsVersion:"2026-10-27"});
   assert.equal(result.business.country,"JP");assert.equal(result.requirements.business,true);assert.equal(result.eligible,false);
   assert.equal(result.allowedPaymentCountries.includes("JP"),false);
@@ -339,7 +371,7 @@ test("unassigned and wildcard country values cannot be saved or made bookable",a
   for(const country of ["ZZ","XX","EU","UK","*"]) {
     const ctx=readyContext();ctx.onboarding.stripe_account_id=null;
     const h=load({context:ctx});
-    await assert.rejects(h.api.saveOnboarding(id,operator,{business:{legalName:"Synthetic company",country,address:"123 Synthetic Road",representativeName:"Synthetic Operator"},
+    await assert.rejects(h.api.saveOnboarding(id,operator,{expectedBusiness:savedCompany,business:{legalName:"Synthetic company",country,address:"123 Synthetic Road",representativeName:"Synthetic Operator"},
       authorityAccepted:true,termsAccepted:true,termsVersion:"2026-10-27"}));
     assert.equal(h.calls.some(call=>call.text.includes("UPDATE")),false);
     ctx.onboarding.business_country=country;ctx.onboarding.provider_country=country;

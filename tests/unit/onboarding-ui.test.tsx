@@ -70,7 +70,7 @@ it.each([false, true])("requires current prices before reporting completion, act
   await renderPage();
   const next = container.querySelector('[data-testid="next-step"]')!;
   expect(next.textContent).toContain("Confirm your prices");
-  expect(next.querySelector("a")?.getAttribute("href")).toBe(`/operator/listings/${listingId}`);
+  expect(next.querySelector("a")?.getAttribute("href")).toBe(`/operator/listings/${listingId}#confirm-prices`);
   expect(container.textContent).not.toContain("Setup complete.");
   expect(button("Check and finalize setup").disabled).toBe(true);
   fetchMock.mockResolvedValueOnce(Response.json({ ...expired, reason: activation ? "ready" : "activation_required", priceCurrent: true, eligible: activation }));
@@ -178,10 +178,19 @@ it("reads Stripe again after company details are saved, so the button it points 
   const open = { ...status, eligible: true, requirements: { ...status.requirements, payments: true, activation: true }, business: { ...status.business, country: "CA" }, allowedPaymentCountries: ["CA"] };
   let saved = false;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (init?.method === "PATCH") { saved = true; return new Response(JSON.stringify(open)); }
+    if (init?.method === "PATCH") {
+      saved = true;
+      open.business = JSON.parse(String(init.body)).business;
+      return Response.json({ ...open, eligible: false, requirements: { ...open.requirements, activation: false } });
+    }
     return new Response(JSON.stringify(saved ? { ...open, eligible: false, requirements: { ...open.requirements, activation: false, payments: url.includes("refresh=1") } } : open));
   });
   await renderPage();
+  const name = container.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Updated company");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   await act(async () => { container.querySelector("#company-details form, form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
   expect(saved).toBe(true);
   expect(container.textContent).toContain("New bookings are paused until you press");
@@ -283,6 +292,33 @@ it("ignores an older ready refresh after a newer ownership denial", async () => 
   await act(async () => resolveOld(new Response(JSON.stringify({ ...status, eligible: true, requirements: { ...status.requirements, payments: true } }))));
   expect(container.querySelector("form")).toBeNull();
   expect(container.textContent).not.toContain("This listing is eligible for online bookings");
+});
+
+it("keeps a draft separate from newer company details and requires review before saving again", async () => {
+  await renderPage();
+  expect(container.querySelector("details")?.textContent).toContain(`Version ${OPERATOR_TERMS_VERSION}`);
+  const latest = { ...status, business: { ...status.business, legalName: "New saved company" } };
+  fetchMock.mockResolvedValueOnce(Response.json(latest));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(container.querySelector("input")!.value).toBe(status.business.legalName);
+  expect(button("Save company details").disabled).toBe(true);
+  await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await act(async () => button("Replace draft with saved details").click());
+  expect(container.querySelector("input")!.value).toBe(latest.business.legalName);
+  for (const check of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) expect(check.checked).toBe(false);
+});
+
+it("handles a company conflict at save time without replaying acceptance or overwriting another tab", async () => {
+  await renderPage();
+  fetchMock.mockResolvedValueOnce(Response.json({ error: "Company details changed" }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...status, business: { ...status.business, country: "CA" } }));
+  await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(fetchMock.mock.calls.filter(([, opts]) => opts?.method === "PATCH")).toHaveLength(1);
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).expectedBusiness).toEqual(status.business);
+  expect(button("Save company details").disabled).toBe(true);
+  expect(button("Replace draft with saved details")).toBeDefined();
+  expect(container.textContent).not.toContain("Business information saved");
 });
 
 it("offers recovery when onboarding status cannot load initially", async () => {
