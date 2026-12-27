@@ -14,7 +14,7 @@ const DISMISS_DURATION = 24 * 60 * 60 * 1000; // 24 hours
  * already on the way to an account), the planner itself, and the pages where
  * someone is mid-task: checkout, bookings and the operator/admin areas.
  */
-const QUIET_PREFIXES = ["/auth", "/trips", "/operator", "/admin", "/bookings", "/checkout", "/map"];
+const QUIET_PREFIXES = ["/auth", "/trips", "/operator", "/admin", "/bookings", "/checkout", "/map", "/for-businesses"];
 
 export function promoBannerAllowed(pathname: string | null | undefined): boolean {
   if (!pathname || pathname === "/") return false;

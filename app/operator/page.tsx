@@ -17,6 +17,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { AiInsights } from "@/components/operator/ai-insights";
+import { SetupHelp } from "@/components/operator/setup-help";
 
 type Stats = {
   totalRevenue: number;
@@ -110,6 +111,7 @@ export default function OperatorDashboard() {
   if (error) return <div className="mx-auto max-w-6xl"><h1 className="text-3xl font-bold text-navy-700">Business dashboard</h1><p role="alert" className="mt-5 rounded-xl bg-white p-5 text-navy-600">{error}</p><button type="button" onClick={() => { setLoading(true); setError(""); setLoadAttempt(attempt => attempt + 1); }} className="mt-4 rounded-xl bg-gold-700 px-5 py-3 font-semibold text-white">Try loading again</button><Link href="/operator/listings" className="ml-4 font-semibold text-gold-700">Go to your listings</Link></div>;
 
   const displayName = user?.businessName || user?.name || "Operator";
+  const needsSetup = Boolean(stats?.onboarding?.length) || stats?.activeListings === 0;
   const maxRevenue = stats
     ? Math.max(...stats.monthlyRevenue.map((m) => m.revenue), 1)
     : 1;
@@ -182,6 +184,8 @@ export default function OperatorDashboard() {
           </ul>
         </section>
       )}
+
+      {needsSetup && <SetupHelp />}
 
       {/* 4 Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
@@ -366,6 +370,8 @@ export default function OperatorDashboard() {
         </div>
       )}
 
+      {!needsSetup && <SetupHelp />}
+
       {/* Getting Started - only show if no active listings */}
       {stats && stats.activeListings === 0 && (
         <div className="bg-white rounded-2xl p-8 shadow-[var(--shadow-card)]">
@@ -405,7 +411,7 @@ export default function OperatorDashboard() {
                 step: "4",
                 title: "Choose how you get paid",
                 description:
-                  "Wise, PayPal, or bank transfer anywhere in the world; Stripe where supported. Submit once, we verify within two business days, then finalize setup to go live.",
+                  "Check which payout methods are available for your business. Submit your details for review and complete any remaining setup steps.",
                 action: "Set Up Payouts",
                 href: "/operator/payouts",
                 icon: CalendarCheck,

@@ -184,6 +184,63 @@ it("asks for the group size with the saved price filled in, so the owner sees bo
   expect(writes[0].body).toEqual({ priceAmount: 85, priceUnit: "person", maxGuests: 12 });
 });
 
+it("fills only empty company fields on request and requires fresh review without saving anything", async () => {
+  const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+  const url = `/api/operator/onboarding/${listingId}/company-details`;
+  let resolveDetails!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { resolveDetails = resolve; });
+  vi.mocked(fetch).mockImplementation(async (path, init) => {
+    if (path === url) return Response.json({ sources: [{ id: "first", title: "City tour" }, { id: "second", title: "Harbour tour" }] });
+    if (path === url + "?source=second") return pending;
+    return baseFetch(path, init);
+  });
+  status.business.country = "BB";
+  await render();
+  const form = part("Your company")!;
+  const button = form.querySelector("button")!;
+  expect(button.textContent).toBe("Fill empty company fields");
+  expect(button.disabled).toBe(true);
+  await type(control(form, "Reuse company"), "second");
+  expect(control(form, "Legal company").value).toBe("");
+  expect(fetch).not.toHaveBeenCalledWith(url + "?source=second", expect.anything());
+  const boxes = form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  await click(boxes[0]); await click(boxes[1]);
+  await click(button);
+  expect(fetch).toHaveBeenCalledWith(url + "?source=second", expect.objectContaining({ cache: "no-store" }));
+  await type(control(form, "Legal company"), "Keep this name");
+  await act(async () => resolveDetails(Response.json({ business: company })));
+  expect(control(form, "Legal company").value).toBe("Keep this name");
+  expect(control(form, "Country or territory").value).toBe("BB");
+  expect(control(form, "Registered business").value).toBe(company.address);
+  expect(control(form, "Your full name").value).toBe(company.representativeName);
+  expect(Array.from(boxes, box => box.checked)).toEqual([false, false]);
+  expect(form.textContent).toContain("Review the company details");
+  expect(writes).toEqual([]);
+  await click(boxes[0]); await click(boxes[1]); await submit(form);
+  expect(writes).toEqual([{ url: `/api/operator/onboarding/${listingId}`, method: "PATCH", body: {
+    business: { ...company, legalName: "Keep this name", country: "BB" },
+    authorityAccepted: true, termsAccepted: true, termsVersion: OPERATOR_TERMS_VERSION,
+  } }]);
+});
+
+it("keeps manual company entry available if a previously verified source is unavailable", async () => {
+  const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (path, init) => {
+    if (String(path).endsWith("/company-details")) return Response.json({ sources: [{ id: "first", title: "City tour" }] });
+    if (String(path).endsWith("?source=first")) return Response.json({}, { status: 404 });
+    return baseFetch(path, init);
+  });
+  await render();
+  const form = part("Your company")!;
+  expect(form.textContent).toContain("Same company as City tour?");
+  await click(form.querySelector("button")!);
+  expect(form.querySelector('[role="alert"]')?.textContent).toContain("enter them below");
+  expect(control(form, "Legal company").value).toBe("");
+  await type(control(form, "Legal company"), "My company");
+  expect(control(form, "Legal company").value).toBe("My company");
+  expect(writes).toEqual([]);
+});
+
 it("asks a business that accepted earlier terms only to accept the new version", async () => {
   status.requirements = { ...status.requirements, business: true, representative: true, listing: true }; status.business = company;
   Object.assign(status, { acceptedTermsVersion: "2026-09-06", listingGaps: noGaps });

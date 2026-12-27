@@ -82,7 +82,7 @@ export function BookingWidget(props: BookingWidgetProps) {
 function EligibleBookingWidget({ listing, listingPath, unclaimed = false }: BookingWidgetProps) {
   const { user, refresh } = useAuth();
   const returnPath = safeAuthNext(listingPath);
-  const { currency, format: formatConverted } = useCurrency();
+  const { currency, convert, format: formatConverted } = useCurrency();
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [guests, setGuests] = useState(1);
@@ -473,7 +473,7 @@ function EligibleBookingWidget({ listing, listingPath, unclaimed = false }: Book
               {!requestOnly && <>/ {listing.priceUnit || "unit"}</>}
             </span>
           </div>
-          {currency !== sourceCurrency && (
+          {!requestOnly && currency !== sourceCurrency && Number.isFinite(convert(pricePerUnit, sourceCurrency)) && (
             <p className="text-xs text-navy-300 mt-1">
               Price estimate shown in {currency}. Listing and checkout totals are in {sourceCurrency}.
             </p>

@@ -24,7 +24,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 
 describe("trip planner announcement", () => {
   it("stays off the pages where it interrupts or repeats itself", () => {
-    for (const path of ["/", "/auth/signin", "/auth/signup", "/trips", "/trips/new", "/operator", "/operator/listings/1", "/admin/revenue", "/bookings", "/checkout/abc"]) {
+    for (const path of ["/", "/auth/signin", "/auth/signup", "/for-businesses", "/for-businesses/phuket", "/trips", "/trips/new", "/operator", "/operator/listings/1", "/admin/revenue", "/bookings", "/checkout/abc"]) {
       expect(promoBannerAllowed(path)).toBe(false);
     }
     for (const path of ["/explore", "/grenada", "/grenada/eco-dive", "/islands", "/authors", "/tripsy"]) {

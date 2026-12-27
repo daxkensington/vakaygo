@@ -96,6 +96,12 @@ it("does not report success when the save fails", async () => {
   expect(container.textContent).not.toContain("Your interest is recorded");
   expect(tracked.listingInterestSaved).not.toHaveBeenCalled();
 });
+it.each([0, -1, NaN])("keeps the subject and body neutral when interest is %s", interestedCustomers => {
+  const draft = outreachDraft({ id: "listing-id", title: "Synthetic Cafe", islandName: "Aruba", islandSlug: "aruba", slug: "synthetic-cafe", interestedCustomers, claimVerified: false });
+  expect(draft).not.toMatch(/traveler interest|recorded interest|verified email account/i);
+  expect(draft).toContain("Your listing for Synthetic Cafe");
+  expect(draft).toContain("claim=listing-id");
+});
 it("generates a factual invitation for the correct island without customer data", () => {
   const draft = outreachDraft({ id: "listing-id", title: "Synthetic Cafe", islandName: "Aruba", islandSlug: "aruba", slug: "synthetic-cafe", interestedCustomers: 2, claimVerified: false });
   expect(draft).toContain("https://vakaygo.com/aruba/synthetic-cafe"); expect(draft).toContain("claim=listing-id");

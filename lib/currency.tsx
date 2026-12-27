@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from "react";
 
 // ─── Fallback rates (used before live rates load) ──────────────
 const FALLBACK_RATES: Record<string, number> = {
@@ -111,6 +111,46 @@ type CurrencyContextValue = {
 
 const CurrencyContext = createContext<CurrencyContextValue | null>(null);
 
+const isoCurrencies = typeof Intl.supportedValuesOf === "function"
+  ? new Set(Intl.supportedValuesOf("currency"))
+  : null;
+
+function sourceCode(value: string) {
+  return typeof value === "string" ? value.trim().toUpperCase() : "";
+}
+
+function knownSource(code: string) {
+  if (!/^[A-Z]{3}$/.test(code) || code === "XXX" || code === "XTS") return false;
+  if (CURRENCIES.includes(code)) return true;
+  if (isoCurrencies) return isoCurrencies.has(code);
+  return typeof Intl.DisplayNames === "function" &&
+    !!new Intl.DisplayNames("en", { type: "currency", fallback: "none" }).of(code);
+}
+
+function priceDisplay(currency: string, rates: Record<string, number>, digits = 2) {
+  function convert(amount: number, fromCurrency = "USD") {
+    const source = sourceCode(fromCurrency);
+    // Map price sorting already puts missing prices last using Infinity.
+    if (!Number.isFinite(amount) || amount < 0 || !CURRENCIES.includes(source)) return Infinity;
+    if (source === currency) return amount;
+    const from = rates?.[source];
+    const to = rates?.[currency];
+    if (!Number.isFinite(from) || from <= 0 || !Number.isFinite(to) || to <= 0) return Infinity;
+    return amount * (to / from);
+  }
+
+  function format(amount: number, fromCurrency = "USD") {
+    const converted = convert(amount, fromCurrency);
+    if (Number.isFinite(converted)) return `${CURRENCY_SYMBOLS[currency]}${converted.toFixed(digits)}`;
+    const source = sourceCode(fromCurrency);
+    return Number.isFinite(amount) && amount >= 0 && knownSource(source)
+      ? `${source} ${amount.toFixed(2)}`
+      : "Price unavailable";
+  }
+
+  return { convert, format };
+}
+
 export function CurrencyProvider({ children }: { children: ReactNode }) {
   const [currency, setCurrencyState] = useState("USD");
   const [rates, setRates] = useState<Record<string, number>>(FALLBACK_RATES);
@@ -128,7 +168,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     } catch {
       stored = null;
     }
-    if (stored && FALLBACK_RATES[stored] !== undefined) {
+    if (stored && CURRENCIES.includes(stored)) {
       setCurrencyState(stored);
     }
 
@@ -173,7 +213,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setCurrency = useCallback((code: string) => {
-    if (FALLBACK_RATES[code] !== undefined) {
+    if (CURRENCIES.includes(code)) {
       setCurrencyState(code);
       try {
         localStorage.setItem(LOCALSTORAGE_CURRENCY_KEY, code);
@@ -183,24 +223,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const convert = useCallback(
-    (amount: number, fromCurrency: string = "USD") => {
-      // Convert from source currency to USD first, then to target
-      const fromRate = rates[fromCurrency] || 1;
-      const toRate = rates[currency] || 1;
-      return amount * (toRate / fromRate);
-    },
-    [currency, rates],
-  );
-
-  const format = useCallback(
-    (amount: number, fromCurrency: string = "USD") => {
-      const converted = convert(amount, fromCurrency);
-      const sym = CURRENCY_SYMBOLS[currency] || "$";
-      return `${sym}${converted.toFixed(2)}`;
-    },
-    [currency, convert],
-  );
+  const { convert, format } = useMemo(() => priceDisplay(currency, rates), [currency, rates]);
 
   const symbol = CURRENCY_SYMBOLS[currency] || "$";
 
@@ -216,8 +239,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
 const DEFAULT_CURRENCY_CONTEXT: CurrencyContextValue = {
   currency: "USD",
   setCurrency: () => {},
-  convert: (amount: number) => amount,
-  format: (amount: number) => `$${amount.toFixed(0)}`,
+  ...priceDisplay("USD", FALLBACK_RATES, 0),
   symbol: "$",
   rates: FALLBACK_RATES,
   ratesUpdatedAt: null,
