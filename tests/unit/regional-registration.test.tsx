@@ -1,0 +1,132 @@
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Registration } from "@/app/(marketing)/for-businesses/southeast-asia/registration";
+import type { RegionalLanguage, RegionalMarket, RegionalSource } from "@/lib/regional-registration";
+
+vi.mock("next/link", () => ({ default: (props: React.ComponentProps<"a">) => <a {...props} /> }));
+
+let root: Root;
+let container: HTMLDivElement;
+const send = vi.fn();
+const input = (name: string) => container.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+const form = () => container.querySelector<HTMLFormElement>("form#registration-form")!;
+
+beforeEach(() => {
+  vi.stubGlobal("React", React);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", send);
+  send.mockReset();
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+async function render(market: RegionalMarket, language: RegionalLanguage, source: RegionalSource = "direct") {
+  await act(async () => root.render(<Registration market={market} language={language} source={source} />));
+}
+
+function fill(service = "tour") {
+  input("name").value = " Owner ";
+  input("businessName").value = " Local Business ";
+  input("email").value = "owner@example.invalid";
+  container.querySelector("select")!.value = service;
+  input("consent").checked = true;
+}
+
+async function submit() {
+  await act(async () => {
+    form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+}
+
+it.each([
+  ["bangkok", "th", "กรุงเทพฯ", "tour", "สถานีรถไฟฟ้า"],
+  ["krabi", "th", "กระบี่", "excursion", "ฤดูกาล"],
+  ["koh-samui", "th", "เกาะสมุย", "stay", "ชื่อหาด"],
+  ["bali", "id", "Bali", "spa", "hari raya"],
+  ["da-nang", "vi", "Đà Nẵng", "transfer", "Hội An"],
+  ["bangkok", "en", "Bangkok", "dining", "allergens"],
+  ["bali", "en", "Bali", "transport", "luggage"],
+  ["krabi", "en", "Krabi", "other", "cancellation"],
+] as const)("collects scoped consent in %s (%s) and offers a %s checklist", async (market, language, place, service, tip) => {
+  await render(market, language, "referral");
+  expect(container.querySelector("h1")?.textContent).toContain(place);
+  expect(input("consent").checked).toBe(false);
+  expect(input("consent").required).toBe(true);
+  const consent = input("consent").closest("label")!.textContent;
+  expect(consent).toContain(place);
+  expect(consent).toContain("09:00–17:00");
+  expect([input("name").maxLength, input("businessName").maxLength, input("email").maxLength]).toEqual([120, 200, 254]);
+  expect(input("website").closest("[hidden]")).toBeTruthy();
+  expect(send).not.toHaveBeenCalled();
+  send.mockResolvedValueOnce(Response.json({ success: true }));
+  fill(service);
+  await submit();
+  expect(send).toHaveBeenCalledTimes(1);
+  const [url, options] = send.mock.calls[0];
+  expect(url).toBe("/api/regional-interest");
+  expect(options.method).toBe("POST");
+  expect(options.headers["Content-Type"]).toBe("application/json");
+  expect(JSON.parse(options.body)).toEqual({
+    market, language, source: "referral", service, name: "Owner", businessName: "Local Business",
+    email: "owner@example.invalid", consent: true, website: "",
+  });
+  expect(form()).toBeNull();
+  expect(container.querySelectorAll("ol li")).toHaveLength(3);
+  expect(container.querySelector("ol")?.textContent).toContain(tip);
+  expect(container.querySelector('a[href="/privacy"]')).toBeTruthy();
+  expect(container.querySelector('a[href="mailto:support@vakaygo.com"]')).toBeTruthy();
+});
+
+it("does not submit missing consent, whitespace or an unspecified service", async () => {
+  await render("bangkok", "en");
+  fill();
+  input("consent").checked = false;
+  await submit();
+  fill();
+  input("businessName").value = "  ";
+  await submit();
+  fill("");
+  await submit();
+  expect(send).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="alert"]')).toBeTruthy();
+});
+
+it("starts with a fresh form after a market, language or referral change", async () => {
+  await render("krabi", "th");
+  fill();
+  await render("bangkok", "th");
+  expect(input("consent").checked).toBe(false);
+  expect(input("email").value).toBe("");
+  fill();
+  await render("bangkok", "en");
+  expect(input("consent").checked).toBe(false);
+  fill();
+  await render("bangkok", "en", "partner");
+  expect(input("consent").checked).toBe(false);
+});
+
+it("retains fields on throttling or unsuccessful responses and retries without a false confirmation", async () => {
+  await render("bali", "id", "partner");
+  fill("stay");
+  send.mockResolvedValueOnce(new Response(null, { status: 429 }))
+    .mockResolvedValueOnce(Response.json({ success: false }))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(Response.json({ success: true }));
+  await submit();
+  expect(container.textContent).toContain("Terlalu banyak");
+  await submit();
+  expect(container.querySelector("ol")).toBeNull();
+  await submit();
+  expect(input("businessName").value.trim()).toBe("Local Business");
+  await submit();
+  expect(JSON.parse(send.mock.calls[3][1].body).source).toBe("partner");
+  expect(container.textContent).toContain("Terima kasih");
+});

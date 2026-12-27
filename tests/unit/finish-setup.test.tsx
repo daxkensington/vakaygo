@@ -184,6 +184,34 @@ it("asks for the group size with the saved price filled in, so the owner sees bo
   expect(writes[0].body).toEqual({ priceAmount: 85, priceUnit: "person", maxGuests: 12 });
 });
 
+it("starts with company details and keeps the guide on the same form without discarding edits", async () => {
+  await render();
+  const form = part("Your company")!;
+  expect(container.querySelector("section")).toBe(form);
+  expect(container.querySelector("#company-details")?.contains(form)).toBe(true);
+  await type(control(form, "Legal company"), "My draft name");
+  const choose = (label: string) => click(Array.from(container.querySelectorAll("button")).find(button => button.textContent === label)!);
+  await choose("Ask the AI setup guide");
+  await choose("Business details");
+  expect(container.querySelector('a[href="#company-details"]')?.textContent).toBe("Business details");
+  expect(control(form, "Legal company").value).toBe("My draft name");
+  expect(writes).toEqual([]);
+});
+
+it("keeps an unsaved price when the owner completes the first company step", async () => {
+  status.business = company;
+  await render();
+  await type(control(part("Your price")!, "Price in US dollars"), "95");
+  const form = part("Your company")!;
+  for (const box of form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await click(box);
+  onWrite = () => { Object.assign(status.requirements, companyDone); };
+  await submit(form);
+  expect(part("Your company")).toBeNull();
+  expect(container.querySelectorAll("#company-details")).toHaveLength(1);
+  expect(control(part("Your price")!, "Price in US dollars").value).toBe("95");
+  expect(writes.map(item => item.url)).toEqual([`/api/operator/onboarding/${listingId}`]);
+});
+
 it("fills only empty company fields on request and requires fresh review without saving anything", async () => {
   const baseFetch = vi.mocked(fetch).getMockImplementation()!;
   const url = `/api/operator/onboarding/${listingId}/company-details`;

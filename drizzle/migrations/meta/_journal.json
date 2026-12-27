@@ -239,6 +239,13 @@
       "when": 1798365600000,
       "tag": "0033_pilot_service_profile",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798374000000,
+      "tag": "0034_regional_interest",
+      "breakpoints": true
     }
   ]
 }

@@ -18,15 +18,16 @@ type PayoutProfileSummary = {
   revoked: boolean;
 };
 type Onboarding = {
-  listingId: string; state: string; eligible: boolean; reason: string; bookingsEnabled: boolean; canManage: boolean;
+  listingId: string; state: string; eligible: boolean; reason: string; bookingsEnabled: boolean; canManage: boolean; priceCurrent: boolean;
   listing: { title: string; slug: string; islandSlug: string; status?: string }; requirements: Record<Step, boolean>;
   business: Business; termsVersion: string; acceptedTermsVersion?: string | null; allowedPaymentCountries: string[]; stripe: { connected: boolean };
   payoutProfile?: PayoutProfileSummary; activatedAt: string | null; listingGaps?: ListingGaps | null;
 };
-const steps: { key: Step; label: string }[] = [
+const steps: { key: Step | "price"; label: string }[] = [
   { key: "claim", label: "Business claim verified" }, { key: "business", label: "Legal business details" },
   { key: "representative", label: "Authorized representative" }, { key: "terms", label: "Terms accepted" },
-  { key: "listing", label: "Listing information complete" }, { key: "payments", label: "Payments and payouts verified" },
+  { key: "listing", label: "Listing information complete" }, { key: "price", label: "Current price confirmation" },
+  { key: "payments", label: "Payments and payouts verified" },
   { key: "activation", label: "Onboarding finalized" },
 ];
 const emptyBusiness: Business = { legalName: "", country: "", address: "", representativeName: "" };
@@ -43,10 +44,11 @@ function stageHref(stage: OnboardingStage, listingId: string, directPayouts: boo
     case "activate": return "#finalize";
   }
 }
-function stepHref(step: Step, listingId: string, directPayouts: boolean, gaps?: ListingGaps | null) {
+function stepHref(step: Step | "price", listingId: string, directPayouts: boolean, gaps?: ListingGaps | null) {
   const id = encodeURIComponent(listingId);
   switch (step) {
     case "claim": return `/operator/claim/${id}`;
+    case "price": return `/operator/listings/${id}`;
     case "business": case "representative": case "terms": return "#company-details";
     case "listing": return onlyDatesMissing(gaps) ? `/operator/listings/${id}/calendar` : `/operator/listings/${id}`;
     case "payments": return directPayouts ? `/operator/payouts?listingId=${id}` : "#payments";
@@ -151,7 +153,9 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
   }
 
   if (loading) return <div className="p-8" role="status"><Loader2 className="animate-spin" aria-label="Loading onboarding" /></div>;
-  const allReady = statusCurrent && status && steps.filter(step => step.key !== "activation").every(step => status.requirements[step.key] === true);
+  const priceCurrent = status?.priceCurrent === true && status.reason !== "price_unconfirmed";
+  const stepComplete = (key: Step | "price") => key === "price" ? priceCurrent : status?.requirements[key] === true;
+  const allReady = statusCurrent && steps.every(step => step.key === "activation" || stepComplete(step.key));
   const detailsChanged = !!status && ((Object.keys(emptyBusiness) as (keyof Business)[]).some(key => business[key] !== status.business[key])
     || authority !== status.requirements.representative || terms !== status.requirements.terms);
   const selectedCountryName = COUNTRIES.find(country => country.code === business.country)?.name;
@@ -178,8 +182,16 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
   }) : null;
   const gaps = status?.listingGaps ?? null;
   const agreement = status ? agreementContext(status.requirements, status.acceptedTermsVersion, status.termsVersion) : null;
-  const nextContent = nextStep ? describeNextStep(nextStep, { listingId, stripeConnected: !!status?.stripe.connected, listingGaps: gaps, agreement }) : null;
-  const waitingText = nextStep ? describeWaiting(nextStep) : null;
+  // Activation can outlast price confirmation. An expired price still needs the owner, even during review.
+  const reviewPrice = !priceCurrent && (nextStep?.kind === "done" || nextStep?.kind === "waiting" ||
+    (nextStep?.kind === "stage" && nextStep.stage === "activate"));
+  const nextContent = reviewPrice ? {
+    title: "Confirm your prices",
+    detail: "Review your saved price and calendar rates. Confirm them every 90 days and whenever they change.",
+    actionLabel: "Review prices",
+    href: stepHref("price", listingId, directPayouts),
+  } : nextStep?.kind === "stage" ? describeNextStep(nextStep, { listingId, stripeConnected: !!status?.stripe.connected, listingGaps: gaps, agreement }) : null;
+  const waitingText = nextStep && !reviewPrice ? describeWaiting(nextStep) : null;
   const inputClass = "mt-1 w-full rounded-xl border border-cream-300 bg-white p-3 text-navy-700";
   const buttonClass = "rounded-xl bg-gold-700 px-5 py-3 font-semibold text-white disabled:opacity-50";
   const secondaryClass = "rounded-xl border border-cream-300 px-5 py-3 font-semibold text-navy-700 disabled:opacity-50";
@@ -194,28 +206,28 @@ export default function BusinessOnboardingPage({ params }: { params: Promise<{ l
     {status && <>
       <section className="mt-6 rounded-2xl border border-cream-200 bg-white p-6">
         <h2 className="text-xl font-bold text-navy-700">{status.listing.title}</h2>
-        <p className="mt-2 text-sm text-navy-600">{!statusCurrent ? "Current verification status is unavailable or refreshing. Your company details are preserved; refresh status before continuing setup." : status.eligible === true ? "This listing is eligible for online bookings." : status.bookingsEnabled !== true ? "Online bookings and payments are currently disabled. You can complete business setup while the listing remains information only." : "Bookings and payments remain unavailable until every required check is complete."}</p>
+        <p className="mt-2 text-sm text-navy-600">{!statusCurrent ? "Current verification status is unavailable or refreshing. Your company details are preserved; refresh status before continuing setup." : status.eligible === true && priceCurrent ? "This listing is eligible for online bookings." : status.bookingsEnabled !== true ? "Online bookings and payments are currently disabled. You can complete business setup while the listing remains information only." : "Bookings and payments remain unavailable until every required check is complete."}</p>
         <ul className="mt-5 grid gap-3 sm:grid-cols-2">{steps.map(step => {
-          const done = status.requirements[step.key] === true;
+          const done = stepComplete(step.key);
           return <li key={step.key} className="flex items-center gap-2 text-sm text-navy-700">
             {done ? <CheckCircle2 size={18} className="shrink-0 text-teal-700" aria-label="Complete" /> : <Circle size={18} className="shrink-0 text-navy-300" aria-label="Incomplete" />}
             {done || step.key === "activation" || (step.key === "claim" && status.listing.status === "pending_review") ? step.label : <a href={stepHref(step.key, listingId, directPayouts, gaps)} className="font-medium text-gold-800 underline-offset-2 hover:underline">{step.label}</a>}
           </li>;
         })}</ul>
-        {statusCurrent && nextContent && nextStep?.kind === "stage" && (
+        {statusCurrent && nextContent && (
           <div data-testid="next-step" className="mt-5 flex flex-col gap-3 rounded-xl border border-gold-200 bg-gold-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-gold-800">Next step</p>
               <p className="mt-1 font-semibold text-navy-700">{nextContent.title}</p>
               <p className="mt-1 text-sm text-navy-600">{nextContent.detail}</p>
             </div>
-            <a href={stageHref(nextStep.stage, listingId, directPayouts, gaps)} className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-gold-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-gold-600">{nextContent.actionLabel}<ArrowRight size={16} aria-hidden="true" /></a>
+            <a href={!reviewPrice && nextStep?.kind === "stage" ? stageHref(nextStep.stage, listingId, directPayouts, gaps) : nextContent.href} className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-gold-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-gold-600">{nextContent.actionLabel}<ArrowRight size={16} aria-hidden="true" /></a>
           </div>
         )}
         {statusCurrent && waitingText && (
           <p data-testid="next-step" className="mt-5 rounded-xl border border-teal-200 bg-teal-50/70 p-4 text-sm text-navy-700"><span className="font-semibold">Waiting on VakayGo.</span> {waitingText}</p>
         )}
-        {statusCurrent && nextStep?.kind === "done" && (
+        {statusCurrent && priceCurrent && nextStep?.kind === "done" && (
           <p data-testid="next-step" className="mt-5 rounded-xl border border-teal-200 bg-teal-50/70 p-4 text-sm text-navy-700"><span className="font-semibold">Setup complete.</span> Every onboarding step is finished for this listing.</p>
         )}
         {!status.requirements.claim && (status.listing.status === "pending_review"

@@ -7,7 +7,7 @@ import { operatorFetch } from "@/lib/operator-session";
 import { isBookablePriceUnit } from "@/lib/listing-price-units";
 import { TRANSFER_ROUND_TRIP_MULTIPLIER, TRANSFER_VEHICLE_TYPES } from "@/lib/transfer-pricing";
 
-type SavedPrice = { priceAmount: string | null; priceCurrency: string | null; priceUnit: string | null };
+export type SavedPrice = { priceAmount: string | null; priceCurrency: string | null; priceUnit: string | null };
 type PriceSnapshot = SavedPrice & {
   version: string;
   confirmedAt: string | null;
@@ -24,6 +24,7 @@ type Props = {
   title: string;
   editing?: boolean;
   unsaved?: boolean;
+  outdated?: boolean;
   onConfirmed?: () => void;
   onLoaded?: (listingId: string, price: PriceSnapshot) => void;
 };
@@ -40,8 +41,36 @@ export function savedPriceText({ priceAmount, priceCurrency, priceUnit }: SavedP
   return `${priceCurrency || "Currency missing"} ${number}${priceUnit ? " per " + priceUnit : ""}`;
 }
 
+/** A confirmed price alone says nothing about availability, payouts or activation. */
+function NextPriceStep({ listingId }: { listingId: string }) {
+  const id = encodeURIComponent(listingId);
+  const [step, setStep] = useState<"checking" | "calendar" | "setup">("checking");
+  useEffect(() => {
+    const controller = new AbortController();
+    async function check() {
+      let ready = false;
+      try {
+        const response = await operatorFetch(`/api/operator/onboarding/${id}`, { cache: "no-store", signal: controller.signal });
+        const status = response.ok && await response.json();
+        ready = status?.listingId === listingId && status.canManage === true && status.priceCurrent === true
+          && status.eligible === true && status.bookingsEnabled === true && status.reason === "ready";
+      } catch { /* Setup can recheck the listing if this read failed. */ }
+      if (!controller.signal.aborted) setStep(ready ? "calendar" : "setup");
+    }
+    void check();
+    return () => controller.abort();
+  }, [id, listingId]);
+
+  if (step === "checking") return <p role="status" className="mt-2">Checking booking setup…</p>;
+  return <div className="mt-3 border-t border-teal-200 pt-2">
+    {step === "calendar"
+      ? <Link href={`/operator/listings/${id}/calendar`} className={textLink}>Review open dates and capacity</Link>
+      : <Link href={`/operator/setup/${id}`} className={textLink}>Check booking status and remaining steps</Link>}
+  </div>;
+}
+
 /** Each confirmation covers exactly the saved snapshot the owner reviewed. Never replay a write on retry. */
-export function PriceConfirmation({ listingId, listingType, title, editing, unsaved, onConfirmed, onLoaded }: Props) {
+export function PriceConfirmation({ listingId, listingType, title, editing, unsaved, outdated, onConfirmed, onLoaded }: Props) {
   const id = encodeURIComponent(listingId);
   const endpoint = `/api/operator/listings/${id}/price-confirmation`;
   const [price, setPrice] = useState<PriceSnapshot | null>(null);
@@ -77,7 +106,7 @@ export function PriceConfirmation({ listingId, listingType, title, editing, unsa
 
   const valid = price && Number.isFinite(Number(price.priceAmount)) && Number(price.priceAmount) > 0 &&
     isBookablePriceUnit(price.priceUnit) && /^[A-Z]{3}$/.test(price.priceCurrency || "");
-  const canConfirm = valid && !price.current && !unsaved && !saving && !error && (price.overrides.length === 0 || reviewed);
+  const canConfirm = valid && !price.current && !unsaved && !outdated && !saving && !error && (price.overrides.length === 0 || reviewed);
   async function confirm() {
     if (!price || !canConfirm || write.current) return;
     const controller = new AbortController();
@@ -140,8 +169,10 @@ export function PriceConfirmation({ listingId, listingType, title, editing, unsa
     </div>
     {error ? <div role="alert" className="mt-2 text-red-800">{error} <button type="button" className={textLink} onClick={reload}>Reload prices</button></div>
       : !price ? <p role="status">Checking saved prices…</p>
+      : outdated ? null
       : !valid || unsaved ? <p role="status" className="mt-2 font-semibold">Save your price and unit before confirming.</p>
-      : !price.current && <>
+      : price.current ? editing && <NextPriceStep key={price.version} listingId={listingId} />
+      : <>
         {!!price.overrides.length && <label className="mt-2 flex items-start gap-2">
           <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-teal-600" disabled={saving} checked={reviewed} onChange={event => setReviewed(event.target.checked)} />
           I’ve checked the calendar prices above.
