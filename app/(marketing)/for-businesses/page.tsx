@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
 import { ClaimFinder } from "@/components/business/claim-finder";
+import { OperatorGuide } from "@/components/operator/operator-guide";
 import { Search, BadgeCheck, PencilLine, ArrowRight } from "lucide-react";
 export const metadata: Metadata = {
   title: { absolute: "Claim Your Business Listing for Free | VakayGo" },
@@ -33,9 +34,10 @@ export default function ForBusinessesPage() {
     <section className="mx-auto max-w-6xl px-6">
       <Link href="/for-businesses/phuket" className="flex items-center justify-between gap-4 rounded-2xl border border-teal-200 bg-teal-50 px-6 py-5 text-teal-900 hover:border-teal-500">
         <div><h2 className="text-lg font-bold">Run a tour or transfer in Phuket?</h2>
-          <p className="mt-1 text-sm">Request a 15-minute setup call for the pilot. <span lang="th">ลงทะเบียนความสนใจสำหรับผู้ประกอบการภูเก็ต</span></p></div>
+          <p className="mt-1 text-sm">Set up your service online in English or Thai with AI help. <span lang="th">เริ่มสร้างโปรไฟล์ธุรกิจด้วย AI</span></p></div>
         <ArrowRight aria-hidden="true" className="shrink-0" />
       </Link>
+      <div className="mt-5"><OperatorGuide market="directory" language="en" /></div>
     </section>
     <section className="mx-auto max-w-6xl px-6 py-10"><h2 className="text-3xl font-bold text-navy-800">From directory listing to owner-managed profile</h2><div className="mt-8 grid gap-6 md:grid-cols-3">{steps.map((step, i) => <article key={step.title} className="rounded-2xl bg-white p-7 border border-cream-200"><step.icon className="text-gold-700" size={28} /><p className="mt-6 text-xs uppercase tracking-wider text-navy-400">Step {i + 1}</p><h3 className="mt-2 text-xl font-bold text-navy-800">{step.title}</h3><p className="mt-3 leading-relaxed text-navy-500">{step.text}</p></article>)}</div></section>
     <section className="mx-auto max-w-6xl px-6 py-10"><div className="rounded-3xl bg-navy-800 p-8 md:p-12 text-white"><h2 className="text-3xl font-bold">Give travelers a clearer picture</h2><p className="mt-4 max-w-3xl leading-relaxed text-white/80">An owner-managed profile helps travelers find accurate photos, locations, and business information. Verified ownership also supports available in-app inquiries, so you can answer questions about your business.</p><p className="mt-4 text-sm text-white/70">A verified claim is ownership proof. It does not activate bookings, payment protection, rewards, or payouts.</p></div></section>

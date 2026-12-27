@@ -7,6 +7,7 @@ import Link from "next/link";
 import { ArrowRight, CheckCircle2, Clock, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { PriceConfirmation } from "@/components/operator/price-confirmation";
+import { OperatorGuide } from "@/components/operator/operator-guide";
 import { isPerBookingUnit } from "@/lib/booking-quantity";
 import { CANCELLATION_POLICIES, cancellationPolicyKey } from "@/lib/cancellation";
 import { signInHref } from "@/lib/claim-return";
@@ -447,6 +448,7 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
     {payoutOnly && <a className={`mt-4 ${primary}`} href="#payout-details">Choose how to get paid<ArrowRight size={16} aria-hidden="true" /></a>}
     {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
 
+    {!suspended && <div className="mt-4"><OperatorGuide market="directory" language="en" listingId={listingId} /></div>}
     {suspended && <Part title="Setup is paused"><p className="text-sm text-navy-600">This listing is on hold. Write to <a href={`mailto:${SUPPORT}`} className="font-semibold text-gold-700 underline">{SUPPORT}</a> and we will help.</p></Part>}
     {!suspended && !r.claim && (inReview
       ? <Done waiting>Your new listing is with our team for review. Nothing is needed from you right now.</Done>

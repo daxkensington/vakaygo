@@ -5,7 +5,7 @@ import { PhuketPilot } from "./phuket-pilot";
 
 const url = "https://vakaygo.com/for-businesses/phuket";
 const title = "Phuket Tours & Transfers | VakayGo Business Pilot";
-const description = "Run a tour or transfer service in Phuket? Request a 15-minute setup call with VakayGo. Fill in the form in English or Thai.";
+const description = "Run tours or transfers in Phuket? Join the VakayGo pilot and prepare your service profile in English or Thai with optional AI help.";
 
 export const metadata: Metadata = {
   title: { absolute: title },

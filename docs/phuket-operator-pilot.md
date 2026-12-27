@@ -2,9 +2,9 @@
 
 ## Scope
 
-The English and Thai form accepts requests for a 15-minute call. The pilot has no public inventory, booking dates or payment route. Submitting the form does not create an account, prove ownership, schedule an appointment, send an email or grant campaign permission.
+The English and Thai form lets a business register interest and optionally prepare a private service profile. Operators can complete every step online. Registration creates no account, live listing, booking, payment or permission for a wider campaign. No welcome email is needed.
 
-Once the page is published, use these links for people who want to sign up.
+Use these links for businesses who want to sign up.
 
 | Audience | Path |
 | --- | --- |
@@ -15,17 +15,17 @@ Once the page is published, use these links for people who want to sign up.
 
 The source describes how someone found the form. It does not identify the referrer or establish marketing permission. Never add a contact address to the link.
 
-## Review a request
+## Self-service workflow
 
-1. Open **Business onboarding → Phuket setup requests** in admin. Refresh before contacting anyone. The oldest entries appear first. The view excludes suppressed addresses and hides contact names and email addresses outside 09:00–17:00 Monday through Friday in Bangkok.
-2. Review prior replies and the team's follow-up records. A request is self-reported. Check that the person represents the business. Arrange a daytime call in the requested language if available. Use email only for the setup request.
-3. Confirm one service with the owner. Ask for the current THB amount, unit, mandatory fees, two available dates, party size, pickup and cancellation terms. Keep financial information out of email. Do not promise sales, settlement or a launch date.
-4. Record progress in the private tracker. This view lists registrations and does not track completed calls. If someone asks to stop, use **Business outreach → Record an opt-out received by reply or phone**. Refresh before any further review.
+1. The operator describes a service or enters it manually. The AI can extract a service title, explicit THB price, unit and guest capacity. The software checks the draft against the description. The operator reviews the fields, corrects them and confirms accuracy separately from the pilot email consent. They can skip the profile.
+2. The setup guide answers common questions in English and Thai. AI selects a topic and VakayGo supplies reviewed instructions. The guide sends only the question or service description, language and market to the configured model. It filters common sensitive details before processing. Keep private information out of free text. The guide uses the shared concierge budget. Topic buttons and manual entry remain available without the model.
+3. The form stores the first request per normalized email, including any confirmed profile. Draft text and questions are not stored in the waitlist. Repeat submissions preserve the existing registration. For corrections or opt-outs, use the published support address. Check ownership before any changes. Use **Business outreach → Record an opt-out received by reply or phone** to suppress further contact.
+4. **Business onboarding → Phuket registrations** groups service information by completeness. This is a private intake list. The admin view excludes suppressed addresses and hides contact details and service fields outside 09:00–17:00 Bangkok time on weekdays. A pilot registration alone never triggers a follow-up or enables a listing.
 
-## Data and launch checks
+## Release checks
 
-The public route stores the first registration per normalized email in the existing waitlist table. The operator type, Phuket destination and versioned source distinguish pilot requests. The source records the form version, language, service and channel. Version 1 asks for email contact about the Phuket pilot only, during the daytime window above. The database creation time records when the request was received. Repeat submissions leave prior registrations intact, including other waitlist entries. Support handles corrections after checking ownership. No database migration or new credentials are needed.
+Apply migration `0033_pilot_service_profile` before publishing. It adds a nullable JSON field on the waitlist for a reviewed service. Existing records remain unchanged. The form version, language, service category and referral channel stay in the source field. A registration is limited to email contact about the Phuket pilot during the stated hours.
 
-Before offering sales, validate the destination and time zone, owner-confirmed local prices and calendar, payment currency, settlement eligibility, refunds and reconciliation. The currency display can retain a THB label when conversion is unavailable. This does not enable THB checkout or payouts.
+Before offering sales, verify ownership, local prices and actual availability, provider eligibility, refunds, reconciliation and settlement. AI has no authority to approve ownership, accept terms, set active prices or move funds.
 
-For existing destinations, the operator dashboard offers a draft email for setup help and a shareable business link. On the short setup form, an authorized owner can fill blank company fields from another eligible listing under the same account. Only the legal name, registration country, address and representative can be reused. The owner must review the details and accept the terms on the target listing.
+For existing destinations, use the guide on the operator dashboard or setup page. Owners can fill blank fields from another eligible listing under the same account. They review the company name, country, address and representative and accept terms for the target listing. Existing reminders and opt-out rules still apply.

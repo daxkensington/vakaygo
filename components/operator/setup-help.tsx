@@ -1,20 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Copy, Mail } from "lucide-react";
+import { Check, Copy } from "lucide-react";
+import { OperatorGuide } from "@/components/operator/operator-guide";
 
 const referralUrl = "https://www.vakaygo.com/for-businesses?via=referral";
-const support = "support@vakaygo.com";
-const subject = "Request for a 15-minute setup call";
-const body = [
-  "Hello VakayGo,",
-  "",
-  "Could we arrange a 15-minute call to help me finish setting up my listing?",
-  "My time zone is [time zone]. I’m available during the day on [date] at [local time].",
-  "",
-  "Please let me know if that works.",
-].join("\r\n");
-const draft = `mailto:${support}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 
 export function SetupHelp() {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "manual">("idle");
@@ -39,19 +29,7 @@ export function SetupHelp() {
       aria-label="Setup help and referrals"
       className="mb-6 flex flex-col gap-4 rounded-2xl bg-white p-4 text-sm text-navy-600 shadow-[var(--shadow-card)] lg:flex-row lg:items-center lg:justify-between lg:px-6"
     >
-      <div className="min-w-0">
-        <h2 className="font-semibold text-navy-700">Need help finishing setup?</h2>
-        <p className="mt-1">
-          Ask for a 15-minute call. Include your time zone and a daytime slot that works for you.
-        </p>
-        <a
-          href={draft}
-          className="inline-flex min-h-11 max-w-full items-center gap-2 font-semibold text-gold-700 underline underline-offset-4 hover:text-gold-600"
-        >
-          <Mail size={16} aria-hidden="true" />
-          <span className="break-words">Draft email to {support}</span>
-        </a>
-      </div>
+      <OperatorGuide market="directory" language="en" />
       <div className="min-w-0 border-t border-cream-200 pt-4 lg:w-64 lg:shrink-0 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
         <h2 className="font-semibold text-navy-700">Know another operator?</h2>
         <button
