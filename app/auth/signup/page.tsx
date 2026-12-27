@@ -4,7 +4,7 @@ import { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { analytics } from "@/lib/analytics";
-import { claimListingPath, signInHref } from "@/lib/claim-return";
+import { claimIdFromPath, claimListingPath, signInHref } from "@/lib/claim-return";
 import { safeAuthNext } from "@/lib/auth-return";
 import { Eye, EyeOff, Loader2, Home, Compass, Gift } from "lucide-react";
 
@@ -17,14 +17,21 @@ export default function SignUpPage() {
 }
 
 function SignUpContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
-  // "Claim This Business" links here with ?role=operator&claim=<listingId>.
-  // Without the preselect, businesses landed on the traveler default and
-  // could never claim (five did exactly that in Aug 2026).
-  const presetRole = searchParams.get("role") === "operator" ? "operator" : null;
-  const claimListingId = claimListingPath(searchParams.get("claim")) ? searchParams.get("claim") : null;
   const returnPath = safeAuthNext(searchParams.get("next"));
+  const claim = searchParams.get("claim");
+  const claimListingId = claimListingPath(claim) ? claim : claimIdFromPath(returnPath);
+  const operator = !!claimListingId || searchParams.get("role") === "operator";
+  // A new claim needs a fresh listing preview and account choice, including on client navigation.
+  return <SignUpForm key={claimListingId || (operator ? "operator" : "signup")} claimListingId={claimListingId}
+    operator={operator} returnPath={returnPath} referral={searchParams.get("ref")} />;
+}
+
+function SignUpForm({ claimListingId, operator, returnPath, referral }: {
+  claimListingId: string | null; operator: boolean; returnPath: string | null; referral: string | null;
+}) {
+  const router = useRouter();
+  const presetRole = operator ? "operator" : null;
   const [step, setStep] = useState<"role" | "details">(presetRole ? "details" : "role");
   const [role, setRole] = useState<"traveler" | "operator">(presetRole || "traveler");
   const [name, setName] = useState("");
@@ -34,10 +41,9 @@ function SignUpContent() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [accountExists, setAccountExists] = useState(false);
-  const [referralCode, setReferralCode] = useState("");
   const [referrerName, setReferrerName] = useState("");
   // The business a claim link points at, so the form says what is being claimed.
-  const [claimListing, setClaimListing] = useState<{ title: string; islandName: string; islandSlug: string; slug: string } | null>(null);
+  const [claimListing, setClaimListing] = useState<{ title: string; islandName: string; islandSlug: string; slug: string; claimVerified?: boolean } | null>(null);
 
   useEffect(() => {
     if (!claimListingId) return;
@@ -46,7 +52,9 @@ function SignUpContent() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         const listing = data?.listing;
-        if (listing && typeof listing.title === "string" && typeof listing.islandName === "string") setClaimListing(listing);
+        if (!controller.signal.aborted && typeof listing?.id === "string" && listing.id.toLowerCase() === claimListingId.toLowerCase()
+          && typeof listing.title === "string" && typeof listing.islandName === "string"
+          && typeof listing.islandSlug === "string" && typeof listing.slug === "string") setClaimListing(listing);
       })
       .catch(() => {});
     return () => controller.abort();
@@ -54,9 +62,8 @@ function SignUpContent() {
 
   // Check for referral code in URL
   useEffect(() => {
-    const ref = searchParams.get("ref");
+    const ref = referral;
     if (ref) {
-      setReferralCode(ref);
       // Validate referral code
       fetch(`/api/referrals/${ref}`)
         .then((res) => res.json())
@@ -67,7 +74,7 @@ function SignUpContent() {
         })
         .catch(() => {});
     }
-  }, [searchParams]);
+  }, [referral]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -80,7 +87,7 @@ function SignUpContent() {
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, name, role, referralCode: referralCode || undefined, ...(claimListingId ? { claimListingId } : returnPath ? { next: returnPath } : {}) }),
+        body: JSON.stringify({ email, password, name, role, referralCode: referral || undefined, ...(claimListingId ? { claimListingId } : returnPath ? { next: returnPath } : {}) }),
       });
 
       const data = await res.json();
@@ -111,7 +118,7 @@ function SignUpContent() {
   return (
     <main className="min-h-[calc(100dvh_-_var(--privacy-box-room))] bg-cream-50 flex items-center justify-center px-6 py-4">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
+        <div className={claimListingId ? "text-center mb-4" : "text-center mb-8"}>
           <Link href="/" className="text-3xl font-bold text-navy-700">
             Vakay<span className="text-gold-700">Go</span>
           </Link>
@@ -119,13 +126,13 @@ function SignUpContent() {
             className="text-2xl font-bold text-navy-700 mt-6"
             style={{ fontFamily: "var(--font-display)" }}
           >
-            {step === "role" ? "How will you use VakayGo?" : "Create your account"}
+            {claimListingId ? "Claim your business" : step === "role" ? "How will you use VakayGo?" : "Create your account"}
           </h1>
-          <p className="text-navy-400 mt-2">
+          {!claimListingId && <p className="text-navy-400 mt-2">
             {step === "role"
               ? "Choose your role to get started"
               : `Signing up as a ${role === "operator" ? "business operator" : "traveler"}`}
-          </p>
+          </p>}
         </div>
 
         {referrerName && (
@@ -137,7 +144,7 @@ function SignUpContent() {
           </div>
         )}
 
-        <div className="bg-white rounded-2xl p-8 shadow-[var(--shadow-card)]">
+        <div className="bg-white rounded-2xl p-5 sm:p-8 shadow-[var(--shadow-card)]">
           {step === "role" ? (
             <div className="space-y-4">
               <button
@@ -178,6 +185,22 @@ function SignUpContent() {
             </div>
           ) : (
             <>
+              {claimListingId && <div className="mb-5 space-y-3 text-sm text-navy-600">
+                {claimListing && (
+                  <div className="rounded-xl border border-teal-100 bg-teal-50 p-4" data-testid="claim-listing-context">
+                    <p className="font-semibold text-navy-700 [overflow-wrap:anywhere]">
+                      {claimListing.claimVerified ? "Already claimed" : "You are claiming"} {claimListing.title} in {claimListing.islandName}
+                    </p>
+                    <Link href={`/${encodeURIComponent(claimListing.islandSlug)}/${encodeURIComponent(claimListing.slug)}`} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block font-semibold text-teal-600 underline">View the listing</Link>
+                  </div>
+                )}
+                <p>Already have an account?{" "}
+                  <Link href={signInHref(claimListingId)} className="font-semibold text-gold-700 underline">Sign in to continue</Link>
+                </p>
+                {claimListing?.claimVerified
+                  ? <p>If you manage this listing, sign in with the account you used to claim it. <Link href="/contact" className="font-semibold text-gold-700 underline">Get help</Link></p>
+                  : <p>Use your business email if you can. A matching address or company domain may let you claim instantly.</p>}
+              </div>}
               {error && (
                 <div role="alert" className="bg-red-50 text-red-600 text-sm px-4 py-3 rounded-xl mb-6">
                   {error}
@@ -213,16 +236,7 @@ function SignUpContent() {
               </div>
 
               <form onSubmit={handleSubmit} className="space-y-4">
-                {claimListing && (
-                  <div className="rounded-xl border border-cream-200 bg-cream-50 p-4 text-sm text-navy-600" data-testid="claim-listing-context">
-                    <p className="font-semibold text-navy-700">You are claiming {claimListing.title} in {claimListing.islandName}</p>
-                    <p className="mt-1">
-                      <Link href={`/${claimListing.islandSlug}/${claimListing.slug}`} target="_blank" className="font-semibold text-gold-700 underline">View the listing</Link>
-                      {" "}before you create your account.
-                    </p>
-                  </div>
-                )}
-                <p className="text-sm text-navy-500">{claimListingId ? "After you confirm the link sent to your email, you return to this business to verify its phone. Claiming does not enable bookings." : "After creating your account, confirm the link sent to your email before signing in or claiming a business."}</p>
+                <p className="text-sm text-navy-500">{claimListingId ? "After you confirm your email, you return to this business. We may check ownership by email code, text, call or team review. Claiming does not enable bookings." : "After creating your account, confirm the link sent to your email before signing in or claiming a business."}</p>
                 <div>
                   <label htmlFor="signup-name" className="block text-sm font-medium text-navy-600 mb-1.5">
                     Full Name
@@ -292,25 +306,25 @@ function SignUpContent() {
                   )}
                 </button>
 
-                <button
+                {!claimListingId && <button
                   type="button"
                   onClick={() => setStep("role")}
                   disabled={loading}
                   className="w-full text-navy-400 text-sm hover:text-navy-600 transition-colors"
                 >
                   ← Change role
-                </button>
+                </button>}
               </form>
             </>
           )}
         </div>
 
-        <p className="text-center text-navy-400 text-sm mt-6">
+        {!claimListingId && <p className="text-center text-navy-400 text-sm mt-6">
           Already have an account?{" "}
           <Link href={signInHref(claimListingId, { next: returnPath })} className="text-gold-700 font-semibold hover:text-gold-600">
             Sign in
           </Link>
-        </p>
+        </p>}
       </div>
     </main>
   );

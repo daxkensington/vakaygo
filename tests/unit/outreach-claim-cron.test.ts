@@ -107,6 +107,12 @@ describe("dedicated claim invitation drip cron", () => {
     expect(candidateSql).toContain("revoked_at IS NULL");
     expect(candidateSql).toContain("outreach_email_suppressions");
     expect(candidateSql).toContain("outreach_email_attempts");
+    // A shared inbox changes priority only, never the permission/suppression filters.
+    const [candidateGates, ranking] = candidateSql.split("ORDER BY");
+    expect(candidateGates).not.toContain("other.type_data");
+    expect(ranking).toContain("GROUP BY lower(btrim(other.type_data->>'email'))");
+    expect(ranking.indexOf("listing_inquiries")).toBeLessThan(ranking.indexOf("c.recipient_email IN"));
+    expect(ranking.indexOf("c.recipient_email IN")).toBeLessThan(ranking.indexOf("review_count DESC"));
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
