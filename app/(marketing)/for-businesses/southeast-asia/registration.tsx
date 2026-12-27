@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, ClipboardList, LockKeyhole, MapPin } from "lucide-react";
+import { ArrowRight, CheckCircle2, ClipboardList, Copy, LockKeyhole, MapPin } from "lucide-react";
 import {
-  regionalMarkets, type RegionalLanguage, type RegionalMarket, type RegionalSource,
+  regionalMarkets, registrationLink, type RegionalLanguage, type RegionalMarket, type RegionalSource,
 } from "@/lib/regional-registration";
 
 type Props = { market: RegionalMarket; language: RegionalLanguage; source: RegionalSource };
@@ -26,6 +26,9 @@ const en = {
   slow: "Too many requests. Please wait a little and try again.",
   thanks: "Thank you for your interest",
   checklist: (place: string) => `Your checklist for ${place}`,
+  share: (place: string) => `Know another business in ${place}?`,
+  shareHelp: "You can share this registration link with them. It contains no contact details.",
+  link: "Referral link", copy: "Copy link", copied: "Link copied", manual: "Select the link above and copy it manually.",
   support: "To correct your details or stop these emails, write to",
   privacy: "Privacy policy",
   tasks: {
@@ -55,6 +58,9 @@ const copy: Record<RegionalLanguage, typeof en> = {
     slow: "มีคำขอมากเกินไป กรุณารอสักครู่แล้วลองอีกครั้ง",
     thanks: "ขอบคุณที่สนใจ",
     checklist: place => `สิ่งที่ควรเตรียมสำหรับธุรกิจใน${place}`,
+    share: place => `รู้จักผู้ประกอบการรายอื่นใน${place}ไหม`,
+    shareHelp: "คุณส่งลิงก์ลงทะเบียนนี้ให้พวกเขาได้ ลิงก์นี้ไม่มีข้อมูลติดต่อของคุณ",
+    link: "ลิงก์แนะนำโครงการ", copy: "คัดลอกลิงก์", copied: "คัดลอกลิงก์แล้ว", manual: "กรุณาเลือกลิงก์ด้านบนแล้วคัดลอกด้วยตนเอง",
     support: "หากต้องการแก้ไขข้อมูลหรือหยุดรับอีเมล โปรดติดต่อ",
     privacy: "นโยบายความเป็นส่วนตัว",
     tasks: {
@@ -81,6 +87,9 @@ const copy: Record<RegionalLanguage, typeof en> = {
     slow: "Terlalu banyak permintaan. Tunggu sebentar, lalu coba lagi.",
     thanks: "Terima kasih atas minat Anda",
     checklist: place => `Daftar persiapan untuk ${place}`,
+    share: place => `Kenal pemilik usaha lain di ${place}?`,
+    shareHelp: "Anda bisa membagikan tautan pendaftaran ini kepada mereka. Tautan ini tidak memuat informasi kontak Anda.",
+    link: "Tautan rujukan", copy: "Salin tautan", copied: "Tautan disalin", manual: "Pilih tautan di atas dan salin secara manual.",
     support: "Untuk memperbarui data atau berhenti menerima email ini, hubungi",
     privacy: "Kebijakan privasi",
     tasks: {
@@ -107,6 +116,9 @@ const copy: Record<RegionalLanguage, typeof en> = {
     slow: "Quá nhiều yêu cầu. Hãy đợi một lát rồi thử lại.",
     thanks: "Cảm ơn bạn đã quan tâm",
     checklist: place => `Những việc cần chuẩn bị tại ${place}`,
+    share: place => `Bạn có biết doanh nghiệp nào khác ở ${place} không?`,
+    shareHelp: "Bạn có thể chia sẻ liên kết đăng ký này với họ. Liên kết không chứa thông tin liên hệ của bạn.",
+    link: "Liên kết giới thiệu", copy: "Sao chép liên kết", copied: "Đã sao chép liên kết", manual: "Chọn liên kết ở trên rồi sao chép thủ công.",
     support: "Để sửa thông tin hoặc ngừng nhận email này, vui lòng liên hệ",
     privacy: "Chính sách quyền riêng tư",
     tasks: {
@@ -129,6 +141,38 @@ const places = {
 } as const;
 
 const field = "mt-1.5 min-h-12 w-full min-w-0 rounded-xl border border-navy-100 bg-white px-3 py-2.5 text-base font-normal text-navy-800 focus:border-teal-500 focus:outline-2 focus:outline-teal-100";
+
+function ReferralLink({ market, language, place }: Pick<Props, "market" | "language"> & { place: string }) {
+  const t = copy[language];
+  const link = "https://vakaygo.com" + registrationLink(market, language, "referral");
+  const [result, setResult] = useState<"idle" | "copied" | "manual">("idle");
+  const input = useRef<HTMLInputElement>(null);
+  const attempt = useRef(0);
+
+  async function copyLink() {
+    const request = ++attempt.current;
+    setResult("idle");
+    try {
+      await navigator.clipboard.writeText(link);
+      if (request === attempt.current) setResult("copied");
+    } catch {
+      if (request !== attempt.current) return;
+      setResult("manual");
+      input.current?.focus();
+    }
+  }
+
+  return <div className="mt-6 border-t border-cream-200 pt-5">
+    <h3 className="text-xl leading-snug">{t.share(place)}</h3>
+    <p className="mt-2 text-sm leading-relaxed text-navy-600">{t.shareHelp}</p>
+    <input ref={input} aria-label={t.link} className={field} readOnly value={link} onFocus={event => event.currentTarget.select()} />
+    <button type="button" onClick={copyLink} className="mt-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 font-semibold text-white hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 sm:w-auto">
+      {result === "copied" ? <CheckCircle2 size={18} aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
+      <span aria-live="polite">{result === "copied" ? t.copied : t.copy}</span>
+    </button>
+    {result === "manual" && <p role="status" className="mt-2 text-sm leading-relaxed text-navy-700">{t.manual}</p>}
+  </div>;
+}
 
 // Never carry consent or an earlier result across destinations or language changes.
 export function Registration(props: Props) {
@@ -215,6 +259,7 @@ function MarketForm({ market, language, source }: Props) {
               </li>
             )}
           </ol>
+          <ReferralLink market={market} language={language} place={place} />
         </div> : (
           <form id="registration-form" className="scroll-mt-28" method="post" action="/api/regional-interest" onSubmit={submit} aria-busy={pending}>
             <h2 className="text-2xl sm:text-3xl">{t.form}</h2>

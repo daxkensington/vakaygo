@@ -16,6 +16,15 @@ vi.mock("@/lib/logger", () => ({ logger: { warn: state.warn } }));
 vi.mock("@/server/grenada-experiences", () => ({ getGrenadaExperiences: state.directory }));
 import sitemap from "@/app/sitemap";
 import { revalidateListing } from "@/lib/revalidate-listing";
+
+it("lists only public entry points for regional business registration", async () => {
+  const urls = (await sitemap()).map(row => row.url);
+  for (const page of ["phuket", "southeast-asia"]) {
+    const canonical = "https://vakaygo.com/for-businesses/" + page;
+    expect(urls.filter(url => url.startsWith(canonical))).toEqual([canonical]);
+  }
+  expect(urls.some(url => url.includes("/admin/onboarding") || url.includes("via=referral"))).toBe(false);
+});
 class Query {
   private table = "";
   constructor(private selection: Record<string, unknown>) {}

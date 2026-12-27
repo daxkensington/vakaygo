@@ -3,20 +3,38 @@ import Link from "next/link";
 import { MapPin } from "lucide-react";
 import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
+import { CANONICAL_ORIGIN } from "@/lib/canonical-host";
 import { isRegionalMarket, regionalMarkets, regionalSlugs, registrationLink } from "@/lib/regional-registration";
 import { Registration } from "./registration";
 import { RegionalGuide } from "./regional-guide";
 
-export const metadata: Metadata = {
-  title: { absolute: "Register your business in Southeast Asia | VakayGo" },
-  description: "Prepare for VakayGo’s Southeast Asia rollout. Choose where your business operates and register your interest for free.",
-  alternates: { canonical: "https://www.vakaygo.com/for-businesses/southeast-asia" },
-};
+const canonical = CANONICAL_ORIGIN + "/for-businesses/southeast-asia";
 const tabs = { en: "English", th: "ไทย", id: "Bahasa Indonesia", vi: "Tiếng Việt" };
 const choose = { en: "Where do you operate?", th: "ธุรกิจของคุณอยู่ที่ไหน", id: "Di mana usaha Anda beroperasi?", vi: "Doanh nghiệp của bạn hoạt động ở đâu?" };
 const names = { krabi: "กระบี่", "koh-samui": "เกาะสมุย", bangkok: "กรุงเทพฯ", bali: "Bali", "da-nang": "Đà Nẵng" };
 
 type Params = Promise<{ market?: string; lang?: string; via?: string }>;
+
+// Keep referral sources and any other incoming fields out of social previews.
+export async function generateMetadata({ searchParams }: { searchParams: Params }): Promise<Metadata> {
+  const { market, lang } = await searchParams;
+  const selected = isRegionalMarket(market) ? market : null;
+  const language = selected && lang === regionalMarkets[selected].language ? lang : "en";
+  const place = !selected ? "Southeast Asia" : language === "en" ? regionalMarkets[selected].name : names[selected];
+  const [title, description, locale] = {
+    en: [`Register your business in ${place} | VakayGo`, "Register interest for free before launch. Choose your service and get a setup checklist. Your registration stays private.", "en_US"],
+    th: [`ลงทะเบียนธุรกิจใน${place} | VakayGo`, "แจ้งความสนใจล่วงหน้าฟรีก่อนเปิดตัว เลือกบริการเพื่อรับรายการสิ่งที่ต้องเตรียม ข้อมูลของคุณจะไม่เผยแพร่ต่อสาธารณะ", "th_TH"],
+    id: [`Daftarkan usaha Anda di ${place} | VakayGo`, "Daftarkan minat Anda secara gratis sebelum peluncuran. Pilih layanan untuk mendapatkan daftar persiapan. Data Anda tetap pribadi.", "id_ID"],
+    vi: [`Đăng ký doanh nghiệp tại ${place} | VakayGo`, "Đăng ký quan tâm miễn phí trước khi ra mắt. Chọn dịch vụ để nhận danh sách việc cần chuẩn bị. Thông tin đăng ký được giữ riêng tư.", "vi_VN"],
+  }[language];
+  const url = selected ? CANONICAL_ORIGIN + registrationLink(selected, language, "direct") : canonical;
+  return {
+    title: { absolute: title }, description, alternates: { canonical },
+    openGraph: { title, description, url, locale, siteName: "VakayGo", type: "website" },
+    twitter: { title, description, card: "summary" },
+  };
+}
+
 export default async function RegionalPage({ searchParams }: { searchParams: Params }) {
   const query = await searchParams;
   const market = isRegionalMarket(query.market) ? query.market : "krabi";
