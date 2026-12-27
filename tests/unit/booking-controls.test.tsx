@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ user: null as null | { id: string } }));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => auth }));
-vi.mock("@/lib/currency", () => ({ useCurrency: () => ({ currency: "USD", format: String }) }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.ComponentProps<"a">) => React.createElement("a", props, children) }));
 
 import { BookingEligibilityGate, BookingUnavailableNotice, invalidateBookingControls } from "@/components/listings/booking-eligibility";
@@ -35,6 +34,21 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("booking controls require current eligibility", () => {
+  it("labels an estimate only when it shows a converted price", async () => {
+    fetchMock.mockImplementation(() => response({ eligible: true, reason: "ready" }));
+    const price = (priceCurrency: string, priceAmount: string | null) => <BookingWidget bookingEligible listing={{
+      id: listingId, type: "tour", priceAmount, priceCurrency, priceUnit: "person", avgRating: null, reviewCount: 0, isInstantBook: true,
+    }} />;
+    await render(price("THB", "850"));
+    expect(container.textContent).toContain("THB 850.00");
+    expect(container.textContent).not.toContain("Price estimate shown in USD");
+    await render(price("EUR", "100"));
+    expect(container.textContent).toContain("Price estimate shown in USD");
+    await render(price("EUR", null));
+    expect(container.textContent).toContain("Price on request");
+    expect(container.textContent).not.toContain("Price estimate shown in USD");
+  });
+
   it("renders information only for every widget when eligibility is missing", async () => {
     await render(<>
       <BookingWidget listing={{ id: listingId, type: "tour", priceAmount: "100", priceCurrency: "USD", priceUnit: "person", avgRating: null, reviewCount: 0, isInstantBook: true }} />
