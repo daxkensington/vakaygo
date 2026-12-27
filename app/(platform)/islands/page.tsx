@@ -4,16 +4,24 @@ import { safeJsonLd } from "@/lib/json-ld";
 import Link from "next/link";
 import Image from "next/image";
 import { Header } from "@/components/layout/header";
-
-export const metadata: Metadata = staticPageMetadata(
-  "/islands",
-  "34 Caribbean, LatAm & Mediterranean Destinations",
-  "Explore local stays, boat charters, tours, and restaurants across 34 Caribbean, Latin American, and Mediterranean destinations on VakayGo.",
-);
 import { Footer } from "@/components/layout/footer";
+import { ImageWithFallback } from "@/components/shared/image-fallback";
 import { MapPin, ArrowRight } from "lucide-react";
+import { getImageUrl } from "@/lib/image-utils";
 import { getIslandFlag } from "@/lib/island-flags";
 import { getActiveIslandsWithCounts } from "@/server/seo-queries";
+
+const hub = staticPageMetadata(
+  "/islands",
+  "Explore Travel Destinations by Region",
+  "Browse destinations by region and discover local stays, boat charters, tours, restaurants and experiences on VakayGo.",
+);
+const logo = "https://vakaygo.com/images/logo.jpg";
+export const metadata: Metadata = {
+  ...hub,
+  openGraph: { ...hub.openGraph, images: [logo] },
+  twitter: { ...hub.twitter, card: "summary", images: [logo] },
+};
 
 // ISR: static HTML at the CDN, refreshed hourly in the background.
 export const revalidate = 3600;
@@ -39,6 +47,8 @@ const islandImages: Record<string, string> = {
   guadeloupe: "/images/islands/guadeloupe.jpg",
   "us-virgin-islands": "/images/islands/us-virgin-islands.jpg",
   "british-virgin-islands": "/images/islands/british-virgin-islands.jpg",
+  usvi: "/images/islands/us-virgin-islands.jpg",
+  bvi: "/images/islands/british-virgin-islands.jpg",
   "puerto-rico": "/images/islands/puerto-rico.jpg",
   // Wave 2A — Latin America
   cartagena: "/images/islands/cartagena.jpg",
@@ -56,7 +66,6 @@ const islandImages: Record<string, string> = {
   "amalfi-coast-capri": "/images/islands/amalfi-coast-capri.jpg",
   "hvar-split": "/images/islands/hvar-split.jpg",
 };
-const defaultImage = "/images/hero/caribbean-hero.jpg";
 
 const REGION_META: Array<{
   key: string;
@@ -68,7 +77,7 @@ const REGION_META: Array<{
     key: "Caribbean",
     badge: "Wave 1 · Core Network",
     title: "Caribbean Islands",
-    subtitle: "21 island destinations across the Eastern, Western, and Southern Caribbean.",
+    subtitle: "Island destinations across the Eastern, Western, and Southern Caribbean.",
   },
   {
     key: "Latin America",
@@ -87,15 +96,22 @@ const REGION_META: Array<{
 export default async function IslandsPage() {
   const islands = await getActiveIslandsWithCounts();
   const totalListings = islands.reduce((sum, i) => sum + i.listingCount, 0);
+  // Keep the established sections first, then follow the public query's sort order.
+  const byRegion = new Map<string, typeof islands>(REGION_META.map(({ key }) => [key, []]));
+  for (const island of islands) {
+    const key = island.region?.trim() || "";
+    if (!byRegion.has(key)) byRegion.set(key, []);
+    byRegion.get(key)!.push(island);
+  }
+  const sections = [...byRegion].filter(([, destinations]) => destinations.length > 0);
+  const regions = sections.map(([key]) => key).filter(Boolean);
 
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "TouristDestination",
     name: "VakayGo Global Destinations",
-    description: `Explore ${islands.length} Caribbean, Latin American, and Mediterranean destinations and ${totalListings.toLocaleString()} stays, boat charters, tours, dining, and experiences on VakayGo.`,
+    description: `Explore ${islands.length} destinations and ${totalListings.toLocaleString()} local listings on VakayGo.`,
     url: "https://vakaygo.com/islands",
-    image: "https://vakaygo.com/images/hero/caribbean-hero.jpg",
-    geo: { "@type": "GeoCoordinates", latitude: 15.0, longitude: -65.0 },
     includesAttraction: islands.map((island) => ({
       "@type": "TouristDestination",
       name: island.name,
@@ -118,7 +134,7 @@ export default async function IslandsPage() {
         <div className="bg-navy-700 py-24 md:py-32 min-h-[80vh] md:min-h-0 flex items-center">
           <div className="mx-auto max-w-7xl px-6 text-center w-full">
             <p className="text-sm font-semibold text-gold-400 uppercase tracking-widest mb-6">
-              Caribbean · Latin America · Mediterranean
+              {regions.join(" · ") || "Explore the world"}
             </p>
             <h1
               className="text-5xl md:text-6xl lg:text-7xl font-bold text-white leading-tight"
@@ -139,7 +155,7 @@ export default async function IslandsPage() {
                 <p className="text-sm uppercase tracking-wider mt-1">Experiences</p>
               </div>
               <div>
-                <p className="text-3xl md:text-4xl font-bold text-gold-400">3</p>
+                <p className="text-3xl md:text-4xl font-bold text-gold-400">{regions.length}</p>
                 <p className="text-sm uppercase tracking-wider mt-1">Global Regions</p>
               </div>
               <div>
@@ -153,39 +169,36 @@ export default async function IslandsPage() {
         {/* Regional Destination Grids — ALL active destinations are server-rendered
             so Googlebot gets a crawlable <a> link to every hub. */}
         <div className="mx-auto max-w-7xl px-6 py-12 space-y-16">
-          {REGION_META.map((regionSpec) => {
-            const regionIslands = islands.filter(
-              (i) => (i.region || "Caribbean") === regionSpec.key
-            );
-            if (regionIslands.length === 0) return null;
-
+          {sections.map(([key, regionIslands]) => {
+            const regionSpec = REGION_META.find((region) => region.key === key);
+            const listingCount = regionIslands.reduce((sum, island) => sum + island.listingCount, 0);
             return (
-              <section key={regionSpec.key}>
+              <section key={key}>
                 <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-widest text-gold-600 mb-1.5">
+                    {regionSpec && <p className="text-xs font-bold uppercase tracking-widest text-gold-600 mb-1.5">
                       {regionSpec.badge}
-                    </p>
+                    </p>}
                     <h2
                       className="text-3xl md:text-4xl font-bold text-navy-800"
                       style={{ fontFamily: "var(--font-display)" }}
                     >
-                      {regionSpec.title}
+                      {regionSpec?.title || key || "Other destinations"}
                     </h2>
-                    <p className="mt-1.5 text-sm md:text-base text-navy-500">
+                    {regionSpec && <p className="mt-1.5 text-sm md:text-base text-navy-500">
                       {regionSpec.subtitle}
-                    </p>
+                    </p>}
                   </div>
                   <p className="text-sm font-semibold text-navy-600">
-                    {regionIslands.length} destinations ·{" "}
-                    {regionIslands.reduce((s, x) => s + x.listingCount, 0).toLocaleString()} listings
+                    {regionIslands.length} {regionIslands.length === 1 ? "destination" : "destinations"} ·{" "}
+                    {listingCount.toLocaleString()} {listingCount === 1 ? "listing" : "listings"}
                   </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                   {regionIslands.map((island) => {
                     const flag = getIslandFlag(island.slug);
-                    const image = islandImages[island.slug] || defaultImage;
+                    const image = islandImages[island.slug];
 
                     return (
                       <Link
@@ -193,7 +206,7 @@ export default async function IslandsPage() {
                         href={`/${island.slug}`}
                         className="group relative h-64 rounded-3xl overflow-hidden shadow-[var(--shadow-card)] hover:shadow-[var(--shadow-elevated)] transition-all duration-500"
                       >
-                        <Image
+                        {image ? <Image
                           src={image}
                           alt={island.name}
                           fill
@@ -201,7 +214,12 @@ export default async function IslandsPage() {
                           sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
                           quality={75}
                           className="object-cover transition-transform duration-700 group-hover:scale-110"
-                        />
+                        /> : <ImageWithFallback
+                          src={getImageUrl(island.heroImage)}
+                          type="destination"
+                          alt={island.name}
+                          className="absolute inset-0 transition-transform duration-700 group-hover:scale-110"
+                        />}
                         <div className="absolute inset-0 bg-gradient-to-t from-navy-900/80 via-navy-900/20 to-transparent" />
                         <div className="absolute inset-0 bg-navy-900/10 group-hover:bg-navy-900/0 transition-colors duration-500" />
 
@@ -214,7 +232,7 @@ export default async function IslandsPage() {
                               </h3>
                               <p className="text-white/60 text-sm flex items-center gap-1">
                                 <MapPin size={12} />
-                                {island.listingCount.toLocaleString()} listings
+                                {island.listingCount.toLocaleString()} {island.listingCount === 1 ? "listing" : "listings"}
                               </p>
                             </div>
                           </div>
