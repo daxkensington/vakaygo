@@ -14,6 +14,9 @@ export const QUIET_HOURS_END_MINUTES = 19 * 60 + 30;  // 19:30 (7:30 PM) local t
  * plus regional aliases).
  */
 export const DESTINATION_TIMEZONES: Record<string, string> = {
+  // Pilot setup requests only. Phuket is not a claim campaign destination.
+  "phuket": "Asia/Bangkok",
+
   // Mediterranean (Europe)
   "santorini": "Europe/Athens",
   "mykonos": "Europe/Athens",
