@@ -12,7 +12,7 @@ import { isPerBookingUnit } from "@/lib/booking-quantity";
 import { CANCELLATION_POLICIES, cancellationPolicyKey } from "@/lib/cancellation";
 import { signInHref } from "@/lib/claim-return";
 import { COUNTRIES } from "@/lib/countries";
-import { isBookablePriceUnit, priceUnitLabel, priceUnitsForType } from "@/lib/listing-price-units";
+import { expectedListingPrice, isBookablePriceUnit, priceUnitLabel, priceUnitsForType } from "@/lib/listing-price-units";
 import type { ListingGaps } from "@/lib/onboarding-nudges";
 import { PAYOUT_CURRENCY_OPTIONS } from "@/lib/payout-options";
 import { CATEGORY_RATES } from "@/lib/pricing";
@@ -135,6 +135,7 @@ function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingI
   return <form className="space-y-4" onSubmit={event => {
     event.preventDefault();
     void save(() => send(`/api/listings/${encodeURIComponent(listingId)}/update`, "PATCH", {
+      expectedPrice: expectedListingPrice(listing),
       priceAmount: Number(price), priceUnit: unit, maxGuests: Number(guests), ...(askPolicy ? { cancellationPolicy: policy } : {}),
     }));
   }}>
@@ -436,7 +437,7 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
   return <div className="mx-auto max-w-2xl p-5 sm:p-8">
     <h1 className="text-2xl font-bold text-navy-700 sm:text-3xl">Finish setting up {status.listing.title}</h1>
     {!blocked && <p role="status" className="mt-2 text-navy-500">{
-      needsPrice && listingDone
+      companyDone && needsPrice && listingDone
         ? "Confirm your saved prices before travelers can book. They can still ask for a price by message."
         : status.eligible
         ? "Your listing is live. Travelers can book it now."
@@ -448,13 +449,19 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
     {payoutOnly && <a className={`mt-4 ${primary}`} href="#payout-details">Choose how to get paid<ArrowRight size={16} aria-hidden="true" /></a>}
     {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
 
-    {!suspended && <div className="mt-4"><OperatorGuide market="directory" language="en" listingId={listingId} /></div>}
+    {!suspended && <div className="mt-4"><OperatorGuide market="directory" language="en" listingId={listingId} companyOnPage={!blocked} /></div>}
     {suspended && <Part title="Setup is paused"><p className="text-sm text-navy-600">This listing is on hold. Write to <a href={`mailto:${SUPPORT}`} className="font-semibold text-gold-700 underline">{SUPPORT}</a> and we will help.</p></Part>}
     {!suspended && !r.claim && (inReview
       ? <Done waiting>Your new listing is with our team for review. Nothing is needed from you right now.</Done>
       : <Part title="First, confirm this is your business"><Link href={`/operator/claim/${id}`} className={primary}>Confirm your business<ArrowRight size={16} aria-hidden="true" /></Link></Part>)}
 
     {!blocked && <>
+      {!companyDone && <div id="company-details" tabIndex={-1} className="scroll-mt-24">
+        <Part title={r.business && r.representative ? "The operator terms" : "Your company"} intro={r.business && r.representative && status.acceptedTermsVersion ? "The terms were updated after you accepted them, so we need your OK on the new version." : undefined}>
+          <BusinessForm key={listingId} listingId={listingId} status={status} onSaved={load} />
+        </Part>
+      </div>}
+
       {editing && r.listing
         ? <Part title="What travelers can book"><ListingForm listingId={listingId} listing={listing} gaps={gaps} onSaved={async saved => { setListing({ ...listing, ...saved }); setEditing(false); await load(); }} onCancel={() => setEditing(false)} /></Part>
         : listingDone
@@ -470,9 +477,9 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
           listingId={listingId} listingType={listing.type} title={status.listing.title} onConfirmed={load} />
       </div>}
 
-      {companyDone
-        ? <Done>Company details and terms are done.</Done>
-        : <Part title={r.business && r.representative ? "The operator terms" : "Your company"} intro={r.business && r.representative && status.acceptedTermsVersion ? "The terms were updated after you accepted them, so we need your OK on the new version." : undefined}><BusinessForm key={listingId} listingId={listingId} status={status} onSaved={load} /></Part>}
+      {companyDone && <div id="company-details" tabIndex={-1} className="scroll-mt-24">
+        <Done>Company details and terms are done. <Link href={`/operator/onboarding/${id}#company-details`} className={textLink}>Review company details</Link></Done>
+      </div>}
 
       {payoutDone
         ? <Done>Payout details are approved.</Done>

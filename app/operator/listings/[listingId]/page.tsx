@@ -2,7 +2,7 @@
 
 import { operatorFetch as fetch } from "@/lib/operator-session";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import {
   Save,
@@ -16,11 +16,11 @@ import {
 } from "lucide-react";
 import { CATEGORY_RATES } from "@/lib/pricing";
 import { CANCELLATION_POLICIES } from "@/lib/cancellation";
-import { BOOKABLE_PRICE_UNITS, bookingFieldGaps, isBookablePriceUnit, priceUnitLabel } from "@/lib/listing-price-units";
+import { BOOKABLE_PRICE_UNITS, bookingFieldGaps, expectedListingPrice, isBookablePriceUnit, priceUnitLabel } from "@/lib/listing-price-units";
 import Link from "next/link";
 import PhotoUploader from "@/components/operator/photo-uploader";
 import { AIDescriptionButton } from "@/components/operator/ai-description-button";
-import { PriceConfirmation } from "@/components/operator/price-confirmation";
+import { PriceConfirmation, savedPriceText, type SavedPrice } from "@/components/operator/price-confirmation";
 
 type ListingData = {
   id: string;
@@ -55,6 +55,13 @@ export default function EditListingPage() {
   const [error, setError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [latestRate, setLatestRate] = useState<(SavedPrice & { listingId: string }) | null>(null);
+  const reviewPanel = useRef<HTMLDivElement>(null);
+  const priceInput = useRef<HTMLInputElement>(null);
+  const returnToReview = useRef(false);
+  const rememberRate = useCallback((listingId: string, { priceAmount, priceCurrency, priceUnit }: SavedPrice) => {
+    setLatestRate({ listingId, priceAmount, priceCurrency, priceUnit });
+  }, []);
 
   // Form state
   const [title, setTitle] = useState("");
@@ -118,6 +125,7 @@ export default function EditListingPage() {
         if (!res.ok) throw new Error(data.error || "Could not load this listing.");
         const l = data.listing;
         if (!l || l.id !== params.listingId) throw new Error("Could not load this listing.");
+        setLatestRate(null);
         setListing(l);
         setTitle(l.title || "");
         setHeadline(l.headline || "");
@@ -148,9 +156,31 @@ export default function EditListingPage() {
   }, [params.listingId, loadAttempt]);
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
 
+  // A link from My Listings can arrive before the asynchronous form exists.
+  useEffect(() => {
+    if (loading || !listing?.id) return;
+    const target = window.location.hash === "#edit-price" ? priceInput.current
+      : window.location.hash === "#confirm-prices" ? reviewPanel.current : null;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "start" });
+  }, [loading, listing?.id]);
+
+  useEffect(() => {
+    if (!saved || !returnToReview.current) return;
+    returnToReview.current = false;
+    reviewPanel.current?.focus({ preventScroll: true });
+    reviewPanel.current?.scrollIntoView({ block: "start" });
+  }, [saved]);
+
+  const priceChanged = price !== (listing?.priceAmount || "") || priceUnit !== (listing?.priceUnit || "");
+  const outdated = !!listing && latestRate?.listingId === listing.id && (
+    Number(listing.priceAmount) !== Number(latestRate.priceAmount) || listing.priceUnit !== latestRate.priceUnit ||
+    (listing.priceCurrency !== undefined && listing.priceCurrency !== latestRate.priceCurrency)
+  );
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!listing || saving) return;
+    if (!listing || saving || outdated) return;
     setSaving(true); setSaved(false); setError("");
     if (saveTimer.current) clearTimeout(saveTimer.current);
 
@@ -164,6 +194,7 @@ export default function EditListingPage() {
           description,
           address,
           parish,
+          expectedPrice: expectedListingPrice(listing),
           priceAmount: price ? parseFloat(price) : null,
           priceUnit,
           status,
@@ -184,6 +215,8 @@ export default function EditListingPage() {
       const data = await res.json();
       if (res.status === 401) return;
       if (!res.ok) throw new Error(data.error || "Your changes could not be saved. Please try again.");
+      returnToReview.current = priceChanged && status !== "draft";
+      if (priceChanged) setLatestRate(null);
       setListing(current => current ? { ...current, title, headline, description, address, parish, status,
         priceAmount: price || null, priceUnit: priceUnit || current.priceUnit,
         typeData: { ...current.typeData, included: includedItems, excluded: excludedItems, meetingPoint } } : current);
@@ -256,7 +289,18 @@ export default function EditListingPage() {
 
   const currency = listing.priceCurrency || "USD";
   const unitPrefix = currency === "USD" ? "$" : currency + " ";
-  const priceChanged = price !== (listing.priceAmount || "") || priceUnit !== (listing.priceUnit || "");
+  const rateConflict = outdated && latestRate && (
+    <div role="alert" className="mt-3 rounded-xl border border-gold-300 bg-white p-3 text-sm text-navy-700">
+      The saved rate changed to <strong>{savedPriceText(latestRate)}</strong>. Review it before saving or confirming.
+      <button type="button" className="block min-h-11 font-semibold text-teal-700 underline" onClick={() => {
+        const { priceAmount, priceCurrency, priceUnit } = latestRate;
+        setListing({ ...listing, priceAmount, priceCurrency, priceUnit });
+        setPrice(priceAmount || "");
+        setPriceUnit(priceUnit || "");
+        reviewPanel.current?.focus();
+      }}>{priceChanged ? "Replace my price edits with the saved rate" : "Use the latest saved rate"}</button>
+    </div>
+  );
   return (
     <div className="max-w-3xl mx-auto">
       <div className="flex items-center justify-between mb-8">
@@ -285,10 +329,12 @@ export default function EditListingPage() {
         <Link href={`/operator/onboarding/${listing.id}`} className="inline-block font-semibold text-gold-700">Continue business onboarding</Link>
         <Link href={`/operator/listings/${listing.id}/calendar`} className="inline-block font-semibold text-gold-700">Open dates and calendar</Link>
       </div>
-      {listing.status !== "draft" && <div className="mb-5 scroll-mt-24" id="confirm-prices">
+      {listing.status !== "draft" && <div className="mb-5 scroll-mt-24 rounded-xl focus-visible:outline-teal-600" id="confirm-prices" ref={reviewPanel} tabIndex={-1}>
         <h2 className="mb-2 font-semibold text-navy-700 [overflow-wrap:anywhere]">{listing.title}</h2>
-        <PriceConfirmation key={JSON.stringify([listing.id, listing.priceAmount, listing.priceUnit])}
-          listingId={listing.id} listingType={listing.type} title={listing.title} editing unsaved={priceChanged || saving} />
+        <PriceConfirmation key={JSON.stringify([listing.id, listing.priceAmount, listing.priceCurrency, listing.priceUnit])}
+          listingId={listing.id} listingType={listing.type} title={listing.title} editing unsaved={priceChanged || saving}
+          outdated={outdated} onLoaded={rememberRate} />
+        {rateConflict}
       </div>}
       <form onSubmit={handleSave} className="space-y-6">
         <fieldset disabled={saving} className="space-y-6 min-w-0">
@@ -703,7 +749,8 @@ export default function EditListingPage() {
               <label htmlFor="edit-price" className="block text-sm font-medium text-navy-600 mb-1.5">Price ({currency})</label>
               <div className="relative">
                 <input
-                id="edit-price"
+                  id="edit-price"
+                  ref={priceInput}
                   type="number"
                   step="0.01"
                   inputMode="decimal"
@@ -727,6 +774,19 @@ export default function EditListingPage() {
               </select>
             </div>
           </div>
+          {listing.status !== "draft" && (rateConflict || (
+            <div className="mt-4 text-sm text-navy-600">
+              {priceChanged && status !== "draft" ? <>
+                <p>This saves all your listing changes. Check the saved price and calendar rates before confirming separately.</p>
+                <button type="submit" disabled={saving}
+                  className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-3 font-semibold text-white hover:bg-teal-700 disabled:opacity-60 sm:w-auto">
+                  {saving && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
+                  Save changes and review prices
+                </button>
+                {error && <p className="mt-2 text-red-700">{error}</p>}
+              </> : <a className="inline-flex min-h-11 items-center font-semibold text-teal-700 underline" href="#confirm-prices">Back to saved prices</a>}
+            </div>
+          ))}
           {price && (
             <div className="mt-4 p-4 bg-cream-50 rounded-xl text-sm">
               <div className="flex justify-between">
@@ -976,7 +1036,7 @@ export default function EditListingPage() {
             })()}
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || outdated}
               className="bg-gold-700 hover:bg-gold-800 disabled:opacity-60 text-white px-6 py-3 rounded-xl font-semibold transition-colors flex items-center gap-2"
             >
               {saving ? <Loader2 size={18} className="animate-spin" /> : <Save size={18} />}

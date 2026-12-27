@@ -33,7 +33,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", request.mockReset());
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); window.history.replaceState(null, "", "/"); vi.unstubAllGlobals(); });
 const render = (page: React.ReactNode) => act(async () => root.render(page));
 const button = (label: string) => Array.from(container.querySelectorAll("button")).find(node => node.textContent?.trim() === label);
 const click = (label: string) => act(async () => button(label)!.click());
@@ -91,11 +91,15 @@ it("offers read retry and refuses a missing price", async () => {
 });
 
 it("guides a reminder visitor to save price edits before confirming a fresh snapshot", async () => {
+  window.history.replaceState(null, "", `/operator/listings/${listingId}#edit-price`);
   request.mockResolvedValueOnce(Response.json({ listing })).mockResolvedValueOnce(Response.json(saved))
-    .mockResolvedValueOnce(Response.json({ ok: true })).mockResolvedValueOnce(Response.json({ ...saved, version: "revised", priceAmount: "88.37" }));
+    .mockResolvedValueOnce(Response.json({ ok: true })).mockResolvedValueOnce(Response.json({ ...saved, version: "revised", priceAmount: "88.37" }))
+    .mockResolvedValueOnce(Response.json({ ok: true })).mockResolvedValueOnce(Response.json({ ...confirmed, version: "revised", priceAmount: "88.37" }))
+    .mockResolvedValueOnce(Response.json({ listingId, priceCurrent: true, canManage: true, eligible: true, bookingsEnabled: true, reason: "ready" }));
   await render(<EditListingPage />);
   expect(button(action)).toBeDefined();
   const price = container.querySelector<HTMLInputElement>("#edit-price")!;
+  expect(document.activeElement).toBe(price);
   expect(price.step).toBe("0.01");
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(price, "88.37");
@@ -103,11 +107,57 @@ it("guides a reminder visitor to save price edits before confirming a fresh snap
   });
   expect(button(action)).toBeUndefined();
   expect(container.textContent).toContain("Save your changes first");
-  await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  // happy-dom reports stepMismatch for valid cents (including 88.37 at
+  // step=0.01). Check the submit control, then exercise React's submit event.
+  const submit = button("Save changes and review prices")!;
+  expect(submit.type).toBe("submit");
+  expect(submit.disabled).toBe(false);
+  expect(submit.form).toBe(price.form);
+  await act(async () => {
+    submit.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
   expect(request.mock.calls[2][1]?.method).toBe("PATCH");
+  expect(JSON.parse(String(request.mock.calls[2][1]?.body))).toMatchObject({
+    priceAmount: 88.37, expectedPrice: { amount: 52.75, currency: "CAD", unit: "trip" },
+  });
   expect(request.mock.calls[3][0]).toBe(endpoint);
+  expect(request).toHaveBeenCalledTimes(4);
+  expect(document.activeElement?.id).toBe("confirm-prices");
   expect(container.textContent).toContain("CAD 88.37 per trip");
   expect(button(action)).toBeDefined();
+  await click(action);
+  expect(request.mock.calls[4]).toEqual([endpoint, expect.objectContaining({ method: "POST", body: JSON.stringify({ version: "revised" }) })]);
+  expect(request.mock.calls[6]).toEqual([`/api/operator/onboarding/${listingId}`, expect.objectContaining({ cache: "no-store" })]);
+  expect(container.textContent).toContain("Review open dates and capacity");
+  expect(button(action)).toBeUndefined();
+});
+
+it("prevents overwriting a changed rate after a conflict and requires a new calendar review", async () => {
+  const revised = { ...saved, priceAmount: "78.25", version: "new", overrides: [{ date: "2027-01-01", price: "99.95" }] };
+  request.mockResolvedValueOnce(Response.json({ listing })).mockResolvedValueOnce(Response.json(saved))
+    .mockResolvedValueOnce(Response.json({}, { status: 409 })).mockResolvedValueOnce(Response.json(revised))
+    .mockResolvedValueOnce(Response.json(revised));
+  await render(<EditListingPage />);
+  await click(action);
+  await click("Reload prices");
+  const price = container.querySelector<HTMLInputElement>("#edit-price")!;
+  expect(price.value).toBe("52.75");
+  expect(button(action)).toBeUndefined();
+  await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(request).toHaveBeenCalledTimes(4);
+  await click("Use the latest saved rate");
+  expect(price.value).toBe("78.25");
+  expect(button(action)?.disabled).toBe(true);
+  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+  expect(request.mock.calls.filter(([, options]) => options?.method === "PATCH")).toHaveLength(0);
+});
+
+it("links to remaining setup for a confirmed listing whose bookings are disabled", async () => {
+  request.mockResolvedValueOnce(Response.json({ listing })).mockResolvedValueOnce(Response.json(confirmed))
+    .mockResolvedValueOnce(Response.json({ listingId, priceCurrent: true, canManage: true, eligible: true, bookingsEnabled: false, reason: "ready" }));
+  await render(<EditListingPage />);
+  expect(container.querySelector(`#confirm-prices a[href="/operator/setup/${listingId}"]`)?.textContent).toContain("Check booking status");
+  expect(container.textContent).not.toContain("Review open dates and capacity");
 });
 
 it("lets an already activated listing finish price review on Setup and reloads eligibility", async () => {

@@ -37,6 +37,13 @@ export default function ForBusinessesPage() {
           <p className="mt-1 text-sm">Set up your service online in English or Thai with AI help. <span lang="th">เริ่มสร้างโปรไฟล์ธุรกิจด้วย AI</span></p></div>
         <ArrowRight aria-hidden="true" className="shrink-0" />
       </Link>
+      <Link href="/for-businesses/southeast-asia" className="mt-3 flex items-center justify-between gap-4 rounded-2xl border border-navy-100 bg-white px-6 py-5 text-navy-800 hover:border-teal-500">
+        <div><h2 className="text-lg font-bold">Register your business in Southeast Asia</h2>
+          <p className="mt-1 text-sm">Krabi, Koh Samui, Bangkok, Bali and Da Nang · Private registration before launch</p>
+          <p className="mt-1 text-sm text-teal-700">English · <span lang="th">ไทย</span> · <span lang="id">Bahasa Indonesia</span> · <span lang="vi">Tiếng Việt</span></p>
+        </div>
+        <ArrowRight aria-hidden="true" className="shrink-0" size={22} />
+      </Link>
       <div className="mt-5"><OperatorGuide market="directory" language="en" /></div>
     </section>
     <section className="mx-auto max-w-6xl px-6 py-10"><h2 className="text-3xl font-bold text-navy-800">From directory listing to owner-managed profile</h2><div className="mt-8 grid gap-6 md:grid-cols-3">{steps.map((step, i) => <article key={step.title} className="rounded-2xl bg-white p-7 border border-cream-200"><step.icon className="text-gold-700" size={28} /><p className="mt-6 text-xs uppercase tracking-wider text-navy-400">Step {i + 1}</p><h3 className="mt-2 text-xl font-bold text-navy-800">{step.title}</h3><p className="mt-3 leading-relaxed text-navy-500">{step.text}</p></article>)}</div></section>

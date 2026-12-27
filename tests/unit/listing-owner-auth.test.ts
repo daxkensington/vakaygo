@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
-import type { SQL } from "drizzle-orm";
+import { getTableName, type SQL, type Table } from "drizzle-orm";
 const state = vi.hoisted(() => {
   const secret = "synthetic-current-session-secret-with-32-characters";
   process.env.AUTH_SECRET = secret;
@@ -15,7 +15,21 @@ vi.mock("@/lib/revalidate-listing", () => ({ revalidateListing }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => state.token ? { value: state.token } : undefined }) }));
 vi.mock("@neondatabase/serverless", () => ({ neon: () => async () => [state.user] }));
 vi.mock("drizzle-orm/neon-http", () => ({ drizzle: () => ({
-  select: () => { state.selections++; const query = { from: () => query, innerJoin: () => query, where: () => query, limit: async () => state.matches, orderBy: async () => state.matches }; return query; },
+  select: () => {
+    state.selections++;
+    let table: Table, condition: SQL;
+    const query = {
+      from: (source: Table) => { table = source; return query; },
+      innerJoin: () => query,
+      where: (predicate: SQL) => { condition = predicate; return query; },
+      limit: async () => state.matches, orderBy: async () => state.matches,
+      for: (mode: string) => {
+        const lock = { values: {}, table: getTableName(table), mode, ...new PgDialect().sqlToQuery(condition) };
+        return Object.assign(Promise.resolve([{ id: state.matches[0].id }]), { write: lock });
+      },
+    };
+    return query;
+  },
   update: () => ({ set: (values: Record<string, unknown>) => ({ where: (condition: SQL) => {
     const compiled = new PgDialect().sqlToQuery(condition); const write = { values, sql: compiled.sql, params: compiled.params }; state.writes.push(write);
     return Object.assign(Promise.resolve(), { write, returning: () => Object.assign(Promise.resolve(state.updateAccepted ? [{ id: state.matches[0].id }] : []), { write }) });
@@ -62,6 +76,20 @@ it("rejects an owner or moderation change between initial reading and writing ra
 });
 
 const save = (body: unknown) => updateListing(request(body), { params: Promise.resolve({ slug: listingId }) });
+const expectedPrice = { amount: 52.75, currency: "CAD", unit: "trip" };
+const emptyPrice = { amount: null, currency: null, unit: null };
+function expectPriceGuard(query: (typeof state.writes)[number], snapshot: typeof expectedPrice | typeof emptyPrice) {
+  const { sql, params } = query;
+  for (const key of ["amount", "currency", "unit"] as const) {
+    const match = sql.match(new RegExp(`"listings"\\."price_${key}"\\s+is not distinct from\\s+\\$(\\d+)${key === "amount" ? "::numeric" : ""}`, "i"));
+    expect(match, sql).not.toBeNull();
+    expect(params[Number(match![1]) - 1]).toBe(snapshot[key]);
+  }
+}
+function expectListingLock(batch: (typeof state.batches)[number]) {
+  expect(batch).toHaveLength(3);
+  expect(batch[0]).toMatchObject({ table: "listings", mode: "update", sql: '"listings"."id" = $1', params: [listingId] });
+}
 
 it.each([
   [{ priceAmount: 0.5 }, "at least 1 US dollar"], [{ priceAmount: -20 }, "at least 1 US dollar"], [{ priceAmount: "NaN" }, "at least 1 US dollar"],
@@ -73,18 +101,43 @@ it.each([
   expect(response.status).toBe(400); expect((await response.json()).error).toContain(message); expect(state.writes).toHaveLength(0);
 });
 
+it.each([
+  { priceAmount: 85 }, { priceAmount: null }, { priceAmount: 0 }, { priceUnit: "person" },
+  { priceAmount: 85, maxGuests: 4, expectedPrice: null },
+  { priceAmount: 85, expectedPrice: { amount: 52.75, currency: "CAD" } },
+  { priceUnit: "person", expectedPrice: { ...expectedPrice, amount: "52.75" } },
+  { priceAmount: 85, expectedPrice: { ...expectedPrice, currency: 42 } },
+  { priceAmount: 85, expectedPrice: { ...expectedPrice, unit: false } },
+])("refuses a price edit without a complete typed snapshot before any writes: %j", async body => {
+  expect((await save(body)).status).toBe(409);
+  expect(state.writes).toEqual([]);
+  expect(state.batches).toEqual([]);
+  expect(revalidateListing).not.toHaveBeenCalled();
+});
+
+it.each([{ priceAmount: 52.75, priceUnit: "trip" }, { priceUnit: "person" }])("guards unchanged and unit-only rates: %j", async body => {
+  expect((await save({ ...body, expectedPrice })).status).toBe(200);
+  expectPriceGuard(state.writes[0], expectedPrice);
+  expect(state.writes[0].values).not.toHaveProperty("expectedPrice");
+});
+
 it("saves an emptied price, group size and policy as empty, so the old price does not stay on sale", async () => {
-  expect((await save({ title: "Draft", priceAmount: null, maxGuests: null, cancellationPolicy: null })).status).toBe(200);
+  expect((await save({ title: "Draft", priceAmount: null, expectedPrice, maxGuests: null, cancellationPolicy: null })).status).toBe(200);
+  expectPriceGuard(state.writes[0], expectedPrice);
   expect(state.writes[0].values).toMatchObject({ title: "Draft", priceAmount: null, maxGuests: null, cancellationPolicy: null });
   expect((await save({ title: "Only the name" })).status).toBe(200); expect(state.writes.pop()!.values).not.toHaveProperty("priceAmount");
-  expect((await save({ priceAmount: "0" })).status).toBe(200); expect(state.writes[1].values.priceAmount).toBe("0");
+  expect((await save({ priceAmount: "0", expectedPrice: emptyPrice })).status).toBe(200); expect(state.writes[1].values.priceAmount).toBe("0");
+  expectPriceGuard(state.writes[1], emptyPrice);
   expect(state.batches).toEqual([]);
 });
 
 it("moves the calendar to a new group size in the same transaction, before the old size is overwritten", async () => {
-  expect((await save({ priceAmount: 85, priceUnit: "person", maxGuests: 4 })).status).toBe(200);
+  expect((await save({ priceAmount: 85, priceUnit: "person", expectedPrice, maxGuests: 4 })).status).toBe(200);
   expect(state.batches).toHaveLength(1); expect(state.writes).toHaveLength(2);
-  const [calendar, listing] = state.batches[0];
+  expectListingLock(state.batches[0]);
+  const [, calendar, listing] = state.batches[0];
+  expectPriceGuard(calendar, expectedPrice);
+  expectPriceGuard(listing, expectedPrice);
   expect(calendar.values).toEqual({ spots: 4, spotsRemaining: 4 });
   expect(calendar.sql).toContain('"availability"."date" >= current_date');
   expect(calendar.sql).toContain(`"listings"."type" <> 'stay'`);
@@ -94,6 +147,17 @@ it("moves the calendar to a new group size in the same transaction, before the o
   expect(listing.values).toMatchObject({ priceAmount: "85", maxGuests: 4 });
   state.updateAccepted = false;
   expect((await save({ maxGuests: 4 })).status).toBe(409);
+  expectListingLock(state.batches[1]);
+  expect(state.batches[1][2].sql).not.toContain('"price_amount"');
+});
+
+it("returns a conflict without revalidation if the saved price changed during a group size edit", async () => {
+  state.updateAccepted = false;
+  expect((await save({ priceAmount: 70, expectedPrice, maxGuests: 3 })).status).toBe(409);
+  expectListingLock(state.batches[0]);
+  expectPriceGuard(state.batches[0][1], expectedPrice);
+  expectPriceGuard(state.batches[0][2], expectedPrice);
+  expect(revalidateListing).not.toHaveBeenCalled();
 });
 
 it("rejects an ambiguous owned slug and requires the exact dashboard listing", async () => {

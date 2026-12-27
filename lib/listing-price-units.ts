@@ -1,3 +1,14 @@
+/** Compare the rate the owner saw with the row being edited, including an empty rate. */
+export function expectedListingPrice(listing: {
+  priceAmount: string | null; priceCurrency?: string | null; priceUnit: string | null;
+}) {
+  return {
+    amount: listing.priceAmount == null ? null : Number(listing.priceAmount),
+    currency: listing.priceCurrency ?? null,
+    unit: listing.priceUnit ?? null,
+  };
+}
+
 /**
  * Price units a listing can be booked with. This is the list in the database
  * rule `vakaygo_listing_setup_valid` (migration 0006): a listing whose unit is

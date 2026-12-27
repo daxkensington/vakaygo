@@ -748,6 +748,23 @@ export const savedListings = pgTable(
 );
 
 // ─── WAITLIST (pre-launch) ──────────────────────────────────────
+// A private application per destination. No claim, marketing or booking permission.
+export const regionalInterest = pgTable("regional_interest", {
+  id: serial("id").primaryKey(),
+  market: varchar("market", { length: 64 }).notNull(),
+  email: varchar("email", { length: 254 }).notNull(),
+  name: varchar("name", { length: 120 }).notNull(),
+  businessName: varchar("business_name", { length: 200 }).notNull(),
+  language: varchar("language", { length: 8 }).notNull(),
+  service: varchar("service", { length: 32 }).notNull(),
+  source: varchar("source", { length: 16 }).notNull(),
+  consentVersion: varchar("consent_version", { length: 32 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, table => [
+  uniqueIndex("regional_interest_market_email_idx").on(table.market, table.email),
+  check("regional_interest_normalized_email", sql`${table.email} = lower(btrim(${table.email}))`),
+]);
+
 export const waitlist = pgTable("waitlist", {
   id: serial("id").primaryKey(),
   email: varchar("email", { length: 320 }).notNull().unique(),

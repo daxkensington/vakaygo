@@ -5,13 +5,13 @@ import Link from "next/link";
 import { ChevronDown, MessageCircle, Send } from "lucide-react";
 import { hasPrivateDetails } from "@/lib/operator-guide-privacy";
 
-type Props = { market: "phuket" | "directory"; language: "en" | "th"; listingId?: string };
+type Props = { market: "phuket" | "directory"; language: "en" | "th"; listingId?: string; companyOnPage?: boolean };
 type Topic = "start" | "claim" | "company" | "service" | "price" | "dates" | "payouts" | "activate" | "referral" | "privacy" | "other";
 type Reply = { topic: Topic; engine: "ai" | "guide" };
 type Action = [href: string, label: string];
 type Answer = [stepOne: string, stepTwo: string, action: Action];
 
-function guideContent({ market, language, listingId }: Props) {
+function guideContent({ market, language, listingId, companyOnPage }: Props) {
   const t = (en: string, th: string) => language === "th" ? th : en;
   const pilot = market === "phuket";
   const id = listingId && encodeURIComponent(listingId);
@@ -61,9 +61,9 @@ function guideContent({ market, language, listingId }: Props) {
       t("Choose the main service and review the consent text before submitting.", "เลือกบริการหลักและอ่านข้อตกลงการให้ความยินยอมก่อนส่ง"),
       form,
     ] : [
-      t("Open business onboarding and check your legal name, address and authorized representative.", "เปิดหน้าตั้งค่าธุรกิจ ตรวจชื่อจดทะเบียน ที่อยู่ และผู้แทนที่ได้รับอนุญาต"),
+      t("Check your legal business name, registered country, address and authorized representative.", "ตรวจชื่อจดทะเบียน ประเทศที่จดทะเบียน ที่อยู่ และผู้แทนที่ได้รับอนุญาต"),
       t("Read the current operator terms and accept them if you agree.", "อ่านข้อกำหนดสำหรับผู้ประกอบการฉบับปัจจุบันและยอมรับหากเห็นด้วย"),
-      id ? [`/operator/onboarding/${id}#company-details`, t("Business details", "ข้อมูลธุรกิจ")] : listings,
+      id ? [companyOnPage ? "#company-details" : `/operator/onboarding/${id}#company-details`, t("Business details", "ข้อมูลธุรกิจ")] : listings,
     ],
     service: [
       t("Describe one service. Include the starting point, duration and what guests receive.", "อธิบายบริการหนึ่งรายการ ระบุจุดเริ่มต้น ระยะเวลา และสิ่งที่ลูกค้าจะได้รับ"),

@@ -168,7 +168,10 @@ export default function AdminOnboardingPage() {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 className="text-3xl font-bold text-navy-800" style={{ fontFamily: "var(--font-display)" }}>Business onboarding</h1>
-        <Link className={link} href="/admin/onboarding/phuket">Phuket registrations <ArrowUpRight aria-hidden="true" size={16} /></Link>
+          <div className="flex flex-wrap gap-x-5 gap-y-2">
+            <Link className={link} href="/admin/onboarding/phuket">Phuket registrations <ArrowUpRight aria-hidden="true" size={16} /></Link>
+            <Link className={link} href="/admin/onboarding/southeast-asia">Southeast Asia registrations <ArrowUpRight aria-hidden="true" size={16} /></Link>
+          </div>
         {data && <p className="mt-1 text-xs text-navy-400">Updated <time dateTime={data.asOf}>{stamp(data.asOf)}</time></p>}
       </div>
       <button type="button" disabled={loading} onClick={refresh} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-cream-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-cream-100 disabled:opacity-60">

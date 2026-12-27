@@ -34,6 +34,23 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it.each([["vi", "Đăng ký thế nào?"], ["id", "Bagaimana cara mendaftar?"]])(
+  "classifies registration questions in %s without accepting service drafts", async (language, text) => {
+    answer({ topic: "start" });
+    const request = { market: "regional", language, question: text };
+    expect(await result(request)).toEqual({ topic: "start", engine: "ai" });
+    expect((await send({ ...listing, market: "regional", language })).status).toBe(400);
+    expect((await send({ ...request, email: "test@example.org" })).status).toBe(400);
+    expect(state.budget).toHaveBeenCalledOnce();
+  });
+
+it.each(["Địa chỉ của tôi là 12 Test", "Số tài khoản: 1234", "Nama saya Test", "Nomor rekening: 123"])(
+  "protects common sensitive registration details before using AI %#", async text => {
+    expect(await result({ market: "regional", language: "vi", question: text })).toEqual({ topic: "privacy", engine: "guide" });
+    expect(state.budget).not.toHaveBeenCalled();
+    expect(state.fetch).not.toHaveBeenCalled();
+  });
+
 it("uses the existing account budget before one provider call and discloses only an approved topic", async () => {
   state.verify.mockResolvedValue({ userId: "operator-id", email: "private@example.invalid" });
   answer({ topic: "payouts" });

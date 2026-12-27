@@ -11,7 +11,7 @@ import { OPERATOR_TERMS_VERSION, PREVIOUS_OPERATOR_TERMS_PATH } from "@/lib/oper
 
 const listingId = "20000000-0000-4000-8000-000000000001";
 const status = {
-  listingId, canManage: true, eligible: false, bookingsEnabled: false, state: "onboarding_pending", reason: "payments_unavailable",
+  listingId, canManage: true, eligible: false, priceCurrent: true, bookingsEnabled: false, state: "onboarding_pending", reason: "payments_unavailable",
   listing: { title: "Verified company listing", slug: "verified-company", islandSlug: "grenada" },
   requirements: { claim: true, business: true, representative: true, terms: true, listing: true, payments: false, activation: false },
   business: { legalName: "Example Company", country: "GD", address: "Example business address", representativeName: "Example Representative" },
@@ -59,6 +59,36 @@ it.each([false, true])("distinguishes current listing eligibility %s from an ena
     expect(button("Check and finalize setup").disabled).toBe(true);
   }
   expect(fetchMock.mock.calls.every(call => !call[1]?.method || call[1].method === "GET")).toBe(true);
+});
+
+it.each([false, true])("requires current prices before reporting completion, activated=%s", async activation => {
+  const expired = {
+    ...status, bookingsEnabled: true, reason: "price_unconfirmed", priceCurrent: false,
+    requirements: { ...status.requirements, payments: true, activation },
+  };
+  fetchMock.mockResolvedValueOnce(Response.json(expired));
+  await renderPage();
+  const next = container.querySelector('[data-testid="next-step"]')!;
+  expect(next.textContent).toContain("Confirm your prices");
+  expect(next.querySelector("a")?.getAttribute("href")).toBe(`/operator/listings/${listingId}`);
+  expect(container.textContent).not.toContain("Setup complete.");
+  expect(button("Check and finalize setup").disabled).toBe(true);
+  fetchMock.mockResolvedValueOnce(Response.json({ ...expired, reason: activation ? "ready" : "activation_required", priceCurrent: true, eligible: activation }));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(button("Check and finalize setup").disabled).toBe(false);
+  expect(container.textContent?.includes("Setup complete.")).toBe(activation);
+  expect(fetchMock.mock.calls.every(call => !call[1]?.method || call[1].method === "GET")).toBe(true);
+});
+
+it("shows a price task during payout review instead of saying there is nothing to do", async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({
+    ...status, priceCurrent: false, stripe: { connected: false },
+    payoutProfile: { status: "pending_review", revoked: false, taxDetailsComplete: true },
+  }));
+  await renderPage();
+  expect(container.querySelector('[data-testid="next-step"]')?.textContent).toContain("Review prices");
+  expect(container.textContent).not.toContain("Nothing is needed from you right now.");
+  expect(button("Check and finalize setup").disabled).toBe(true);
 });
 
 it("does not expose business setup forms when the API rejects ownership", async () => {
