@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { regionalMarkets, regionalSlugs, registrationLink, type RegionalMarket } from "@/lib/regional-registration";
+import { isRegionalMarket, regionalCountries, regionalMarkets, regionalSlugs, registrationLink, type RegionalMarket } from "@/lib/regional-registration";
 import type { getRegionalInterest } from "@/server/regional-interest";
 
 type Snapshot = Awaited<ReturnType<typeof getRegionalInterest>>;
 const link = "font-semibold text-teal-700 underline underline-offset-2";
 const button = "min-h-11 rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800";
+const languageNames = { th: "Thai", vi: "Vietnamese", id: "Indonesian" };
 
 export default function RegionalRequests() {
   const [market, setMarket] = useState<RegionalMarket>("krabi");
@@ -40,6 +41,7 @@ export default function RegionalRequests() {
         if (controller.signal.aborted || snapshot.market !== market) return;
         if (snapshot.open) {
           const left = snapshot.remainingMs - (Date.now() - start);
+          if (!Number.isFinite(left)) throw new Error();
           if (left <= 0) { clear(); return; }
           timer = setTimeout(clear, left);
         }
@@ -65,17 +67,28 @@ export default function RegionalRequests() {
     <Link className={link} href="/admin/onboarding">← Business onboarding</Link>
     <h1 className="text-3xl font-bold">Southeast Asia registrations</h1>
     <p>Private applications only. A registration gives permission for setup emails in the selected destination. Ownership, rates and booking access require separate checks.</p>
-    <nav className="flex flex-wrap gap-2" aria-label="Destination">
-      <Link className="rounded-xl border bg-white px-4 py-2" href="/admin/onboarding/phuket">Phuket</Link>
-      {regionalSlugs.map(slug => <button type="button" key={slug} aria-pressed={slug === market}
-        className="min-h-11 rounded-xl border bg-white px-4 py-2 aria-pressed:bg-navy-800 aria-pressed:text-white"
-        onClick={() => reload(0, slug)}>{regionalMarkets[slug].name}</button>)}
-    </nav>
-    <div className="flex flex-wrap items-center gap-5">
-      <Link className={link} href={registrationLink(market, "en", "partner")}>English signup</Link>
-      <Link className={link} href={registrationLink(market, destination.language, "partner")}>Local language signup</Link>
+    <div className="flex flex-wrap items-end gap-3">
+      <label className="grid w-full min-w-0 gap-1 text-sm font-semibold sm:max-w-sm">
+        Destination
+        <select className="min-h-11 w-full min-w-0 rounded-xl border bg-white px-3 py-2 text-base font-normal"
+          value={market} onChange={event => {
+            const slug = event.currentTarget.value;
+            if (isRegionalMarket(slug)) reload(0, slug);
+          }}>
+          {regionalCountries.map(country => <optgroup key={country} label={country}>
+            {regionalSlugs.filter(slug => regionalMarkets[slug].country === country).map(slug =>
+              <option key={slug} value={slug}>{regionalMarkets[slug].name}</option>)}
+          </optgroup>)}
+        </select>
+      </label>
       <button type="button" className={button} onClick={() => reload(0)}>Refresh from start</button>
+      <Link className={link + " inline-flex min-h-11 items-center"} href="/admin/onboarding/phuket">Phuket registrations</Link>
     </div>
+    <nav className="flex flex-wrap items-center gap-x-5" aria-label="Partner signup links">
+      <Link className={link + " inline-flex min-h-11 items-center"} href={registrationLink(market, "en", "partner")}>English signup</Link>
+      {destination.language !== "en" && <Link className={link + " inline-flex min-h-11 items-center"}
+        href={registrationLink(market, destination.language, "partner")}>{languageNames[destination.language]} signup</Link>}
+    </nav>
     {failed && <p role="alert">We couldn’t load the requests. Check your admin access and refresh.</p>}
     {!page && !failed && <p role="status">Loading registrations…</p>}
     {page && page.market === market && <>
@@ -84,7 +97,7 @@ export default function RegionalRequests() {
       <ul className="divide-y divide-cream-300 rounded-xl bg-white">
         {page.requests.map(item => <li key={item.id} className="space-y-1 p-5 [overflow-wrap:anywhere]">
           <p className="text-sm">{new Date(item.createdAt).toLocaleDateString("en-GB", { timeZone: destination.timeZone })} · {item.service} · {item.language.toUpperCase()} · {item.source}</p>
-          {item.contact && <><h2 className="font-bold">{item.contact.business}</h2><p>{item.contact.name} · {item.contact.email}</p></>}
+          {page.open && item.contact && <><h2 className="font-bold">{item.contact.business}</h2><p>{item.contact.name} · {item.contact.email}</p></>}
         </li>)}
       </ul>
       {page.next !== null && <button type="button" className={button} onClick={() => reload(page.next!)}>Next registrations</button>}

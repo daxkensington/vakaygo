@@ -132,13 +132,47 @@ const copy: Record<RegionalLanguage, typeof en> = {
   },
 };
 
-const places = {
-  bangkok: ["กรุงเทพฯ", "Note the nearest transit stop and which entrance guests should use in Bangkok.", "ระบุสถานีรถไฟฟ้าที่ใกล้ที่สุดและทางเข้าที่ลูกค้าควรใช้ในกรุงเทพฯ"],
-  krabi: ["กระบี่", "Name the exact area in Krabi and check whether seasonal conditions change access.", "ระบุพื้นที่ให้บริการในกระบี่ให้ชัดเจน และตรวจว่าแต่ละฤดูกาลมีผลต่อการเดินทางหรือไม่"],
-  "koh-samui": ["เกาะสมุย", "Identify the beach or district on Koh Samui and the closest landmark.", "ระบุชื่อหาดหรือย่านบนเกาะสมุยและจุดสังเกตใกล้เคียง"],
-  bali: ["Bali", "Specify the village or district in Bali and check for closures during local holidays.", "Sebutkan desa atau kecamatan di Bali dan periksa jadwal tutup pada hari raya setempat."],
-  "da-nang": ["Đà Nẵng", "Specify the area you serve in Da Nang and whether your service extends to Hoi An.", "Nêu rõ khu vực phục vụ tại Đà Nẵng và cho biết dịch vụ có áp dụng tại Hội An không."],
-} as const;
+const destinationTips: Record<RegionalMarket, readonly [english: string, local?: string]> = {
+  bangkok: ["Note the nearest transit stop and which entrance guests should use in Bangkok.", "ระบุสถานีรถไฟฟ้าที่ใกล้ที่สุดและทางเข้าที่ลูกค้าควรใช้ในกรุงเทพฯ"],
+  krabi: ["Name the exact area in Krabi and check whether seasonal conditions change access.", "ระบุพื้นที่ให้บริการในกระบี่ให้ชัดเจน และตรวจว่าแต่ละฤดูกาลมีผลต่อการเดินทางหรือไม่"],
+  "koh-samui": ["Identify the beach or district on Koh Samui and the closest landmark.", "ระบุชื่อหาดหรือย่านบนเกาะสมุยและจุดสังเกตใกล้เคียง"],
+  bali: ["Specify the village or district in Bali and check for closures during local holidays.", "Sebutkan desa atau kecamatan di Bali dan periksa jadwal tutup pada hari raya setempat."],
+  "da-nang": ["Specify the area you serve in Da Nang and whether your service extends to Hoi An.", "Nêu rõ khu vực phục vụ tại Đà Nẵng và cho biết dịch vụ có áp dụng tại Hội An không."],
+  thailand: [
+    "Name the province and district in Thailand. Add a nearby landmark and the Thai spelling so guests can find you.",
+    "ระบุจังหวัดและอำเภอหรือเขต พร้อมจุดสังเกตใกล้เคียงและชื่อสถานที่ภาษาไทยเพื่อให้ลูกค้าหาได้ง่าย",
+  ],
+  vietnam: [
+    "Give the city or province in Vietnam and the local place name with Vietnamese accents so guests can find it on a map.",
+    "Ghi rõ tỉnh hoặc thành phố và tên địa điểm bằng tiếng Việt có dấu để khách dễ tìm trên bản đồ.",
+  ],
+  "indonesia-west": [
+    "Name the city and island in western Indonesia. Mark meeting and opening times in WIB.",
+    "Cantumkan kota dan pulau di Indonesia bagian barat. Tulis waktu pertemuan dan jam buka dalam WIB.",
+  ],
+  "indonesia-central": [
+    "Name the island and district in central Indonesia. Use WITA for local times and note any ferry connections guests need.",
+    "Cantumkan pulau dan kabupaten di Indonesia bagian tengah. Gunakan WITA untuk waktu setempat dan sebutkan sambungan feri yang diperlukan.",
+  ],
+  "indonesia-east": [
+    "Name the island and nearest town in eastern Indonesia. Use WIT and explain how guests reach you from the nearest port or airport.",
+    "Cantumkan pulau dan kota terdekat di Indonesia bagian timur. Gunakan WIT dan jelaskan cara menuju lokasi dari pelabuhan atau bandara terdekat.",
+  ],
+  brunei: ["Name the district in Brunei and the nearest landmark. For riverside locations, specify the jetty or road entrance."],
+  cambodia: ["Name the city and province in Cambodia. Include a nearby landmark and the Khmer name of the meeting point."],
+  laos: ["Name the town and province in Laos. Explain how guests reach you and whether access changes during the wet season."],
+  malaysia: ["Specify the state and town in Malaysia. Include the exact terminal or entrance if guests arrive by train, ferry or plane."],
+  myanmar: ["Name the township and region or state in Myanmar. Note how you will communicate any changes to access or opening hours."],
+  philippines: ["Name the island, municipality and barangay in the Philippines. Note any boat connections guests need to reach you."],
+  singapore: ["Name the nearest MRT station and exit in Singapore. Include the building entrance, floor and unit number where relevant."],
+  "timor-leste": ["Name the municipality and village in Timor-Leste. Note a nearby landmark and allow time for the last part of the journey."],
+};
+
+const indonesiaZones: Partial<Record<RegionalMarket, string>> = {
+  "indonesia-west": "WIB (UTC+7)",
+  "indonesia-central": "WITA (UTC+8)",
+  "indonesia-east": "WIT (UTC+9)",
+};
 
 const field = "mt-1.5 min-h-12 w-full min-w-0 rounded-xl border border-navy-100 bg-white px-3 py-2.5 text-base font-normal text-navy-800 focus:border-teal-500 focus:outline-2 focus:outline-teal-100";
 
@@ -179,10 +213,14 @@ export function Registration(props: Props) {
   return <MarketForm key={`${props.market}:${props.language}:${props.source}`} {...props} />;
 }
 
-function MarketForm({ market, language, source }: Props) {
+function MarketForm({ market, language: requested, source }: Props) {
+  const destination = regionalMarkets[market];
+  const language = requested === destination.language ? requested : "en";
   const t = copy[language];
-  const [localName, englishTip, localTip] = places[market];
-  const place = language === "en" ? regionalMarkets[market].name : localName;
+  const [englishTip, localTip] = destinationTips[market];
+  const placeName = language === "en" ? destination.name : destination.localName;
+  const place = market === "philippines" && language === "en" ? `the ${placeName}` : placeName;
+  const zone = indonesiaZones[market];
   const [status, setStatus] = useState<"idle" | "pending" | "invalid" | "error" | "slow">("idle");
   const [registered, setRegistered] = useState<Service | null>(null);
   const current = useRef<AbortController | null>(null);
@@ -232,7 +270,7 @@ function MarketForm({ market, language, source }: Props) {
     <div lang={language} dir="ltr" className="grid items-start gap-6 text-navy-800 lg:grid-cols-2 lg:gap-14">
       <section className="min-w-0 lg:pt-6">
         <div className="flex flex-wrap items-center gap-3 text-sm font-semibold">
-          <span className="inline-flex items-center gap-1.5 text-teal-700"><MapPin size={17} aria-hidden="true" />{place}</span>
+          <span className="inline-flex items-center gap-1.5 text-teal-700"><MapPin size={17} aria-hidden="true" />{placeName}</span>
           <span className="rounded-full bg-gold-100 px-3 py-1 text-gold-800">{t.stage}</span>
         </div>
         <h1 className="mt-4 text-balance text-3xl leading-tight sm:text-5xl lg:text-[3.4rem]">{t.title(place)}</h1>
@@ -252,7 +290,7 @@ function MarketForm({ market, language, source }: Props) {
             <ClipboardList size={17} aria-hidden="true" />{t.labels[registered]}
           </p>
           <ol className="mt-3 space-y-3">
-            {[...t.tasks[taskGroup], language === "en" ? englishTip : localTip].map((item, i) =>
+            {[...t.tasks[taskGroup], language === "en" ? englishTip : localTip ?? englishTip].map((item, i) =>
               <li key={item} className="flex items-start gap-3 text-base leading-relaxed text-navy-600">
                 <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-teal-50 text-sm font-semibold text-teal-700">{i + 1}</span>
                 {item}
@@ -263,6 +301,11 @@ function MarketForm({ market, language, source }: Props) {
         </div> : (
           <form id="registration-form" className="scroll-mt-28" method="post" action="/api/regional-interest" onSubmit={submit} aria-busy={pending}>
             <h2 className="text-2xl sm:text-3xl">{t.form}</h2>
+            {zone && <p className="mt-2 text-sm leading-relaxed text-navy-600">
+              {language === "id"
+                ? `Pilih wilayah ini jika usaha Anda menggunakan ${zone}. Jadwal email mengikuti waktu setempat.`
+                : `Choose this region if your business uses ${zone}. Email hours follow this local time.`}
+            </p>}
             <fieldset disabled={pending} className="mt-5 min-w-0 space-y-4 text-sm font-semibold">
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="min-w-0">{t.name}<input name="name" autoComplete="name" required maxLength={120} className={field} /></label>

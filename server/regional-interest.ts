@@ -29,9 +29,16 @@ export async function registerRegionalInterest(request: z.infer<typeof regionalR
 
 export function regionalWindow(market: RegionalMarket, now: Date) {
   const zone = regionalMarkets[market].timeZone;
+  // The shared outreach clock falls back to New York for unknown zones. Private
+  // registration details must stay hidden if we cannot determine local time.
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+  } catch {
+    return { open: false, localTime: "Unavailable", remainingMs: 0 };
+  }
   const local = checkRecipientSendingWindow({ timeZoneOverride: zone }, now);
   const open = local.allowed && withinOperatorHours(local.localHour, local.localMinute) && !isRestDay(now, zone);
-  // These five destinations use a fixed offset year round. Recheck the gate on refresh.
+  // Calculate from local minutes, including half-hour offsets. Recheck on refresh.
   const remaining = ((17 - local.localHour) * 60 - local.localMinute) * 60000 -
     now.getUTCSeconds() * 1000 - now.getUTCMilliseconds();
   return { open, localTime: local.localTimeFormatted, remainingMs: open ? remaining : 0 };

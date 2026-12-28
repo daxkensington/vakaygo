@@ -1,10 +1,13 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import RegionalRequests from "@/app/admin/onboarding/southeast-asia/page";
 import { POST } from "@/app/api/regional-interest/route";
 import { GET } from "@/app/api/admin/regional-interest/route";
 import { regionalWindow } from "@/server/regional-interest";
-import { regionalSlugs, regionalMarkets, registrationLink } from "@/lib/regional-registration";
-import { outreachDestinationSlugs } from "@/lib/outreach-country-policy";
+import { regionalCountries, regionalSlugs, regionalMarkets, registrationLink, type RegionalMarket } from "@/lib/regional-registration";
+import { evaluateOutreachCountryGate, outreachDestinationSlugs } from "@/lib/outreach-country-policy";
 import { regionalInterest } from "@/drizzle/schema";
 
 const mocks = vi.hoisted(() => ({
@@ -29,7 +32,10 @@ beforeEach(() => {
   mocks.auth.mockResolvedValue({ ok: true });
   mocks.limit.mockResolvedValue([row]);
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it("records setup consent and protects the first submission for each destination", async () => {
   expect(await (await submit()).json()).toEqual({ success: true });
@@ -39,13 +45,35 @@ it("records setup consent and protects the first submission for each destination
   expect(mocks.onConflictDoNothing).toHaveBeenCalledWith({ target: [regionalInterest.market, regionalInterest.email] });
   expect(await (await submit({ website: "spam" })).json()).toEqual({ success: true });
   expect(mocks.insert).toHaveBeenCalledOnce();
+});
+
+it("groups all destinations by country in one admin selector without embedding registrations", () => {
+  const html = renderToStaticMarkup(createElement(RegionalRequests));
+  expect(regionalCountries).toHaveLength(11);
+  expect(html.match(/<optgroup /g)).toHaveLength(11);
+  expect(html.match(/<option /g)).toHaveLength(regionalSlugs.length);
+  for (const market of regionalSlugs) expect(html).toContain('value="' + market + '"');
+  expect(html).toContain("/admin/onboarding/phuket");
+  expect(html).not.toContain(row.email);
+  expect(mocks.db).not.toHaveBeenCalled();
+});
+
+it.each(regionalSlugs)("limits %s registration to the requested setup and keeps it out of outreach", async market => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const language = regionalMarkets[market].language;
   const areas = outreachDestinationSlugs();
-  for (const market of regionalSlugs) {
-    expect([...areas.open, ...areas.optInOnly]).not.toContain(market);
-    expect((await submit({ market, language: regionalMarkets[market].language })).status).toBe(200);
-    expect((await submit({ market, language: "en" })).status).toBe(200);
-    expect(registrationLink(market, "en", "partner")).toContain("market=" + market + "&lang=en&via=partner");
-  }
+  expect([...areas.open, ...areas.optInOnly]).not.toContain(market);
+  expect(evaluateOutreachCountryGate({ islandSlug: market }).allowed).toBe(false);
+  expect((await submit({ market, language, consent: false })).status).toBe(400);
+  expect((await submit({ market, language: language === "th" ? "vi" : "th" })).status).toBe(400);
+  expect(mocks.db).not.toHaveBeenCalled();
+  expect((await submit({ market, language })).status).toBe(200);
+  expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ market, language, consentVersion: "regional-setup-v1" }));
+  if (language !== "en") expect((await submit({ market, language: "en" })).status).toBe(200);
+  expect(registrationLink(market, "en", "partner")).toContain("market=" + market + "&lang=en&via=partner");
+  expect(mocks.insert.mock.calls.every(([table]) => table === regionalInterest)).toBe(true);
+  expect(send).not.toHaveBeenCalled();
 });
 
 it.each([{ market: "phuket" }, { market: "elsewhere" }, { market: "__proto__" }, { language: "th" },
@@ -79,6 +107,47 @@ it("requires admin access and a valid market and cursor", async () => {
     expect((await list(val)).status).toBe(400);
   }
   expect(mocks.db).not.toHaveBeenCalled();
+});
+
+// Independent UTC fixtures for the same Monday 09:00 local opening.
+const openingUtc = {
+  "indonesia-east": "00:00", "timor-leste": "00:00",
+  bali: "01:00", "indonesia-central": "01:00", brunei: "01:00", malaysia: "01:00", philippines: "01:00", singapore: "01:00",
+  "indonesia-west": "02:00", cambodia: "02:00", laos: "02:00", thailand: "02:00", vietnam: "02:00",
+  krabi: "02:00", bangkok: "02:00", "koh-samui": "02:00", "da-nang": "02:00",
+  myanmar: "02:30",
+} satisfies Record<RegionalMarket, string>;
+
+it.each(regionalSlugs)("protects %s admin contacts at the precise local opening and closing times", async market => {
+  const start = Date.parse("2026-12-28T" + openingUtc[market] + ":00Z");
+  const duration = 8 * 60 * 60 * 1000;
+  const read = () => list("market=" + market);
+  mocks.auth.mockResolvedValueOnce({ ok: false, error: new Response(null, { status: 403 }) });
+  expect((await read()).status).toBe(403);
+  expect(mocks.db).not.toHaveBeenCalled();
+  vi.useFakeTimers();
+  for (const delta of [-86_400_000, -1, 0, duration - 1, duration, 4 * 86_400_000]) {
+    vi.setSystemTime(start + delta);
+    const res = await read();
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    const page = await res.json();
+    const open = delta >= 0 && delta < duration;
+    expect(page).toMatchObject({ market, open, remainingMs: open ? duration - delta : 0 });
+    if (open) {
+      expect(page.localTime).toBe(delta === 0 ? "09:00" : "16:59");
+      expect(page.requests[0].contact).toEqual({ business: row.business, name: row.name, email: row.email });
+    } else {
+      expect(page.requests[0].contact).toBeNull();
+      expect(JSON.stringify(page)).not.toMatch(/Test Person|Test Business|owner@/);
+    }
+  }
+});
+
+it("keeps contacts private if the runtime cannot resolve local time", async () => {
+  vi.useFakeTimers().setSystemTime(new Date("2026-12-28T15:00:00Z"));
+  vi.stubGlobal("Intl", { DateTimeFormat: class { constructor() { throw new RangeError("Unsupported time zone"); } } });
+  const page = await (await list("market=myanmar")).json();
+  expect(page).toMatchObject({ open: false, remainingMs: 0, requests: [{ contact: null }] });
 });
 
 it.each([
