@@ -4,7 +4,7 @@ import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
 import { ClaimFinder } from "@/components/business/claim-finder";
 import { OperatorGuide } from "@/components/operator/operator-guide";
-import { regionalMarkets, regionalSlugs, registrationLink, type RegionalMarket } from "@/lib/regional-registration";
+import { regionalMarkets, registrationLink } from "@/lib/regional-registration";
 import { Search, BadgeCheck, PencilLine, ArrowRight } from "lucide-react";
 export const metadata: Metadata = {
   title: { absolute: "Claim Your Business Listing for Free | VakayGo" },
@@ -24,7 +24,7 @@ const faqs = [
   ["Why is my business already on VakayGo?", "Directory profiles may be created from public business information. A listing does not mean the business has partnered with VakayGo. A verified ownership claim lets the owner manage its profile; it is not a guarantee of service quality."],
   ["What if our contact changed or we want to list a new business?", "Start a business account or contact VakayGo with the listing link and the details that need review. Support may request further ownership proof. Never send passwords or verification codes, and allow time for review."],
 ];
-const registrationLabels: Record<RegionalMarket, string> = {
+const registrationLabels = {
   krabi: "ลงทะเบียน · กระบี่",
   "koh-samui": "ลงทะเบียน · เกาะสมุย",
   bangkok: "ลงทะเบียน · กรุงเทพฯ",
@@ -59,12 +59,12 @@ export default async function ForBusinessesPage({ searchParams }: { searchParams
       <div className="mt-3 rounded-2xl border border-navy-100 bg-white text-navy-800 hover:border-teal-500">
         <Link href={"/for-businesses/southeast-asia" + query} className="flex items-center justify-between gap-4 rounded-xl px-5 pb-3 pt-5 sm:px-6">
           <div><h2 className="text-lg font-bold">Register your business in Southeast Asia</h2>
-            <p className="mt-1 text-sm">Krabi, Koh Samui, Bangkok, Bali and Da Nang · Private registration before launch</p>
+            <p className="mt-1 text-sm">Private registration before launch · All 11 Southeast Asian countries</p>
           </div>
           <ArrowRight aria-hidden="true" className="shrink-0" size={22} />
         </Link>
         <nav aria-label="Early registration in your local language" className="flex flex-wrap gap-2 px-5 pb-5 sm:px-6">
-          {regionalSlugs.map(market => {
+          {(["krabi", "koh-samui", "bangkok", "bali", "da-nang"] as const).map(market => {
             const { language } = regionalMarkets[market];
             return <Link key={market} href={registrationLink(market, language, source)} prefetch={false}
               lang={language} hrefLang={language} className={localLink}>{registrationLabels[market]}</Link>;

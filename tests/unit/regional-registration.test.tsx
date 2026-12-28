@@ -107,6 +107,24 @@ it.each([
   ["bangkok", "en", "Bangkok", "dining", "allergens"],
   ["bali", "en", "Bali", "transport", "luggage"],
   ["krabi", "en", "Krabi", "other", "cancellation"],
+  ["thailand", "th", "ประเทศไทย", "stay", "จังหวัดและอำเภอ"],
+  ["thailand", "en", "Thailand", "tour", "Thai spelling"],
+  ["vietnam", "vi", "Việt Nam", "tour", "tiếng Việt có dấu"],
+  ["vietnam", "en", "Vietnam", "excursion", "Vietnamese accents"],
+  ["indonesia-west", "id", "Indonesia Barat (WIB)", "tour", "jam buka dalam WIB"],
+  ["indonesia-west", "en", "Western Indonesia (WIB)", "dining", "opening times in WIB"],
+  ["indonesia-central", "id", "Indonesia Tengah (WITA)", "transport", "sambungan feri"],
+  ["indonesia-central", "en", "Central Indonesia (WITA)", "transfer", "ferry connections"],
+  ["indonesia-east", "id", "Indonesia Timur (WIT)", "stay", "bandara terdekat"],
+  ["indonesia-east", "en", "Eastern Indonesia (WIT)", "transport", "nearest port or airport"],
+  ["brunei", "en", "Brunei", "transfer", "riverside"],
+  ["cambodia", "en", "Cambodia", "tour", "Khmer name"],
+  ["laos", "en", "Laos", "excursion", "wet season"],
+  ["malaysia", "en", "Malaysia", "stay", "state and town"],
+  ["myanmar", "en", "Myanmar", "spa", "township"],
+  ["philippines", "en", "the Philippines", "excursion", "barangay"],
+  ["singapore", "en", "Singapore", "dining", "MRT station"],
+  ["timor-leste", "en", "Timor-Leste", "transfer", "municipality and village"],
 ] as const)("collects scoped consent in %s (%s) and offers a %s checklist", async (market, language, place, service, tip) => {
   await render(market, language, "referral");
   expect(container.querySelector("h1")?.textContent).toContain(place);
@@ -133,8 +151,36 @@ it.each([
   expect(form()).toBeNull();
   expect(container.querySelectorAll("ol li")).toHaveLength(3);
   expect(container.querySelector("ol")?.textContent).toContain(tip);
+  expect(container.querySelector("h3")?.textContent).toContain(place);
+  expect(referral()?.value).toBe(`https://vakaygo.com/for-businesses/southeast-asia?market=${market}&lang=${language}&via=referral`);
   expect(container.querySelector('a[href="/privacy"]')).toBeTruthy();
   expect(container.querySelector('a[href="mailto:support@vakaygo.com"]')).toBeTruthy();
+});
+
+it.each([
+  ["indonesia-west", "WIB (UTC+7)"],
+  ["indonesia-central", "WITA (UTC+8)"],
+  ["indonesia-east", "WIT (UTC+9)"],
+] as const)("explains contact hours for %s before consent", async (market, zone) => {
+  await render(market, "en");
+  expect(form().textContent).toContain(zone);
+  expect(form().textContent).toContain("Email hours follow this local time.");
+  fill();
+  await render(market, "id");
+  expect(form().textContent).toContain(zone);
+  expect(form().textContent).toContain("Jadwal email mengikuti waktu setempat.");
+  expect(input("consent").checked).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("keeps an English-only destination in English when a previous language is unavailable", async () => {
+  await render("philippines", "id");
+  expect(container.querySelector("h1")?.textContent).toContain("in the Philippines");
+  expect(input("consent").closest("label")?.textContent).toContain("local time in the Philippines");
+  fill(); send.mockResolvedValueOnce(Response.json({ success: true }));
+  await submit();
+  expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ market: "philippines", language: "en" });
+  expect(referral()?.value).toContain("market=philippines&lang=en&via=referral");
 });
 
 it("does not submit missing consent, whitespace or an unspecified service", async () => {

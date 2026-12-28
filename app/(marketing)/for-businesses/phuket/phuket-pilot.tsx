@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowRight, CarFront, CheckCircle2, Compass, Copy, MapPin, Store } from "lucide-react";
 import { PhuketBay } from "./phuket-bay";
 import { OperatorGuide } from "@/components/operator/operator-guide";
-import { registrationLink, type RegionalSource } from "@/lib/regional-registration";
+import { regionalPickerLink, type RegionalSource } from "@/lib/regional-registration";
 import { ServiceProfile, readProfile } from "./service-profile";
 
 const copy = {
@@ -174,7 +174,7 @@ export function PhuketPilot() {
             <p className="mt-4 text-lg leading-relaxed text-navy-600">{t.intro}</p>
             <p className="mt-3 text-sm leading-relaxed text-navy-600">{t.prepare}</p>
               <Link className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-teal-800 underline underline-offset-4"
-                prefetch={false} href={registrationLink("krabi", language, source)}>
+                prefetch={false} href={regionalPickerLink(source)}>
                 {language === "th" ? "เลือกจุดหมายอื่นในเอเชียตะวันออกเฉียงใต้" : "Choose another destination in Southeast Asia"}
                 <ArrowRight size={16} aria-hidden="true" />
               </Link>
