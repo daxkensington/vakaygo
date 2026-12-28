@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, MapPin } from "lucide-react";
 import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
 import { CANONICAL_ORIGIN } from "@/lib/canonical-host";
-import { isRegionalMarket, regionalCountries, regionalMarkets, regionalSlugs, registrationLink, type RegionalSource } from "@/lib/regional-registration";
+import { isRegionalMarket, regionalCountries, regionalMarkets, regionalPickerLink, regionalSlugs, registrationLink, type RegionalSource } from "@/lib/regional-registration";
 import { Registration } from "./registration";
 import { RegionalGuide } from "./regional-guide";
 
@@ -86,7 +86,7 @@ export default async function RegionalPage({ searchParams }: { searchParams: Par
 
   const local = regionalMarkets[market].language;
   const language = query.lang === local ? local : "en";
-  const back = "/for-businesses/southeast-asia" + (source === "direct" ? "" : "?via=" + source);
+  const back = regionalPickerLink(source);
   return <><Header /><main lang={language} className={layout}>
     <div className="mx-auto max-w-6xl">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
