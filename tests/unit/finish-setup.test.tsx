@@ -64,12 +64,17 @@ it("asks for the missing price with the group size on file beside it, then shows
   expect(part("Your company")).toBeNull();
   expect(price.textContent).toContain("VakayGo keeps 15% of each booking. Listing is free.");
   await type(control(price, "Price in US dollars"), "80");
+  expect(control(price, "Per").value).toBe("");
+  expect(price.textContent).not.toContain("estimated earnings");
+  await submit(price);
+  expect(writes).toEqual([]);
+  await type(control(price, "Per"), "person");
   // The same commission the terms and the listing page state.
   expect(price.textContent).toContain("Before promotions, your estimated earnings are $68.00 per person.");
   onWrite = () => { status.requirements.listing = true; status.listingGaps = noGaps; listing = { ...editable, priceAmount: "80.00", priceUnit: "person" }; };
   await submit(price);
   // The policy is already set, so it is never sent back.
-  expect(writes).toEqual([{ url: `/api/listings/${listingId}/update`, method: "PATCH", body: { expectedPrice: { amount: null, currency: null, unit: null }, priceAmount: 80, priceUnit: "person", maxGuests: 8 } }]);
+  expect(writes).toEqual([{ url: `/api/listings/${listingId}/update`, method: "PATCH", body: { expectedPrice: { amount: null, currency: null, unit: null }, expectedMaxGuests: 8, priceAmount: 80, priceUnit: "person", maxGuests: 8 } }]);
   expect(part("Your price")).toBeNull(); expect(container.textContent).toContain("One thing left");
   const onFile = part("What travelers can book")!;
   expect(onFile.textContent).toContain("$80.00 per person · Estimated earnings of $68.00 before promotions"); expect(onFile.textContent).toContain("Up to 8 guests per booking. Your calendar sets the daily limit.");
@@ -78,6 +83,36 @@ it("asks for the missing price with the group size on file beside it, then shows
   expect(onFile.textContent).toContain("50% refund from 5 days to more than 24 hours before start.");
   expect(onFile.textContent).not.toContain("Different groups"); // a price per person
   expect(onFile.querySelector("a")?.getAttribute("href")).toBe(`/operator/listings/${listingId}/calendar`);
+});
+
+it("previews service details, fills only selected fields and requires a separate save with the displayed original values", async () => {
+  listing = { ...editable, type: "transfer", priceCurrency: "USD" };
+  await render();
+  const price = part("Your price")!;
+  const button = (text: string) => Array.from(price.querySelectorAll("button")).find(b => b.textContent === text)!;
+  await click(button("Describe your service"));
+  const description = "USD 80 per trip, up to 4 passengers, closed Sundays";
+  await type(control(price, "Public service details"), description);
+  onWrite = () => Response.json({ listingId, currency: "USD", engine: "ai", calendarMentioned: true,
+    draft: { priceAmount: 80, priceUnit: "trip", maxGuests: 4 } });
+  await click(button("Preview fields"));
+  expect(control(price, "Price in US dollars").value).toBe("");
+  const replace = control(price, "Maximum passengers") as HTMLInputElement;
+  expect(replace.checked).toBe(false);
+  for (const box of price.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) if (!box.checked) await click(box);
+  await click(button("Fill selected fields"));
+  expect(control(price, "Price in US dollars").value).toBe("80");
+  expect(control(price, "Per").value).toBe("trip");
+  expect(control(price, "Most passengers").value).toBe("4");
+  expect(price.textContent).toContain("change the daily limit to 4");
+  expect(writes).toEqual([{ url: `/api/operator/listings/${listingId}/service-draft`, method: "POST", body: { description } }]);
+  onWrite = () => undefined;
+  await submit(price);
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual({ url: `/api/listings/${listingId}/update`, method: "PATCH", body: {
+    expectedMaxGuests: 8, expectedPrice: { amount: null, currency: "USD", unit: null },
+    priceAmount: 80, priceUnit: "trip", maxGuests: 4,
+  } });
 });
 
 it("lets the owner correct a price that came with the listing", async () => {
@@ -91,7 +126,7 @@ it("lets the owner correct a price that came with the listing", async () => {
   await type(control(form, "Price"), "420"); await type(control(form, "Most guests"), "6");
   onWrite = () => { listing = { ...editable, priceAmount: "420.00", priceUnit: "trip", maxGuests: 6 }; };
   await submit(form);
-  expect(writes[0].body).toEqual({ expectedPrice: { amount: 350, currency: null, unit: "trip" }, priceAmount: 420, priceUnit: "trip", maxGuests: 6, cancellationPolicy: "moderate" });
+  expect(writes[0].body).toEqual({ expectedPrice: { amount: 350, currency: null, unit: "trip" }, expectedMaxGuests: 10, priceAmount: 420, priceUnit: "trip", maxGuests: 6, cancellationPolicy: "moderate" });
   expect(part("What travelers can book")!.querySelector("form")).toBeNull(); expect(part("What travelers can book")!.textContent).toContain("$420.00 per trip");
 });
 
@@ -120,18 +155,26 @@ it("goes on with the saved price when the page cannot be read again, so the old 
   expect(writes.map(write => write.body)).toEqual([expect.objectContaining({ priceAmount: 420, maxGuests: 10 }), expect.objectContaining({ priceAmount: 420, maxGuests: 6 })]);
 });
 
-it("keeps a price that was typed but not saved when payout details open the empty calendar", async () => {
+it.each([false, true])("preserves a typed price during a payout refresh and guards concurrent changes (%s)", async changed => {
   status.requirements = { ...status.requirements, ...companyDone }; Object.assign(status, { business: company, listingGaps: { ...noGaps, price: true, unit: true, openDates: true } });
   await render();
   await type(control(part("Your price")!, "Price in US dollars"), "80");
   const pay = part("How you get paid")!;
   await type(control(pay, "Wise email"), "pay@example.invalid"); await type(control(pay, "Tax number"), "TIN-1");
   await click(pay.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]);
-  onWrite = () => { status.payoutProfile = { status: "pending_review", revoked: false, taxDetailsComplete: true }; status.listingGaps = { ...noGaps, price: true, unit: true }; };
+  onWrite = () => {
+    if (changed) listing = { ...editable, maxGuests: 6 };
+    status.payoutProfile = { status: "pending_review", revoked: false, taxDetailsComplete: true };
+    status.listingGaps = { ...noGaps, price: true, unit: true };
+  };
   await submit(pay);
   expect(writes).toHaveLength(1);
   expect(part("How you get paid")).toBeNull();
   expect(control(part("Your price")!, "Price in US dollars").value).toBe("80");
+  expect(part("Your price")!.textContent?.includes("The saved details have changed")).toBe(changed);
+  await type(control(part("Your price")!, "Per"), "person");
+  await submit(part("Your price")!);
+  expect(writes).toHaveLength(changed ? 1 : 2);
 });
 
 it("shows the other cars and the round trip beside a transfer price that is already on file, per passenger when it is", async () => {
@@ -165,6 +208,8 @@ it("tells a transfer business what its one price turns into", async () => {
   listing = { ...editable, type: "transfer", maxGuests: 4 };
   await render();
   const price = part("Your price")!;
+  expect(price.textContent).not.toContain("1.4 times that");
+  await type(control(price, "Per"), "trip");
   expect(price.textContent).toContain("1.4 times that"); await type(control(price, "Price"), "45");
   expect(price.textContent).toContain("your price for a sedan, one way. Travelers can also choose an SUV ($63.00), a minivan ($76.50) or a luxury car ($99.00). A round trip costs 1.8 times as much.");
   expect(labels(price).at(-1)).toBe("Most passengers per booking");
@@ -184,7 +229,7 @@ it("asks for the group size with the saved price filled in, so the owner sees bo
   expect(size.textContent).toContain("The price below is the one we have for you. Change it if it isn't right.");
   expect(control(size, "Price").value).toBe("85"); expect(control(size, "Most guests").value).toBe("");
   await type(control(size, "Most guests"), "12"); await submit(size);
-  expect(writes[0].body).toEqual({ expectedPrice: { amount: 85, currency: null, unit: "person" }, priceAmount: 85, priceUnit: "person", maxGuests: 12 });
+  expect(writes[0].body).toEqual({ expectedPrice: { amount: 85, currency: null, unit: "person" }, expectedMaxGuests: null, priceAmount: 85, priceUnit: "person", maxGuests: 12 });
 });
 
 it("starts with company details and keeps the guide on the same form without discarding edits", async () => {
@@ -434,6 +479,7 @@ it("keeps what was typed in one part when another part is saved", async () => {
   await render();
   await type(control(part("How you get paid")!, "Wise email"), "pay@example.invalid");
   await type(control(part("Your price")!, "Price in US dollars"), "80");
+  await type(control(part("Your price")!, "Per"), "person");
   onWrite = () => { status.requirements.listing = true; status.listingGaps = noGaps; };
   await submit(part("Your price")!);
   expect(control(part("How you get paid")!, "Wise email").value).toBe("pay@example.invalid");

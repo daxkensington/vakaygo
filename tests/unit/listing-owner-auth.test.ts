@@ -86,6 +86,12 @@ function expectPriceGuard(query: (typeof state.writes)[number], snapshot: typeof
     expect(params[Number(match![1]) - 1]).toBe(snapshot[key]);
   }
 }
+function expectCapacityGuard(query: (typeof state.writes)[number], previous: number | null) {
+  const match = query.sql.match(/"listings"\."max_guests"\s+is not distinct from\s+\$(\d+)::integer/i);
+  expect(match, query.sql).not.toBeNull();
+  expect(query.params[Number(match![1]) - 1]).toBe(previous);
+  expect(query.values).not.toHaveProperty("expectedMaxGuests");
+}
 function expectListingLock(batch: (typeof state.batches)[number]) {
   expect(batch).toHaveLength(3);
   expect(batch[0]).toMatchObject({ table: "listings", mode: "update", sql: '"listings"."id" = $1', params: [listingId] });
@@ -145,10 +151,40 @@ it("moves the calendar to a new group size in the same transaction, before the o
   expect(calendar.params).toEqual(expect.arrayContaining([listingId, operatorId, "active"]));
   expect(calendar.sql).toContain('"users"."session_version"=');
   expect(listing.values).toMatchObject({ priceAmount: "85", maxGuests: 4 });
+  expect(listing.sql).not.toContain('"max_guests"');
   state.updateAccepted = false;
   expect((await save({ maxGuests: 4 })).status).toBe(409);
   expectListingLock(state.batches[1]);
   expect(state.batches[1][2].sql).not.toContain('"price_amount"');
+});
+
+it.each([null, 6, 0, 10_001])("checks the original group size %s before both calendar and listing updates", async previous => {
+  expect((await save({ priceAmount: 85, expectedPrice, maxGuests: 4, expectedMaxGuests: previous })).status).toBe(200);
+  expectListingLock(state.batches[0]);
+  for (const write of state.batches[0].slice(1)) {
+    expectCapacityGuard(write, previous);
+    expectPriceGuard(write, expectedPrice);
+  }
+});
+
+it.each(["4", false, 1.5, 2_147_483_648, { guests: 3 }])("refuses a malformed group size snapshot %j before writes", async previous => {
+  expect((await save({ maxGuests: 4, expectedMaxGuests: previous })).status).toBe(409);
+  expect(state.writes).toEqual([]);
+  expect(state.batches).toEqual([]);
+  expect(revalidateListing).not.toHaveBeenCalled();
+});
+
+it("returns a conflict on a stale group size, including when clearing the limit", async () => {
+  state.updateAccepted = false;
+  for (const maxGuests of [4, null]) {
+    const response = await save({ maxGuests, expectedMaxGuests: 6 });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("group size");
+  }
+  expect(state.batches).toHaveLength(1);
+  expect(state.writes).toHaveLength(3);
+  for (const write of state.writes) expectCapacityGuard(write, 6);
+  expect(revalidateListing).not.toHaveBeenCalled();
 });
 
 it("returns a conflict without revalidation if the saved price changed during a group size edit", async () => {

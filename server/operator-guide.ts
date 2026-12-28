@@ -69,19 +69,20 @@ const instructions = "You assist VakayGo operators in English, Thai, Vietnamese 
 const classify = instructions + "Choose the single most helpful setup topic for the question. Return {\"topic\":\"other\"} for unrelated requests. Topics: start (registration), claim (ownership verification), company (business details or terms), service (tour or transfer description and capacity), price (rates, fees or confirmations), dates (calendar), payouts (getting paid), activate (opening bookings), referral (invite a business), privacy (sensitive data), other.";
 const extract = instructions + "Extract a single service. Return title, optionally priceTHB, unit and capacity. Copy title as a short exact contiguous excerpt naming the service or route in its original language. Omit facts not stated explicitly. priceTHB is a number only for an explicit THB, baht or ฿ price. Never convert or infer a currency. unit is person, vehicle or group only when explicitly priced that way. capacity is the explicit maximum passenger count. Omit ambiguous fields and return {} if no clear service.";
 
-async function ask(request: Request, input: Input, signal: AbortSignal) {
-  const actor = await verifySession();
+type GuideTask = { prompt: string; input: object; userId?: string; maxTokens: number };
+
+async function ask(request: Request, task: GuideTask, signal: AbortSignal) {
+  const userId = task.userId ?? (await verifySession())?.userId;
   signal.throwIfAborted();
-  const budget = await consumeUsageBudget("concierge", budgetCaller(request, actor?.userId));
+  const budget = await consumeUsageBudget("concierge", budgetCaller(request, userId));
   if (!budget.allowed || !budget.durable || signal.aborted) return null;
-  const draft = "description" in input;
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST", signal, cache: "no-store", redirect: "error",
     headers: { "Content-Type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY!, "anthropic-version": "2023-06-01" },
     body: JSON.stringify({
-      model: env.ANTHROPIC_CONCIERGE_MODEL, max_tokens: draft ? 256 : 40,
-      system: draft ? extract : classify,
-      messages: [{ role: "user", content: JSON.stringify(input) }],
+      model: env.ANTHROPIC_CONCIERGE_MODEL, max_tokens: task.maxTokens,
+      system: task.prompt,
+      messages: [{ role: "user", content: JSON.stringify(task.input) }],
     }),
   });
   if (!response.ok) return null;
@@ -90,7 +91,9 @@ async function ask(request: Request, input: Input, signal: AbortSignal) {
   return JSON.parse(content[0].text) as unknown;
 }
 
-async function modelResult(request: Request, input: Input) {
+/** All guide tasks share one daily budget, deadline and JSON-only response contract.
+ * The account ID is for metering only. Each caller validates the result separately. */
+export async function guideModel(request: Request, task: GuideTask): Promise<unknown> {
   if (!env.ANTHROPIC_API_KEY || request.signal.aborted) return null;
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
   let cancel = () => {};
@@ -99,7 +102,7 @@ async function modelResult(request: Request, input: Input) {
     signal.addEventListener("abort", cancel, { once: true });
   });
   try {
-    return await Promise.race([ask(request, input, signal), deadline]);
+    return await Promise.race([ask(request, task, signal), deadline]);
   } catch {
     // Never log prompts, provider payloads, credentials or raw errors.
     return null;
@@ -111,11 +114,11 @@ async function modelResult(request: Request, input: Input) {
 export async function operatorGuide(request: Request, input: Input) {
   if ("question" in input) {
     if (hasPrivateDetails(input.question)) return { topic: "privacy", engine: "guide" };
-    const result = classification.safeParse(await modelResult(request, input));
+    const result = classification.safeParse(await guideModel(request, { prompt: classify, input, maxTokens: 40 }));
     if (result.success) return { topic: result.data.topic, engine: "ai" };
     return { topic: localTopics.find(([, rule]) => rule.test(input.question))?.[0] ?? "other", engine: "guide" };
   }
   if (hasPrivateDetails(input.description)) return { error: "privacy", engine: "guide" };
-  const draft = groundedDraft(input.description, await modelResult(request, input));
+  const draft = groundedDraft(input.description, await guideModel(request, { prompt: extract, input, maxTokens: 256 }));
   return { draft, engine: draft ? "ai" : "guide" };
 }
