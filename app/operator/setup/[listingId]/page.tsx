@@ -8,6 +8,7 @@ import { ArrowRight, CheckCircle2, Clock, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { PriceConfirmation } from "@/components/operator/price-confirmation";
 import { OperatorGuide } from "@/components/operator/operator-guide";
+import { ServiceDraft } from "@/components/operator/service-draft";
 import { OperatorTermsContent } from "@/components/operator/operator-terms-content";
 import { OPERATOR_TERMS_VERSION } from "@/lib/operator-terms";
 import { isPerBookingUnit } from "@/lib/booking-quantity";
@@ -125,11 +126,16 @@ function UnitedStatesNotice() {
   return <p role="alert" className="rounded-xl bg-gold-50 p-3 text-sm text-navy-700">We cannot pay out to businesses that pay tax in the United States yet. Write to <a href={`mailto:${SUPPORT}`} className="font-semibold text-gold-700 underline">{SUPPORT}</a> and we will tell you what is possible.</p>;
 }
 
-function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingId: string; listing: Listing; gaps: ListingGaps | null; onSaved: (saved: SavedListing) => Promise<unknown>; onCancel?: () => void }) {
+function ListingForm({ listingId, listing: current, gaps, onSaved, onCancel }: { listingId: string; listing: Listing; gaps: ListingGaps | null; onSaved: (saved: SavedListing) => Promise<unknown>; onCancel?: () => void }) {
+  // Payout and company saves refresh the listing. Don't silently rebase an open form on another tab's edits.
+  const [listing] = useState(current);
+  const stale = listing.type !== current.type || listing.priceAmount !== current.priceAmount ||
+    listing.priceUnit !== current.priceUnit || listing.priceCurrency !== current.priceCurrency ||
+    listing.maxGuests !== current.maxGuests || listing.cancellationPolicy !== current.cancellationPolicy;
   const units = priceUnitsForType(listing.type);
   // Price and group size are always here, filled in with what is on file, so the owner sees both before going live.
   const [price, setPrice] = useState(Number(listing.priceAmount) > 0 ? String(Number(listing.priceAmount)) : "");
-  const [unit, setUnit] = useState<string>(isBookablePriceUnit(listing.priceUnit) ? listing.priceUnit : units[0]);
+  const [unit, setUnit] = useState<string>(isBookablePriceUnit(listing.priceUnit) ? listing.priceUnit : "");
   const [guests, setGuests] = useState(Number(listing.maxGuests) > 0 ? String(listing.maxGuests) : "");
   const [policy, setPolicy] = useState(onCancel && listing.cancellationPolicy ? cancellationPolicyKey(listing.cancellationPolicy) as string : "");
   const askPolicy = !!onCancel || gaps?.policy === true;
@@ -139,18 +145,28 @@ function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingI
   const commission = dining ? undefined : CATEGORY_RATES[listing.type]?.operatorFee;
   return <form className="space-y-4" onSubmit={event => {
     event.preventDefault();
+    if (stale || !unit || saving) return;
     void save(() => send(`/api/listings/${encodeURIComponent(listingId)}/update`, "PATCH", {
       expectedPrice: expectedListingPrice(listing),
+      expectedMaxGuests: listing.maxGuests,
       priceAmount: Number(price), priceUnit: unit, maxGuests: Number(guests), ...(askPolicy ? { cancellationPolicy: policy } : {}),
     }));
   }}>
+    {stale && <p role="alert" className="text-sm text-red-700">The saved details have changed. <button type="button" className={textLink} onClick={() => window.location.reload()}>Reload to review them</button> before saving.</p>}
+    {listing.priceCurrency && <ServiceDraft listingId={listingId} listingType={listing.type} currency={listing.priceCurrency}
+      price={price} unit={unit} guests={guests} disabled={saving || stale}
+      onApply={changes => {
+        if (changes.price !== undefined) setPrice(changes.price);
+        if (changes.unit !== undefined) setUnit(changes.unit);
+        if (changes.guests !== undefined) setGuests(changes.guests);
+      }} />}
     <div className="grid grid-cols-2 gap-4">
       <label className={label}>{listing.priceCurrency && listing.priceCurrency !== "USD" ? `Price in ${listing.priceCurrency}` : "Price in US dollars"}<input required type="number" inputMode="decimal" min="1" max="99999999" step="0.01" value={price} onChange={event => setPrice(event.target.value)} className={field} /></label>
-      <label className={label}>Per<select required value={unit} onChange={event => setUnit(event.target.value)} className={field}>{options.map(value => <option key={value} value={value}>{priceUnitLabel(value)}</option>)}</select></label>
+      <label className={label}>Per<select required value={unit} onChange={event => setUnit(event.target.value)} className={field}><option value="">Choose unit</option>{options.map(value => <option key={value} value={value}>{priceUnitLabel(value)}</option>)}</select></label>
     </div>
-    {commission !== undefined && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">VakayGo keeps {Math.round(commission * 100)}% of each booking. Listing is free.{Number(price) > 0 && <> Before promotions, your estimated earnings are <strong className="text-navy-700">{money(Number(price) * (1 - commission), listing.priceCurrency)}</strong> per {unit}.</>}</p>}
+    {commission !== undefined && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">VakayGo keeps {Math.round(commission * 100)}% of each booking. Listing is free.{unit && Number(price) > 0 && <> Before promotions, your estimated earnings are <strong className="text-navy-700">{money(Number(price) * (1 - commission), listing.priceCurrency)}</strong> per {unit}.</>}</p>}
     {dining && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">Travelers see this as your usual price. They send you a table request, which costs nothing: not for them, and not for you.</p>}
-    {listing.type === "transfer" && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">{transferPrices(Number(price), unit, listing.priceCurrency)}</p>}
+    {unit && listing.type === "transfer" && <p className="rounded-xl bg-cream-50 p-3 text-sm text-navy-600">{transferPrices(Number(price), unit, listing.priceCurrency)}</p>}
     {listing.type === "transport" && unit === "day" && <p className="text-sm text-navy-500">{ONE_DAY_RENTAL}</p>}
     <label className={label}>{listing.type === "stay" ? "Most guests who can stay" : dining ? "Largest group you can seat" : listing.type === "transfer" ? "Most passengers per booking" : "Most guests per booking"}<input required type="number" inputMode="numeric" min="1" max="10000" step="1" value={guests} onChange={event => setGuests(event.target.value)} className={field} /></label>
     {listing.type !== "stay" && !dining && <p className="text-sm text-navy-500">This is also the default number of spots per day. You can set a different daily limit in your calendar. {isPerBookingUnit(unit) && "Different groups can share the day’s spots. If you take only one group a day, block the day once it is booked."}</p>}
@@ -159,8 +175,10 @@ function ListingForm({ listingId, listing, gaps, onSaved, onCancel }: { listingI
       {(["flexible", "moderate", "strict", "non_refundable"] as const).map(value => <option key={value} value={value}>{value === "non_refundable" ? "Non-refundable" : value.charAt(0).toUpperCase() + value.slice(1)}: {CANCELLATION_POLICIES[value].summary}</option>)}
     </select></label>}
     {askPolicy && policy && <p className="text-sm text-navy-500">{CANCELLATION_POLICIES[cancellationPolicyKey(policy)].details.join(" ")}</p>}
-    <p className="text-sm text-navy-500">You can change this at any time.</p>
-    <SaveRow saving={saving} error={error} text="Save" />
+    {listing.type !== "stay" && Number(guests) > 0 && Number(guests) !== listing.maxGuests &&
+      <p className="rounded-xl bg-gold-50 p-3 text-sm text-navy-700">Saving this group size can also change the daily limit to {guests} on calendar dates that use the previous default. Check your calendar after saving.</p>}
+    <p className="text-sm text-navy-500">Saving does not confirm your prices. You can review and confirm them separately.</p>
+    <SaveRow saving={saving} error={error} disabled={stale} text="Save" />
     {onCancel && <button type="button" onClick={onCancel} className={`${textLink} block text-sm`}>Keep it as it was</button>}
   </form>;
 }
@@ -523,7 +541,7 @@ export default function FinishSetupPage({ params }: { params: Promise<{ listingI
             : <Part title="Your listing" intro={listingLive ? "Something on your listing page still needs to be corrected before it can be booked." : "Your listing is not published. Publish it from its page."}><Link href={`/operator/listings/${id}`} className={primary}>Open your listing<ArrowRight size={16} aria-hidden="true" /></Link></Part>}
 
       {showPrices && <div id="confirm-prices" tabIndex={-1} className="mt-5 scroll-mt-24 rounded-xl focus-visible:outline-teal-600">
-        <PriceConfirmation key={JSON.stringify([listingId, listing.priceAmount, listing.priceUnit, listing.priceCurrency])}
+        <PriceConfirmation key={JSON.stringify([listingId, listing.priceAmount, listing.priceUnit, listing.priceCurrency, listing.maxGuests])}
           listingId={listingId} listingType={listing.type} title={status.listing.title} onConfirmed={load} />
       </div>}
 

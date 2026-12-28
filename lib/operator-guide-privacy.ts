@@ -1,6 +1,7 @@
 // Shared by the client warning and the server boundary. This catches common
 // identifying patterns. The form should also ask for public service facts only.
 const privatePatterns = [
+  /(?:^|[^\p{L}])(?:mi nombre es|me llamo|mi direcci[oó]n|mon nom est|je m['’]appelle|mon adresse|n[uú]mero de cuenta|num[eé]ro de compte|mot de passe|contrase[nñ]a|pasaporte|passeport|tel[eé]fono|t[eé]l[eé]phone|identificaci[oó]n fiscal|num[eé]ro fiscal)\s*(?:[:=#]|[\p{L}\d])/iu,
   /(?:^|[^\p{L}])(?:nomor telepon|nomor rekening|kata sandi|nama saya|alamat saya|nomor kartu|nomor hp|paspor|nomor ktp|số điện thoại|số tài khoản|mật khẩu|tên tôi|tôi tên|địa chỉ của tôi|căn cước|hộ chiếu|mã xác nhận)\s*(?:là\s+|[:=#]|[\p{L}\d])/iu,
   /@|(?:https?|ftp|mailto|tel|sms|data|javascript):|www\.|[\p{L}\p{N}-]+\.[\p{L}]{2,}/iu,
   /\b(?:whatsapp|line\s*id|telegram|wechat|instagram|facebook|signal|email|phone|mobile|call me|contact me)\s*(?:is\b|at\b|[:=+#]|\d)/i,

@@ -195,6 +195,7 @@ export default function EditListingPage() {
           address,
           parish,
           expectedPrice: expectedListingPrice(listing),
+          expectedMaxGuests: listing.maxGuests,
           priceAmount: price ? parseFloat(price) : null,
           priceUnit,
           status,
@@ -218,7 +219,7 @@ export default function EditListingPage() {
       returnToReview.current = priceChanged && status !== "draft";
       if (priceChanged) setLatestRate(null);
       setListing(current => current ? { ...current, title, headline, description, address, parish, status,
-        priceAmount: price || null, priceUnit: priceUnit || current.priceUnit,
+        priceAmount: price || null, priceUnit: priceUnit || current.priceUnit, maxGuests: maxGuests ? parseInt(maxGuests) : null,
         typeData: { ...current.typeData, included: includedItems, excluded: excludedItems, meetingPoint } } : current);
       setSaved(true);
       saveTimer.current = setTimeout(() => setSaved(false), 8000);

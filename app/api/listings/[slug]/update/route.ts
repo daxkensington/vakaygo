@@ -15,6 +15,8 @@ const POLICIES = ["flexible", "moderate", "strict", "non_refundable"];
 /** The price column holds at most 99,999,999.99. */
 const MAX_PRICE = 99_999_999.99;
 const MAX_GUESTS = 10_000;
+// The owner may be correcting a legacy value outside today's input limits.
+const capacitySnapshot = z.int32().nullable();
 const priceSnapshot = z.strictObject({
   amount: z.number().min(-MAX_PRICE).max(MAX_PRICE).nullable(),
   currency: z.string().max(8).nullable(),
@@ -137,9 +139,19 @@ export async function PATCH(
         and ${listings.priceCurrency} is not distinct from ${currency}::text
         and ${listings.priceUnit} is not distinct from ${unit}::text`;
     }
+    // Older clients omit this snapshot. An explicit null means no saved limit.
+    let sameCapacity;
+    if (body.expectedMaxGuests !== undefined) {
+      const expected = capacitySnapshot.safeParse(body.expectedMaxGuests);
+      if (!expected.success) {
+        return NextResponse.json({ error: "Reload this page to review the saved group size before editing." }, { status: 409 });
+      }
+      sameCapacity = sql<boolean>`${listings.maxGuests} is not distinct from ${expected.data}::integer`;
+    }
     const unchanged = and(
       eq(listings.id, listing.id),
       samePrice,
+      sameCapacity,
       role === "admin" ? undefined : eq(listings.operatorId, auth.userId),
       eq(listings.status, listing.status),
       // Recheck the authenticated proof at the write, including admin edits.
@@ -155,7 +167,7 @@ export async function PATCH(
         save,
       ]))[2]
       : await save;
-    if (!updated) return NextResponse.json({ error: "This listing or account changed. Reload the page and review the saved price before saving again." }, { status: 409 });
+    if (!updated) return NextResponse.json({ error: "This listing or account changed. Reload the page and review the saved price and group size before saving again." }, { status: 409 });
     await revalidateListing(listing.id);
 
     return NextResponse.json({ success: true });
